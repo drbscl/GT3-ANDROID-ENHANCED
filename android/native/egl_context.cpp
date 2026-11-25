@@ -95,6 +95,13 @@ bool Gt3EglContext::swap()
     return surface_ != EGL_NO_SURFACE && (eglSwapBuffers(display_, surface_) || failed("swap window buffers"));
 }
 
+bool Gt3EglContext::surface_size(EGLint &width, EGLint &height) const
+{
+    return surface_ != EGL_NO_SURFACE &&
+           eglQuerySurface(display_, surface_, EGL_WIDTH, &width) &&
+           eglQuerySurface(display_, surface_, EGL_HEIGHT, &height) && width > 0 && height > 0;
+}
+
 void Gt3EglContext::close()
 {
     if (display_ == EGL_NO_DISPLAY)

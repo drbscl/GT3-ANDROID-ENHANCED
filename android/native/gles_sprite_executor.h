@@ -14,9 +14,12 @@
 // buffers or general GS blending. GS state persists between submissions.
 class GlesSpriteExecutor {
 public:
-    bool submit(const pglr::CmdList &list);
+    using Sublists = std::unordered_map<const void *, pglr::CmdList>;
+    bool submit(const pglr::CmdList &list, const Sublists *sublists = nullptr);
     bool blit(uint32_t frameBlock, GLuint destination, GlesRenderTarget::Rect source,
               GlesRenderTarget::Rect output, GLenum filter) const;
+    bool blit_display(uint32_t frameBlock, uint32_t psm, int x, int y, int w, int h,
+                      GlesRenderTarget::Rect output) const;
 
 private:
     struct Frame {
@@ -35,6 +38,7 @@ private:
         uint64_t palette = 0;
     };
 
+    bool execute(const pglr::CmdList &list, const Sublists *sublists, unsigned depth);
     bool command(pglr::CmdType type, const void *payload);
     bool define_target(const pglr::CmdTarget &target);
     static bool prepare(Frame &frame);

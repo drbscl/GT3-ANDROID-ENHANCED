@@ -33,6 +33,7 @@ if(ANDROID)
     add_library(gt3_android_kernel STATIC
         ../../src/platform/scheduler.cpp
         ../../src/platform/ee_kernel.cpp
+        ../../src/platform/frame_step.cpp
         ../../src/platform/pc_time.cpp
         log.cpp
     )
@@ -51,12 +52,19 @@ if(ANDROID)
         gles_render_target.cpp
         gles_sprite_executor.cpp
         gles_sprite_gif.cpp
+        pgl_android.cpp
         gles_sprites.cpp
         gs_texture.cpp
     )
     target_compile_features(gt3_android_gpu PUBLIC cxx_std_17)
     target_include_directories(gt3_android_gpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ../../src)
     target_link_libraries(gt3_android_gpu PUBLIC gt3_android_gs PRIVATE gt3_android_kernel EGL GLESv3 android)
+
+    file(GLOB GT3_ANDROID_PGL CONFIGURE_DEPENDS ../../src/engine/pgl/pgl_*.cpp)
+    add_library(gt3_android_pgl STATIC ${GT3_ANDROID_PGL})
+    target_compile_definitions(gt3_android_pgl PRIVATE GT3_PC=1)
+    target_compile_options(gt3_android_pgl PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
+    target_link_libraries(gt3_android_pgl PUBLIC gt3_android_gpu PRIVATE gt3_android_kernel)
 
     add_library(gt3_android_heap STATIC
         ../../src/engine/pdistd/T530_allocator.cpp

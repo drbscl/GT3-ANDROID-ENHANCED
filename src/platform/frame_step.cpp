@@ -1,9 +1,11 @@
 /* frame_step.cpp - the tick step of GT3 PC (frame_step.h). */
 #include "platform/frame_step.h"
-#include "platform/input_map.h"
 #include "platform/log.h"
+#ifdef _WIN32
+#include "platform/input_map.h"
 #include "platform/overlay.h"
 #include "platform/ui_text.h"                  /* PC (2026-11-16): the interface's languages */
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -13,12 +15,15 @@
 namespace frame_step {
 namespace {
 
+#ifdef _WIN32
 using Clock = std::chrono::steady_clock;
+#endif
 
 std::atomic<bool> g_paused{false};
 std::atomic<int> g_pending{0};          /* steps asked for, not run yet */
 std::atomic<unsigned> g_steps{0};       /* ticks stepped since the pause */
 constexpr int kMaxPending = 4;          /* (a held key does not queue a burst) */
+#ifdef _WIN32
 /* The indicator shows until then (Clock's ticks): kShownFor after each F5 */
 std::atomic<long long> g_shownUntil{0};
 constexpr auto kShownFor = std::chrono::seconds(3);
@@ -27,20 +32,27 @@ void show_indicator()
 {
     g_shownUntil = (Clock::now() + kShownFor).time_since_epoch().count();
 }
+#endif
 
 } // namespace
 
 void key_step()
 {
+#ifdef _WIN32
     show_indicator();
+#endif
     if (!g_paused.load()) {
         g_pending = 0;
         g_steps = 0;
         g_paused = true;
+#ifdef _WIN32
         char step[32], run[32];
         input_map::hotkey_text(input_map::kHotPause, step, sizeof(step));
         input_map::hotkey_text(input_map::kHotResume, run, sizeof(run));
         pclog::write("frame step: paused (%s one tick, %s run)", step, run[0] != '\0' ? run : "no key to");
+#else
+        pclog::write("frame step: paused");
+#endif
         return;
     }
     if (g_pending.load() < kMaxPending)
@@ -73,6 +85,7 @@ bool take_step()
     return false;
 }
 
+#ifdef _WIN32
 void present(ID3D11RenderTargetView *bb)
 {
     using overlay::rgba;
@@ -100,5 +113,6 @@ void present(ID3D11RenderTargetView *bb)
     overlay::text(x + pad, y + pad + lineH, s, l2, rgba(200, 200, 200, 255));
     overlay::end(bb);
 }
+#endif
 
 } // namespace frame_step

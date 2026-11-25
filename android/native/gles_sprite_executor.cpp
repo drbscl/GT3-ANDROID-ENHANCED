@@ -37,18 +37,30 @@ bool blend(const gs::Blend &b)
 }
 }
 
-bool GlesSpriteExecutor::submit(const pglr::CmdList &list)
+bool GlesSpriteExecutor::submit(const pglr::CmdList &list, const Sublists *sublists)
 {
-    if (!sprites_.init())
+    return sprites_.init() && execute(list, sublists, 0) && glGetError() == GL_NO_ERROR;
+}
+
+bool GlesSpriteExecutor::execute(const pglr::CmdList &list, const Sublists *sublists, unsigned depth)
+{
+    if (depth >= 32)
         return false;
     for (size_t i = 0; i < list.size(); ++i) {
         const auto type = list.type(i);
-        if (!command(type, list.payload(i))) {
+        if (type == pglr::CMD_SUBCALL && sublists) {
+            const auto &call = *static_cast<const pglr::CmdSubcall *>(list.payload(i));
+            const auto found = sublists->find(call.key);
+            if (found == sublists->end() || !execute(found->second, sublists, depth + 1)) {
+                pclog::write("GLES: invalid GS sublist at command %zu", i);
+                return false;
+            }
+        } else if (!command(type, list.payload(i))) {
             pclog::write("GLES: unsupported or invalid GS command %u at index %zu", unsigned(type), i);
             return false;
         }
     }
-    return glGetError() == GL_NO_ERROR;
+    return true;
 }
 
 bool GlesSpriteExecutor::command(pglr::CmdType type, const void *payload)
@@ -324,4 +336,19 @@ bool GlesSpriteExecutor::blit(uint32_t frameBlock, GLuint destination, GlesRende
     glDisable(GL_SCISSOR_TEST);
     it->second.target.blit(destination, source, output, filter);
     return glGetError() == GL_NO_ERROR;
+}
+
+bool GlesSpriteExecutor::blit_display(uint32_t frameBlock, uint32_t psm, int x, int y, int w, int h,
+                                     GlesRenderTarget::Rect output) const
+{
+    const auto it = targets_.find(frameBlock);
+    if (it == targets_.end())
+        return false;
+    const Frame &frame = it->second;
+    if (frame.needsClear || frame.psm != psm || x < 0 || y < 0 || w <= 0 || h <= 0 ||
+        x > frame.width || y > frame.height || w > frame.width - x || h > frame.height - y)
+        return false;
+    const auto sx = [&frame](int n) { return n * frame.target.width() / frame.width; };
+    const auto sy = [&frame](int n) { return (frame.height - n) * frame.target.height() / frame.height; };
+    return blit(frameBlock, 0, {sx(x), sy(y + h), sx(x + w), sy(y)}, output, GL_LINEAR);
 }
