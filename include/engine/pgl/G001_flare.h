@@ -31,6 +31,7 @@
 
 #include "game/game.h"
 #include <stdarg.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -195,7 +196,7 @@ typedef void (*PglColorGenFunc)(void *dst, const void *xyz, const void *normals,
 typedef void (*PglPartTexFunc)(s32 tex);
 /* GsReadbackRec.callback, copied from GsContext.readbackCallback by
  * gs_download_image; called with the destination and readbackArg. */
-typedef void (*GsReadbackFunc)(u32 madr, u32 arg);
+typedef void (*GsReadbackFunc)(uintptr_t madr, u32 arg);
 
 /* Drawing context, 0xBC0 bytes, at scratchpad 0x70003000 (GS_CTX).  The VU1
  * lighting block 0x1E0..0x2DF is sent by the u115 lighting modes
@@ -927,7 +928,7 @@ int  fmt_put_octal(PglPutcFunc put, int flags, int width, int prec, u64 v,
                    int sign);                               /* 0x0024D9C0 */
 int  fmt_put_hex(PglPutcFunc put, int flags, int width, int prec, u64 v,
                  int conv);                                 /* 0x0024DA38 */
-int  fmt_vprintf(PglPutcFunc put, const u8 *fmt, const u8 *args); /* 0x0024DB30 %d %u %t %o %i %x %X %c %s */
+int  fmt_vprintf(PglPutcFunc put, const u8 *fmt, va_list args);  /* 0x0024DB30 %d %u %t %o %i %x %X %c %s */
 
 /* vu1_lighting.c */
 void vifmodel_draw_lit(const VifModel *m, u32 prog);        /* 0x0024E2B8 */

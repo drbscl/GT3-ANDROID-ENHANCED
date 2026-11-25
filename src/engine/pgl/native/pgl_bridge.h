@@ -33,9 +33,10 @@ void pglr_init(void);
 
 /* 64-bit counters shared with the vblank handler (it runs on the timer
  * thread; 64-bit loads and stores are not atomic on x86). */
-uint64_t pglr_load64(const volatile uint64_t *p);
-void     pglr_store64(volatile uint64_t *p, uint64_t v);
-void     pglr_add64(volatile uint64_t *p, uint64_t v);
+/* These point into the original engine's `u64` fields. */
+uint64_t pglr_load64(const volatile unsigned long long *p);
+void     pglr_store64(volatile unsigned long long *p, uint64_t v);
+void     pglr_add64(volatile unsigned long long *p, uint64_t v);
 
 /* A CPU cycle counter (gfx_perf_counter0: the cameras seed random numbers
  * with it). */
@@ -114,7 +115,7 @@ void pglr_gpu_section(int id);
 /* gs_flush_dirty_regs / pgl_send_dirty_regs: the shadows pgl emits (mask:
  * GsContext.dirty bits - 0..12 context 1, 16..28 context 2, 32..41 the
  * general registers; reg / gen the shadow arrays). */
-void pglr_regs(uint64_t mask, const uint64_t *reg, const uint64_t *gen);
+void pglr_regs(uint64_t mask, const unsigned long long *reg, const unsigned long long *gen);
 /* One A+D register write (GS register address SCE_GS_*). */
 void pglr_ad(uint32_t gsReg, uint64_t value);
 
@@ -315,9 +316,9 @@ void pglr_movie_show(int slot, uint32_t seq);
 
 /* gs_download_image: w x h pixels at (sx, sy) of the buffer (sbp blocks,
  * sbw) read back as psm into dst, then callback(madr, arg) if set. */
-typedef void (*PglrReadbackFunc)(uint32_t madr, uint32_t arg);
+typedef void (*PglrReadbackFunc)(uintptr_t madr, uint32_t arg);
 void pglr_readback(uint32_t sbp, uint32_t sbw, uint32_t spsm, int sx, int sy, int w, int h,
-                   void *dst, PglrReadbackFunc callback, uint32_t madr, uint32_t arg);
+                   void *dst, PglrReadbackFunc callback, uintptr_t madr, uint32_t arg);
 /* PC (flare_readback): the next readback is the flare result strip's.  The
  * glows read their texels on the GPU (PglrModelPart.flareQ), so it is done
  * only for GT3PC_FLARE_LOG; otherwise skipped, the CPU never waits for the

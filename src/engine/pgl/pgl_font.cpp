@@ -1181,7 +1181,7 @@ void font_vprintf(const char *fmt, va_list ap)
         font_begin();
     if (st->align != 0)
         font_apply_align(st, fmt, ap);
-    fmt_vprintf(font_putc, (const u8 *)fmt, (const u8 *)ap);
+    fmt_vprintf(font_putc, (const u8 *)fmt, ap);
     if (!wasOpen)
         font_end();
 }
@@ -1203,7 +1203,7 @@ void font_apply_align(GsLibState *st, const char *fmt, va_list ap)
         st->startY = y;
         st->maxX = x;
         st->lastChar = -1;
-        fmt_vprintf(font_measure_char, (const u8 *)fmt, (const u8 *)ap);
+        fmt_vprintf(font_measure_char, (const u8 *)fmt, ap);
         xEnd = st->curX;
         yEnd = st->curY;
         if (xEnd < st->maxX)
@@ -1293,7 +1293,7 @@ int fmt_vsprintf(char *buf, const char *fmt, va_list ap)
     int n;
 
     st->out = buf;
-    n = fmt_vprintf(sprintf_putc, (const u8 *)fmt, (const u8 *)ap);
+    n = fmt_vprintf(sprintf_putc, (const u8 *)fmt, ap);
     *st->out = 0;
     st->out = NULL;
     return n;
@@ -1732,11 +1732,9 @@ int fmt_parse_uint(const u8 **pp)
  * %g %E %G consume their argument and print nothing, as %n and %p.
  * Returns the characters counted, -1 when the callback fails.  Quirks
  * kept: %c and %s are not counted; a '*' precision goes into the width; an
- * unknown conversion prints the text after the '%'.  PC: `args' is the
- * caller's va_list (MSVC x86: a char pointer), read with va_arg. */
-int fmt_vprintf(PglPutcFunc put, const u8 *fmt, const u8 *args)
+ * unknown conversion prints the text after the '%'. */
+static int fmt_read_args(PglPutcFunc put, const u8 *fmt, va_list &ap)
 {
-    va_list ap = (va_list)args;
     const u8 *p;
     const u8 *spec;
     u32 c;
@@ -1884,4 +1882,13 @@ next:
         p++;
     }
     return count;
+}
+
+int fmt_vprintf(PglPutcFunc put, const u8 *fmt, va_list args)
+{
+    va_list copy;
+    va_copy(copy, args);
+    const int result = fmt_read_args(put, fmt, copy);
+    va_end(copy);
+    return result;
 }

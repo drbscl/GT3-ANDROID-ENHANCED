@@ -29,6 +29,7 @@
 
 #include <stddef.h>
 #include <stdarg.h>
+#include <stdint.h>
 
 /* ======================================================================== */
 /* The context                                                              */
@@ -237,10 +238,6 @@ enum {
 #define STMASK_DEFAULT      0xC0C0C0C0u
 #define VU1_BUF_OFFSET      0x1B3
 
-/* The PS2 packet buffer's addresses are plain pointers here: the segment
- * bits of uncached access (gfx_set_packet_access) are not ORed in. */
-#define DMA_ADDR(p)         ((u32)(p))
-
 static inline void gs_put_cnt_direct(u32 *p, u32 qwc)
 {
     p[0] = DMATAG_CNT(qwc);
@@ -253,7 +250,7 @@ static inline void gs_put_next_tag(u32 *link, u32 *next)
     if (link == NULL)
         return;
     link[0] = DMATAG_NEXT;
-    link[1] = (u32)next;
+    link[1] = static_cast<u32>(reinterpret_cast<uintptr_t>(next)); // Legacy DMA word; native execution never reads it.
     link[2] = 0;
     link[3] = 0;
 }
@@ -268,14 +265,14 @@ static inline void gs_put_tag(u32 *p, u32 tag)
 }
 
 /* The packet headers (gfx_begin_packet / gfx_begin_subpacket). */
-typedef struct GsFrameHeader {
+typedef struct alignas(16) GsFrameHeader {
     u32 *vif1Chain;         /* 0x00 */
     u32 *gifChain;          /* 0x04 */
     u32 *save0;             /* 0x08 */
     u32 *save1;             /* 0x0C */
 } GsFrameHeader;
 
-typedef struct GsSubPacketHeader {
+typedef struct alignas(16) GsSubPacketHeader {
     u32 *vif1Chain;         /* 0x00 */
     u32 *gifChain;          /* 0x04 */
     u64  written;           /* 0x08 the registers the sub-packet emitted */

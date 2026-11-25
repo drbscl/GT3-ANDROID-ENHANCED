@@ -890,7 +890,7 @@ GsFrameHeader *gfx_begin_packet(void)
 
     p = ctx->cur;
     ctx->frameHdr = (GsFrameHeader *)p;
-    p += 4;
+    p += sizeof(GsFrameHeader) / sizeof(*p);
     hdr = ctx->frameHdr;
     hdr->gifChain = p;
     hdr->save0 = NULL;
@@ -978,7 +978,7 @@ GsSubPacketHeader *gfx_begin_subpacket(void)
         hdr->save1 = ctx->tail1;
     }
     ctx->subHdr = (GsSubPacketHeader *)cur;
-    cur += 4;
+    cur += sizeof(GsSubPacketHeader) / sizeof(*cur);
     sub = ctx->subHdr;
     sub->gifChain = cur;
     sub->written = 0;

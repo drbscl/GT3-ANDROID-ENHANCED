@@ -81,7 +81,7 @@ struct CmdTex1   { const void *img; uint32_t vramBase; uint32_t copyBytes; };
 /* flags: READBACK_FLARE, the flare result strip's (pglr_readback_flare) */
 struct CmdReadback {
     uint32_t sbp, sbw, spsm; int32_t sx, sy, w, h; void *dst;
-    PglrReadbackFunc cb; uint32_t madr, arg;
+    PglrReadbackFunc cb; uintptr_t madr; uint32_t arg;
     uint32_t flags;
 };
 enum : uint32_t { READBACK_FLARE = 1u };

@@ -170,7 +170,7 @@ void gs_download_image(u32 fbWordAddr, int psm, int fbw, int sx, int sy, int w, 
     GsContext *ctx = GS_SPR_CTX;
 
     pglr_readback(bitblt_dbp(fbWordAddr), bitblt_dbw(fbw), (u32)psm & 0x3F, sx, sy, w, h, dst,
-                  (PglrReadbackFunc)ctx->readbackCallback, (u32)dst, ctx->readbackArg);
+                  ctx->readbackCallback, reinterpret_cast<uintptr_t>(dst), ctx->readbackArg);
 }
 
 /* ======================================================================== */

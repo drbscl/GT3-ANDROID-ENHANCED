@@ -185,12 +185,12 @@ void pglr_init(void)
     pclog::write("pgl: native renderer up (output scale %.3f)", output_scale());
 }
 
-uint64_t pglr_load64(const volatile uint64_t *p)
+uint64_t pglr_load64(const volatile unsigned long long *p)
 {
     return (uint64_t)_InterlockedCompareExchange64((volatile long long *)p, 0, 0);
 }
 
-void pglr_store64(volatile uint64_t *p, uint64_t v)
+void pglr_store64(volatile unsigned long long *p, uint64_t v)
 {
     long long old = _InterlockedCompareExchange64((volatile long long *)p, 0, 0);
     for (;;) {
@@ -201,7 +201,7 @@ void pglr_store64(volatile uint64_t *p, uint64_t v)
     }
 }
 
-void pglr_add64(volatile uint64_t *p, uint64_t v)
+void pglr_add64(volatile unsigned long long *p, uint64_t v)
 {
     long long old = _InterlockedCompareExchange64((volatile long long *)p, 0, 0);
     for (;;) {
@@ -604,7 +604,7 @@ void pglr_present_again(void)
 /* Recording                                                                */
 /* ======================================================================== */
 
-void pglr_regs(uint64_t mask, const uint64_t *reg, const uint64_t *gen)
+void pglr_regs(uint64_t mask, const unsigned long long *reg, const unsigned long long *gen)
 {
     CmdRegs *c = (CmdRegs *)g_rec->add(CMD_REGS, sizeof(CmdRegs));
     c->mask = mask;
@@ -800,7 +800,7 @@ void pglr_readback_flare(void)
 }
 
 void pglr_readback(uint32_t sbp, uint32_t sbw, uint32_t spsm, int sx, int sy, int w, int h, void *dst,
-                   PglrReadbackFunc callback, uint32_t madr, uint32_t arg)
+                   PglrReadbackFunc callback, uintptr_t madr, uint32_t arg)
 {
     CmdReadback *c = (CmdReadback *)g_rec->add(CMD_READBACK, sizeof(CmdReadback));
     c->flags = g_nextReadbackFlare ? READBACK_FLARE : 0;
