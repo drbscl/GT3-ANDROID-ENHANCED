@@ -1,0 +1,26 @@
+# GT3 Enhanced on Android
+
+The Android project builds a launcher that opens a user-selected GT3 ISO with Android's system file picker and indexes `GT3.VOL` through the fork's existing native disc reader. The URI grant survives an app restart. Disc data is read in place; the app does not request broad storage access or extract the disc. The selected file must be readable by position, so use a local ISO if your document provider only streams files. A D-pad and the controller's south button can open the picker.
+
+This APK is a **disc launcher, not a playable build**. It does not launch the Windows executable or include a PS2 emulator. Game settings and the in-game controls are not exposed until a native game session can consume them.
+
+## Build and install
+
+Use a JDK 17 or 21, Gradle 8.13, and an Android SDK with `platforms;android-35`, `build-tools;35.0.0`, `platform-tools`, `ndk;28.2.13676358`, and `cmake;3.31.6` installed. Set `ANDROID_HOME` to that SDK.
+
+```sh
+gradle -p android :app:assembleDebug
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+The APK includes the launcher JNI library for `arm64-v8a` and `armeabi-v7a`. This is not an ABI claim about the game runtime. No ISO or extracted game files are included.
+
+## Upstream integration and runtime work
+
+Keep the Windows entry point, launcher, renderer and build tree in place. Android owns its UI, JNI and platform implementations here; both platforms compile the same game, engine and disc-format sources where portable. Merge upstream source changes into their existing paths rather than keeping an Android copy of `src/game` or `src/engine`. The descriptor branch in `src/launcher/iso9660.*` and `src/platform/disc_image.*` is the shared storage interface; the Windows path and CHD reader remain the desktop route.
+
+1. **Prove the runtime ABI.** The current game relocates disk data into native pointer fields in place. The ARM64 NDK rejects even the game entry translation unit on asserted structure sizes. ARMv7 preserves the pointer width and compiled that unit, but is only viable on a 32-bit-capable Android device; the API 35 ARM64 emulator used here reports no 32-bit ABI. Do not remove layout assertions or publish the launcher ABI as a game ABI. For ARM64, separate 32-bit serialized records from runtime pointers, starting with menu layouts, models and other formats that perform in-place relocation. Compare decoded data against the Windows build before moving to gameplay.
+2. **Bring up a native game session.** Reuse the game boot and tick loop with Android adapters for the scheduler, files/saves, audio, surface lifetime and presentation. Preserve the scheduler's one-active-game-thread semantics. The GS command recording can be reused, but the current execution and presentation code makes direct D3D11 calls. Put the Android graphics backend behind shared GS draw/resource contracts; validate sprites, depth, destination alpha, model rendering and video before chasing frame rate. Feed release metadata, region and settings to boot before enabling Play.
+3. **Integrate input at the existing pad read boundary.** Touch and physical controls should supply the same PS2 pad state, preserving the game's short-tap behavior. In Auto mode, a mapped physical button or stick/trigger movement beyond its dead zone hides the overlay; connection and idle drift do not. A screen touch or disconnect restores touch mode. Clear latched input on a source switch, focus loss, surface teardown and touch cancellation. Verify this in a menu and while steering and accelerating simultaneously in a race.
+
+A release smoke test needs a user-supplied disc: open the launcher, pick the image, start the game, enter a race, exercise both input sources, and confirm a memory-card save survives a full app restart. Synthetic ISO fixtures verify storage and error handling, not gameplay.

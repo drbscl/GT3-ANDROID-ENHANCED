@@ -1,12 +1,25 @@
 /* volume.cpp - the files of Gran Turismo 3's GT3.VOL (volume.h). */
 #include "volume.h"
 
-#include "platform/ui_text.h"  /* PC (2026-11-16): the interface's languages */
+#include "disc_diagnostics.h"
 
 #include <string.h>
+#ifndef _WIN32
+#include <strings.h>
+#endif
+
+using disc_diagnostics::tr;
 
 namespace volume {
 namespace {
+
+#ifdef _WIN32
+using ::_stricmp;
+using ::_strnicmp;
+#else
+constexpr auto _stricmp = strcasecmp;
+constexpr auto _strnicmp = strncasecmp;
+#endif
 
 struct Toc {
     std::vector<uint8_t> data;

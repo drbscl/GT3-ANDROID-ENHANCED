@@ -14,6 +14,11 @@ Then open the launcher, extract the game files from any of the three main versio
 or run the game from a disc file directly,
 configure the settings, and play.
 
+## Android
+
+The [Android launcher](android/README.md) is built separately from Windows.
+It can select and inspect GT3 ISOs; native game playback is not yet available.
+
 
 
 # Perfect 1:1 parity with the PlayStation 2 original, only better:

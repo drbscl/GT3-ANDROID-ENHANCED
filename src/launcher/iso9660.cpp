@@ -17,13 +17,24 @@
  * big-endian half, and the PS2's own driver reads only the little-endian
  * half too. */
 #include "iso9660.h"
-#include "chd_image.h"         /* PC (2026-11-23): an image stored as a CHD */
-#include "util.h"
-#include "platform/ui_text.h"  /* PC (2026-11-16): the interface's languages */
+#include "disc_diagnostics.h"
 
+#ifdef _WIN32
+#include "chd_image.h"
+#include "util.h"
 #include <windows.h>
+#else
+#include <algorithm>
+#include <cerrno>
+#include <fcntl.h>
+#include <limits>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include <string.h>
+
+using disc_diagnostics::tr;
 
 namespace iso9660 {
 namespace {
@@ -31,6 +42,36 @@ namespace {
 constexpr uint32_t kFirstDescriptor = 16;
 constexpr uint32_t kMaxDescriptors = 64;      /* give up on a terminator-less image after this */
 constexpr uint32_t kMaxDirectorySize = 16u << 20;
+
+std::wstring disc_name(const std::string &name)
+{
+#ifdef _WIN32
+    return util::widen(name);
+#else
+    // ISO 9660 identifiers (as opposed to Joliet ones) are single-byte.
+    return std::wstring(name.begin(), name.end());
+#endif
+}
+
+std::wstring name_error(const wchar_t *format, const std::string &name)
+{
+#ifdef _WIN32
+    return trf(format, disc_name(name).c_str());
+#else
+    std::wstring message(format);
+    message.replace(message.find(L"%s"), 2, disc_name(name));
+    return message;
+#endif
+}
+
+#ifndef _WIN32
+static_assert(sizeof(off_t) >= 8, "ISO reads require 64-bit file offsets");
+
+std::wstring io_error(const wchar_t *message, int code)
+{
+    return std::wstring(message) + L" (errno " + std::to_wstring(code) + L")";
+}
+#endif
 
 uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
@@ -88,30 +129,52 @@ Image::~Image() { close(); }
 
 void Image::close()
 {
+#ifdef _WIN32
     if (handle_)
         CloseHandle(handle_);
     handle_ = nullptr;
     delete chd_;                                /* PC (2026-11-23) */
     chd_ = nullptr;
+#else
+    if (fd_ != -1)
+        ::close(fd_);
+    fd_ = -1;
+#endif
     image_size_ = 0;
     volume_sectors_ = 0;
     volume_id_.clear();
     root_ = Entry();
 }
 
+#ifdef _WIN32
 std::string Image::container() const
 {
     return chd_ != nullptr ? chd_->describe() : std::string();
 }
+#endif
 
 bool Image::read_raw(uint64_t offset, void *buf, uint32_t size, std::wstring *error) const
 {
+#ifdef _WIN32
     if (chd_ != nullptr)                        /* PC (2026-11-23): a CHD's image */
         return chd_->read(offset, buf, size, error);
     /* A positioned read on a synchronous handle: the OVERLAPPED only carries
      * the offset, so several threads may read the same Image. */
+#else
+    if (fd_ == -1) {
+        if (error)
+            *error = L"no disc image is open";
+        return false;
+    }
+    if (offset > image_size_ || size > image_size_ - offset) {
+        if (error)
+            *error = tr(L"it ends too early (is the image complete?)");
+        return false;
+    }
+#endif
     uint8_t *p = static_cast<uint8_t *>(buf);
     while (size) {
+#ifdef _WIN32
         OVERLAPPED ov = {};
         ov.Offset = (DWORD)offset;
         ov.OffsetHigh = (DWORD)(offset >> 32);
@@ -123,6 +186,17 @@ bool Image::read_raw(uint64_t offset, void *buf, uint32_t size, std::wstring *er
                                                  : util::system_error_text(err);
             return false;
         }
+#else
+        const size_t count = std::min<size_t>(size, std::numeric_limits<ssize_t>::max());
+        const ssize_t got = pread(fd_, p, count, static_cast<off_t>(offset));
+        if (got < 0) {
+            if (errno == EINTR)
+                continue;
+            if (error)
+                *error = io_error(L"the file could not be read", errno);
+            return false;
+        }
+#endif
         if (got == 0) {
             if (error)
                 *error = tr(L"it ends too early (is the image complete?)");
@@ -130,11 +204,12 @@ bool Image::read_raw(uint64_t offset, void *buf, uint32_t size, std::wstring *er
         }
         p += got;
         offset += got;
-        size -= got;
+        size -= static_cast<uint32_t>(got);
     }
     return true;
 }
 
+#ifdef _WIN32
 bool Image::open(const std::wstring &path, std::wstring *error)
 {
     close();
@@ -146,7 +221,6 @@ bool Image::open(const std::wstring &path, std::wstring *error)
         return false;
     }
     handle_ = h;
-    path_ = path;
     LARGE_INTEGER sz;
     if (!GetFileSizeEx(h, &sz)) {
         if (error)
@@ -173,7 +247,41 @@ bool Image::open(const std::wstring &path, std::wstring *error)
             image_size_ = chd_->size();
         }
     }
+    return read_descriptor(error);
+}
+#else
+bool Image::open_fd(int fd, std::wstring *error)
+{
+    close();
+    do {
+        fd_ = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    } while (fd_ == -1 && errno == EINTR);
+    if (fd_ == -1) {
+        if (error)
+            *error = io_error(L"the disc image descriptor could not be duplicated", errno);
+        return false;
+    }
 
+    struct stat st;
+    if (fstat(fd_, &st) == -1) {
+        if (error)
+            *error = io_error(L"the disc image size could not be read", errno);
+        close();
+        return false;
+    }
+    if (!S_ISREG(st.st_mode) || st.st_size < 0) {
+        if (error)
+            *error = L"select an ISO file from a provider that supports random access";
+        close();
+        return false;
+    }
+    image_size_ = static_cast<uint64_t>(st.st_size);
+    return read_descriptor(error);
+}
+#endif
+
+bool Image::read_descriptor(std::wstring *error)
+{
     const wchar_t *not_iso = N_(L"this file is not a disc image (no ISO 9660 file system)");
     if (image_size_ < (uint64_t)(kFirstDescriptor + 1) * kSectorSize) {
         if (error)
@@ -233,7 +341,7 @@ bool Image::read(const Entry &file, uint64_t offset, void *buf, uint32_t size, s
 {
     if (offset > file.size || size > file.size - offset) {
         if (error)
-            *error = trf(L"read past the end of %s", util::widen(file.name).c_str());
+            *error = name_error(N_(L"read past the end of %s"), file.name);
         return false;
     }
     uint8_t *p = static_cast<uint8_t *>(buf);
@@ -258,7 +366,7 @@ bool Image::read_all(const Entry &file, std::string *out, std::wstring *error) c
 {
     if (file.size > (64u << 20)) {
         if (error)
-            *error = trf(L"%s is too large to read at once", util::widen(file.name).c_str());
+            *error = name_error(N_(L"%s is too large to read at once"), file.name);
         return false;
     }
     out->assign((size_t)file.size, '\0');
@@ -308,8 +416,8 @@ bool Image::read_dir(const Entry &dir, std::vector<Entry> *out, std::wstring *er
         if (b[pos + 26] || b[pos + 27]) {
             /* Interleaved files (CD-XA audio / video) do not occur on PS2 DVDs. */
             if (error)
-                *error = trf(L"the disc image has an interleaved file (%s), which is not supported",
-                             util::widen(e.name).c_str());
+                *error = name_error(N_(L"the disc image has an interleaved file (%s), which is not supported"),
+                                    e.name);
             return false;
         }
         if (!self_or_parent) {
@@ -348,7 +456,7 @@ bool Image::find(const std::string &path, Entry *out, std::wstring *error) const
 
         if (!cur.is_directory) {
             if (error)
-                *error = util::widen(path) + L" was not found on the disc";
+                *error = disc_name(path) + L" was not found on the disc";
             return false;
         }
         std::vector<Entry> entries;
@@ -363,7 +471,7 @@ bool Image::find(const std::string &path, Entry *out, std::wstring *error) const
             }
         if (!found) {
             if (error)
-                *error = util::widen(path) + L" was not found on the disc";
+                *error = disc_name(path) + L" was not found on the disc";
             return false;
         }
     }

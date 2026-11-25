@@ -9,9 +9,11 @@
  * away. */
 #include "inflate.h"
 
-#include "platform/ui_text.h"  /* PC (2026-11-16): the interface's languages */
+#include "disc_diagnostics.h"
 
 #include <string.h>
+
+using disc_diagnostics::tr;
 
 namespace inflate {
 namespace {

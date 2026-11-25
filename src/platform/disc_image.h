@@ -40,13 +40,22 @@ struct File {
     bool packed = false;    /* gzip-packed */
 };
 
+#ifdef _WIN32
 /* Opens the image at `image' (UTF-8) and lists the files of its volume
  * `volume' ("GT3.VOL", "FOLDER/GT3.VOL"; "": GT3.VOL); `language': the
  * disc's own ("JP", "US", "BR"...: its courses' region folder).  False with
  * the reason in *error.  Once, before the first file is opened. */
 bool mount(const std::string &image, const std::string &volume, const std::string &language, std::string *error);
+#else
+/* Mounts a seekable ISO descriptor (e.g. an Android document-provider
+ * descriptor). The caller may close fd on return. `name` is for the log,
+ * never opened as a path. `volume` and `language` are as above.
+ * Mounting invalidates earlier File references; do not mount during reads. */
+bool mount_fd(int fd, const std::string &name, const std::string &volume, const std::string &language,
+              std::string *error);
+#endif
 bool mounted();
-/* The image's path as given to mount (UTF-8), for the log. */
+/* The image's path or display name, for the log. */
 const std::string &image_path();
 
 /* The file at `rel', lower case, '\' separated ("cars\day\am0006"); NULL: not

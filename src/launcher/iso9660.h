@@ -50,14 +50,21 @@ public:
     Image(const Image &) = delete;
     Image &operator=(const Image &) = delete;
 
+#ifdef _WIN32
     /* Opens `path` read-only and reads the primary volume descriptor; false
      * (with a message in `error`) when the file is not an ISO 9660 image. */
     bool open(const std::wstring &path, std::wstring *error);
-    void close();
     bool is_open() const { return handle_ != nullptr || chd_ != nullptr; }
     /* PC (2026-11-23): what the file is when it is not a plain image - a
      * CHD's "CHD v5, 4096-byte hunks (zstd, zlib, huff, flac)" - else "". */
     std::string container() const;
+#else
+    /* Opens an ISO from a seekable descriptor, including Android's document
+     * provider descriptors. The reader owns a duplicate, not `fd`. */
+    bool open_fd(int fd, std::wstring *error);
+    bool is_open() const { return fd_ != -1; }
+#endif
+    void close();
 
     uint64_t image_size() const { return image_size_; }        /* bytes of the image (a CHD: of the image it holds) */
     uint32_t volume_sectors() const { return volume_sectors_; } /* volume space size (PVD) */
@@ -87,11 +94,15 @@ public:
     bool read_raw(uint64_t offset, void *buf, uint32_t size, std::wstring *error) const;
 
 private:
+    bool read_descriptor(std::wstring *error);
     bool read_dir(const Entry &dir, std::vector<Entry> *out, std::wstring *error) const;
 
+#ifdef _WIN32
     void *handle_ = nullptr;   /* Win32 file handle (a plain image) */
     chd_image::Reader *chd_ = nullptr; /* PC (2026-11-23): the CHD it is read through instead */
-    std::wstring path_;
+#else
+    int fd_ = -1;
+#endif
     uint64_t image_size_ = 0;
     uint32_t volume_sectors_ = 0;
     std::string volume_id_;

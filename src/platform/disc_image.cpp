@@ -3,13 +3,20 @@
  * readers (src/launcher/iso9660.*, volume.*, inflate.*: what the installer
  * unpacks them with), built into the game too. */
 #include "platform/disc_image.h"
-#include "platform/log.h"
 
 #include "launcher/inflate.h"
 #include "launcher/iso9660.h"
 #include "launcher/volume.h"
 
+#include <stdarg.h>
+#ifdef _WIN32
+#include "platform/log.h"
 #include <windows.h>
+#elif defined(__ANDROID__)
+#include <android/log.h>
+#else
+#include <stdio.h>
+#endif
 
 #include <ctype.h>
 
@@ -42,6 +49,22 @@ std::mutex g_keptMutex;
 std::list<Kept> g_kept;
 size_t g_keptBytes = 0;
 
+void log(const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+#ifdef _WIN32
+    pclog::vwrite(format, args);
+#elif defined(__ANDROID__)
+    __android_log_vprint(ANDROID_LOG_INFO, "GT3", format, args);
+#else
+    vfprintf(stderr, format, args);
+    fputc('\n', stderr);
+#endif
+    va_end(args);
+}
+
+#ifdef _WIN32
 std::wstring widen_utf8(const std::string &s)
 {
     if (s.empty())
@@ -57,9 +80,11 @@ std::wstring widen_utf8(const std::string &s)
         MultiByteToWideChar(cp, 0, s.c_str(), (int)s.size(), &w[0], n);
     return w;
 }
+#endif
 
 std::string narrow_utf8(const std::wstring &w)
 {
+#ifdef _WIN32
     if (w.empty())
         return std::string();
     const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
@@ -67,21 +92,27 @@ std::string narrow_utf8(const std::wstring &w)
     if (n > 0)
         WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &s[0], n, nullptr, nullptr);
     return s;
+#else
+    // Non-Windows disc diagnostics are English; ISO identifiers are byte strings.
+    return std::string(w.begin(), w.end());
+#endif
 }
 
-} // namespace
-
-bool mount(const std::string &image, const std::string &volume, const std::string &language, std::string *error)
+void reset_mount(const std::string &name)
 {
-    std::wstring err;
+    g_image.close();
+    g_volume = {};
     g_mounted = false;
     g_files.clear();
     g_byName.clear();
-    g_path = image;
-    if (!g_image.open(widen_utf8(image), &err)) {
-        *error = narrow_utf8(err);
-        return false;
-    }
+    g_path = name;
+    g_kept.clear();
+    g_keptBytes = 0;
+}
+
+bool index_image(const std::string &volume, const std::string &language, std::string *error)
+{
+    std::wstring err;
     const std::string name = volume.empty() ? std::string("GT3.VOL") : volume;
     if (!g_image.find(name, &g_volume, &err) || g_volume.is_directory) {
         *error = "it has no " + name + " (another disc image is at this path now?)";
@@ -124,14 +155,44 @@ bool mount(const std::string &image, const std::string &volume, const std::strin
             g_files.push_back(std::move(f));
     }
     g_mounted = true;
-    pclog::write("disc image: %s", image.c_str());
-    if (!g_image.container().empty())           /* PC (2026-11-23): a CHD's (launcher/chd_image.h) */
-        pclog::write("disc image: a %s", g_image.container().c_str());
-    pclog::write("disc image: %s, %llu bytes at sector %u: %u files, %u of them packed%s", name.c_str(),
+    log("disc image: %s", g_path.c_str());
+#ifdef _WIN32
+    const std::string container = g_image.container();
+    if (!container.empty())
+        log("disc image: a %s", container.c_str());
+#endif
+    log("disc image: %s, %llu bytes at sector %u: %u files, %u of them packed%s", name.c_str(),
                  (unsigned long long)g_volume.size, g_volume.extents.empty() ? 0u : g_volume.extents[0].lba,
                  (unsigned)g_files.size(), packed, flat ? (", its courses in courses\\" + region).c_str() : "");
     return true;
 }
+
+} // namespace
+
+#ifdef _WIN32
+bool mount(const std::string &image, const std::string &volume, const std::string &language, std::string *error)
+{
+    reset_mount(image);
+    std::wstring err;
+    if (!g_image.open(widen_utf8(image), &err)) {
+        *error = narrow_utf8(err);
+        return false;
+    }
+    return index_image(volume, language, error);
+}
+#else
+bool mount_fd(int fd, const std::string &name, const std::string &volume, const std::string &language,
+              std::string *error)
+{
+    reset_mount(name);
+    std::wstring err;
+    if (!g_image.open_fd(fd, &err)) {
+        *error = narrow_utf8(err);
+        return false;
+    }
+    return index_image(volume, language, error);
+}
+#endif
 
 bool mounted()
 {
@@ -164,7 +225,7 @@ bool read(const File &f, uint64_t offset, void *buf, uint32_t bytes)
         return true;
     std::wstring err;
     if (!g_image.read(g_volume, f.offset + offset, buf, bytes, &err)) {
-        pclog::write("disc image: %s: read of %u bytes at %llu failed (%s)", f.rel.c_str(), bytes,
+        log("disc image: %s: read of %u bytes at %llu failed (%s)", f.rel.c_str(), bytes,
                      (unsigned long long)offset, narrow_utf8(err).c_str());
         return false;
     }
@@ -187,7 +248,7 @@ std::shared_ptr<const std::vector<uint8_t>> unpacked(const File &f)
     if (!read(f, 0, stored.data(), f.stored))
         return nullptr;
     if (!inflate::gunzip(stored.data(), stored.size(), out.get(), &err) || out->size() != f.size) {
-        pclog::write("disc image: %s could not be unpacked (%s): the image is damaged", f.rel.c_str(),
+        log("disc image: %s could not be unpacked (%s): the image is damaged", f.rel.c_str(),
                      err.empty() ? "wrong size" : narrow_utf8(err).c_str());
         return nullptr;
     }
