@@ -30,6 +30,8 @@ Android's game heap uses the shared allocator with native-width addresses and an
 Android's read-only `host:data` drive turns the indexed ISO into the RoFS directory view the game expects. The engine's real TOC lookup and reads of plain and gzip-packed files have been checked on the ARM64 emulator using a synthetic disc.
 The first localized text archive loaded by `game_init`, `text/realtime.dat`, is read directly through its fixed-width offsets on both ABIs. The reader does not rewrite the asset or allocate a second copy.
 
+GS command records, state translation, VU math and texture decoding compile for both Android ABIs without D3D headers. Android also has a GLES 3 context that survives native-window replacement and a draw path for opaque, untextured GS sprite pairs. The game is not wired to this backend yet: frame execution, textured drawing, render targets and models still need an Android implementation.
+
 A release smoke test needs a user-supplied disc: open the launcher, pick the image, start the game, enter a race, exercise both input sources, and confirm a memory-card save survives a full app restart. Synthetic ISO fixtures verify storage and error handling, not gameplay.
 
 ## Verify the Android scheduler

@@ -31,22 +31,6 @@
 
 namespace pglr {
 
-/* ======================================================================== */
-/* Command lists                                                            */
-/* ======================================================================== */
-
-void *CmdList::add(CmdType t, size_t bytes)
-{
-    size_t at = data_.size();
-    size_t total = 16 + ((bytes + 15) & ~(size_t)15);
-
-    data_.resize(at + total);
-    data_[at] = (uint8_t)t;
-    offs_.push_back((uint32_t)at);
-    keys_.push_back(0);                     /* PC: (set_last_key: the resolved runs' structure keys) */
-    return &data_[at + 16];
-}
-
 namespace {
 
 /* Frame timing (logged every GT3PC_PGL_STATS frames, default 600):

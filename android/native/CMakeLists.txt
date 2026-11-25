@@ -16,6 +16,20 @@ if(ANDROID)
     target_sources(gt3_android_disc PRIVATE host_disc.cpp)
     target_link_libraries(gt3_android_disc PRIVATE log)
 
+    add_library(gt3_android_gs STATIC
+        ../../src/engine/pgl/native/pgl_math.cpp
+        ../../src/engine/pgl/native/pgl_state_gs.cpp
+        ../../src/engine/pgl/native/pgl_state_prim.cpp
+        ../../src/engine/pgl/native/gs_tex_decode.cpp
+        ../../src/engine/pgl/native/gs_tex_format.cpp
+        ../../src/engine/pgl/native/gs_tex_layout.cpp
+        ../../src/engine/pgl/native/gs_tex_space.cpp
+    )
+    target_compile_features(gt3_android_gs PUBLIC cxx_std_17)
+    # Match the PS2 VU arithmetic's separate multiply and add operations.
+    target_compile_options(gt3_android_gs PRIVATE -ffp-contract=off)
+    target_include_directories(gt3_android_gs PUBLIC ../../src)
+
     add_library(gt3_android_kernel STATIC
         ../../src/platform/scheduler.cpp
         ../../src/platform/ee_kernel.cpp
@@ -27,6 +41,11 @@ if(ANDROID)
         PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     )
     target_link_libraries(gt3_android_kernel PRIVATE log)
+
+    add_library(gt3_android_gpu STATIC egl_context.cpp gles_flat_sprites.cpp)
+    target_compile_features(gt3_android_gpu PUBLIC cxx_std_17)
+    target_include_directories(gt3_android_gpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ../../src)
+    target_link_libraries(gt3_android_gpu PUBLIC gt3_android_gs PRIVATE gt3_android_kernel EGL GLESv3 android)
 
     add_library(gt3_android_heap STATIC
         ../../src/engine/pdistd/T530_allocator.cpp
