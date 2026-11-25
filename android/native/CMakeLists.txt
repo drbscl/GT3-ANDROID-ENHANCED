@@ -111,13 +111,43 @@ if(ANDROID)
     target_link_libraries(gt3_android_memcard PRIVATE gt3_android_kernel)
     target_compile_definitions(gt3_android_memcard PRIVATE _FILE_OFFSET_BITS=64)
 
+    add_library(gt3_android_worker STATIC
+        ../../src/engine/system/thread_util.cpp
+        ../../src/engine/io/file_missing.cpp
+    )
+    target_compile_definitions(gt3_android_worker PRIVATE GT3_PC=1)
+    target_compile_options(gt3_android_worker PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
+    target_link_libraries(gt3_android_worker PRIVATE gt3_android_format gt3_android_kernel)
+
     add_library(gt3_android_mc_manager STATIC
         ../../src/engine/io/T501_memorycard_manager.cpp
         ../../src/engine/io/mcard_io.cpp
     )
     target_compile_definitions(gt3_android_mc_manager PRIVATE GT3_PC=1)
     target_compile_options(gt3_android_mc_manager PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
-    target_link_libraries(gt3_android_mc_manager PRIVATE gt3_android_memcard gt3_android_heap gt3_android_format)
+    target_link_libraries(gt3_android_mc_manager PRIVATE
+        gt3_android_memcard gt3_android_heap gt3_android_format gt3_android_worker)
+
+    add_library(gt3_android_volume STATIC
+        ../../src/engine/io/T500_vol_toc.cpp
+        ../../src/engine/io/T502_file_resolve.cpp
+        ../../src/engine/io/T503_vol_thread.cpp
+        ../../src/engine/io/T504_file_queue.cpp
+        ../../src/engine/io/T505_host_files.cpp
+        ../../src/engine/io/T510_vol_device.cpp
+        ../../src/engine/io/T511_inflate_loader.cpp
+        ../../src/engine/io/T525_sector_cache.cpp
+        ../../src/engine/io/T526_iso9660.cpp
+        ../../src/engine/io/hostfs_io.cpp
+        ../../src/engine/pdi/T519_pdicdvd.cpp
+        ../../src/engine/pdi/T523_pdipipe.cpp
+        ../../src/engine/pdistd/T536_bit_stream_buffer.cpp
+        ../../src/engine/pdistd/T537_gzip_inflate.cpp
+    )
+    target_compile_definitions(gt3_android_volume PRIVATE GT3_PC=1)
+    target_compile_options(gt3_android_volume PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
+    target_link_libraries(gt3_android_volume PRIVATE gt3_android_disc gt3_android_mc_manager
+        gt3_android_worker gt3_android_heap gt3_android_format gt3_android_iop_sound)
 
     option(GT3_ANDROID_TEST_KERNEL "Build the existing EE scheduler test for adb shell" OFF)
     if(GT3_ANDROID_TEST_KERNEL)

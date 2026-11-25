@@ -543,10 +543,10 @@ void vol_init(const char *volName)
 
 // FUNC 0x00241B20 vol_shutdown
 //   Undoes vol_init: quit = 1, wakes the thread and waits for its end
-//   (worker_thread_join), then worker_thread_exit on the same ThreadCtx (as
-//   the original does: that is the thread-exit helper, here called by the
-//   caller), deletes the semaphore, frees the stack and the TOC
-//   (VolDevice::freeToc), stops the memory-card manager.  No callers.
+//   (worker_thread_join), then deletes the request semaphore, frees the
+//   stack and the TOC (VolDevice::freeToc), and stops the memory-card manager.
+//   The reader itself has already exited; worker_thread_exit here would
+//   terminate the caller instead.
 void vol_shutdown(void)
 {
     VolThread *vt = &vol_thread_object;
@@ -558,7 +558,6 @@ void vol_shutdown(void)
     vol_init_guard = 0;
     signal_sema_helper(vt->sema);
     worker_thread_join(&vt->worker);
-    worker_thread_exit(&vt->worker);
     DeleteSema(vt->sema);
     free(vt->stack);
     vol_device_object.freeToc();

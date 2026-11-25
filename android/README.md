@@ -41,7 +41,7 @@ Android also has a native two-slot memory-card backend under the app's private f
 
 The original PGL driver now records and presents supported 2D frames through GLES 3 on Android. A smoke test used the original frame, subpacket, sprite and display calls and checked the pixels on two successive native surfaces. The backend also accepts fixed-UV textures and packed and register-list GIF sprites. The game startup is not linked into the APK; model drawing, general GS blending and target feedback are not implemented by the Android renderer.
 
-The PAL v2.00 retail ISO was opened on the ARM64 emulator. The launcher indexed 5,428 files, and the native disc reader read early boot assets directly from it. End-to-end verification still requires launching the game, entering a race, exercising both input sources, and confirming a memory-card save survives a full app restart.
+The PAL v2.00 retail ISO was opened on the ARM64 emulator. The launcher indexed 5,428 files; the original game volume worker loaded the regional boot resources, and the native readers decoded the real `text/realtime.dat` and `gameconf/product_eu.gcf`. End-to-end verification still requires launching the game, entering a race, exercising both input sources, and saving across a full app restart.
 
 ## Verify the Android scheduler
 
