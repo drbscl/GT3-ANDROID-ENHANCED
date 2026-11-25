@@ -35,6 +35,7 @@ The original IOP boot script and its interpreter compile for both Android ABIs. 
 The native RTC service supplies the game's PS2-style JST clock and local-time conversion on Android, including daylight-saving rules for save timestamps.
 The shared game formatter builds for both ABIs and sends game log messages to Android's log backend without truncating ARM64 pointers.
 All ten shared `src/engine/pgl/pgl_*.cpp` graphics-library sources now compile for ARM64 and ARMv7. Packet headers reserve space for host pointers without changing the DMA/GIF wire records. The font formatter also reads the native variadic ABI, so measuring a string does not consume its arguments before drawing.
+The shared sound driver and native SPU2 mixer build for both ABIs. Android's OpenSL ES audio output consumes the mixer on the same scheduler clock as the game; playback callbacks, shutdown and restart were exercised on the ARM64 emulator independently of the game.
 
 The GLES 3 backend consumes the shared GS command lists for flat and fixed-UV sprites, including texture uploads, alpha tests, depth tests and scissor. The sprite subset also accepts packed and register-list GIF packets (including the bitmap text layout) and host-to-local image transfers. It tracks offscreen colour targets and can blit them to an Android window; its EGL context survives window replacement. The game is not wired to this backend yet. Unsupported draws fail submission rather than disappearing silently; models, general GS blending and target feedback are not implemented.
 

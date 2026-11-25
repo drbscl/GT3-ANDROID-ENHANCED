@@ -510,9 +510,10 @@ int snd_voice_alloc(int priority)
     for (i = 0; i < SND_NUM_VOICES; i++, voice++) {
         switch (voice->state) {
         case SND_VOICE_FREE:
-            best = voice;
-            bestIdx = i;
-            goto take;
+            voice->priority = priority;
+            if (intr_on)
+                EI();
+            return i;
         case SND_VOICE_ALLOCATED: {
             int prio = voice->priority;
 
@@ -541,7 +542,6 @@ int snd_voice_alloc(int priority)
         best->dirty = 0;
         best->keyOffReq = 1;
         best->keyOnReq = 0;
-    take:
         best->priority = priority;
     }
 

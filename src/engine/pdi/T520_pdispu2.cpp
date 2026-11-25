@@ -98,7 +98,7 @@ void pdispu2_send_state_ext(SpuState *st, SpuVoiceState *ext, int n)
                               ext != NULL && n >= SND_NATIVE_EXTRA_VOICES ? (const SndNativeVoiceState *)extCopy
                                                                          : NULL,
                               SND_NATIVE_EXTRA_VOICES, pc_sound_block_time());
-    u64 mask[2];
+    uint64_t mask[2];
     snd_native_voice_active_mask128(mask);
     g_002FCA00[0] = mask[0];
     g_002FCA00[1] = mask[1];
@@ -106,7 +106,10 @@ void pdispu2_send_state_ext(SpuState *st, SpuVoiceState *ext, int n)
 
 void pdispu2_status128(u64 out[2])
 {
-    snd_native_voice_active_mask128((uint64_t *)out);
+    uint64_t mask[2];
+    snd_native_voice_active_mask128(mask);
+    out[0] = mask[0];
+    out[1] = mask[1];
 }
 
 /* Caller: sound_init (0x0022C900), with (1, 1, 1).

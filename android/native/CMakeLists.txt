@@ -85,6 +85,20 @@ if(ANDROID)
     target_compile_options(gt3_android_format PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
     target_link_libraries(gt3_android_format PRIVATE gt3_android_kernel)
 
+    add_subdirectory(../../src/engine/sound/native ${CMAKE_CURRENT_BINARY_DIR}/sound_native)
+    add_library(gt3_android_iop_sound STATIC
+        ../../src/engine/sound/sound_driver.cpp
+        ../../src/engine/sound/sound_seq.cpp
+        ../../src/engine/pdi/T520_pdispu2.cpp
+        ../../src/engine/pdi/T521_pdibgm.cpp
+    )
+    target_compile_definitions(gt3_android_iop_sound PRIVATE GT3_PC=1)
+    target_compile_options(gt3_android_iop_sound PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
+    target_link_libraries(gt3_android_iop_sound PUBLIC gt3_sound_native PRIVATE gt3_android_kernel)
+
+    add_library(gt3_android_audio STATIC audio.cpp)
+    target_link_libraries(gt3_android_audio PUBLIC gt3_sound_native PRIVATE gt3_android_kernel OpenSLES)
+
     option(GT3_ANDROID_TEST_KERNEL "Build the existing EE scheduler test for adb shell" OFF)
     if(GT3_ANDROID_TEST_KERNEL)
         add_executable(schedtest ../../tools/schedtest/main.cpp)
