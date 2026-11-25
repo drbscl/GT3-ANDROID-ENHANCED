@@ -20,7 +20,9 @@ namespace disc {
 
 constexpr uint32_t kSectorSize = 0x800;
 
+#ifndef __ANDROID__
 bool     open(const char *volumePath);
+#endif
 uint64_t size();                                    /* gt3.vol's size in bytes */
 /* Reads `bytes' at byte offset `offset'; false on a read error or past the end. */
 bool     read_bytes(uint64_t offset, void *buf, uint32_t bytes);

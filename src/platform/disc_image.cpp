@@ -213,6 +213,16 @@ const Release &release()
 {
     return g_release;
 }
+
+uint64_t volume_size()
+{
+    return g_mounted ? g_volume.size : 0;
+}
+
+bool read_volume(uint64_t offset, void *buf, uint32_t bytes)
+{
+    return g_mounted && g_image.read(g_volume, offset, buf, bytes, nullptr);
+}
 #endif
 
 bool mounted()

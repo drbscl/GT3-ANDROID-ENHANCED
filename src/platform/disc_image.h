@@ -64,6 +64,10 @@ struct Release {
     disc_release::Version version = disc_release::Version::data_only;
 };
 const Release &release(); // cleared on a failed mount; valid until next mount
+/* Raw GT3.VOL bytes for sector-based game readers. Size is zero and reads
+ * fail without a successful mount. Offset zero is the start of the volume. */
+uint64_t volume_size();
+bool read_volume(uint64_t offset, void *buf, uint32_t bytes);
 #endif
 bool mounted();
 /* The image's path or display name, for the log. */

@@ -182,7 +182,11 @@ IsoDirRecord *iso9660_find(const char *path)
         rec->lsn = 0;
         rec->lsnBE = 0;
         rec->size = size;
+#ifdef _MSC_VER
         rec->sizeBE = _byteswap_ulong(size);
+#else
+        rec->sizeBE = __builtin_bswap32(size);
+#endif
         rec->nameLen = 9;
         memcpy(rec->name, "GT3.VOL;1", 9);
         return rec;

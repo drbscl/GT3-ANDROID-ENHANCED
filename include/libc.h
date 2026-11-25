@@ -24,6 +24,9 @@
 #include <ctype.h>
 #include <math.h>
 #include <errno.h>
+#ifndef _WIN32
+#include <strings.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -85,7 +88,12 @@ float  pc_tanf(float x);
 #define tanf        pc_tanf
 #undef  RAND_MAX
 #define RAND_MAX    0x7FFFFFFF
+#ifdef _WIN32
 #define strcasecmp  _stricmp
 #define strncasecmp _strnicmp
+#else
+#define _stricmp    strcasecmp
+#define _strnicmp   strncasecmp
+#endif
 
 #endif /* BOOT_LIBC_H */

@@ -13,7 +13,7 @@ target_include_directories(gt3_android_disc PUBLIC ../../src)
 # NDK armv7 needs the large-file variants of stat and pread.
 target_compile_definitions(gt3_android_disc PRIVATE _FILE_OFFSET_BITS=64)
 if(ANDROID)
-    target_sources(gt3_android_disc PRIVATE host_disc.cpp)
+    target_sources(gt3_android_disc PRIVATE disc.cpp host_disc.cpp)
     target_link_libraries(gt3_android_disc PRIVATE log)
 
     add_library(gt3_android_gs STATIC
