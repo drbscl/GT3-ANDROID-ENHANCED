@@ -1,0 +1,209 @@
+#include "gles_sprites.h"
+
+#include "platform/log.h"
+
+#include <cstddef>
+
+namespace {
+
+constexpr const char *kVertex = R"(#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in uvec2 firstXY;
+layout(location = 1) in uvec2 lastXY;
+layout(location = 2) in vec4 lastRGBA;
+layout(location = 3) in uvec2 firstUV;
+layout(location = 4) in uvec2 lastUV;
+uniform vec4 gsTransform;
+uniform vec2 gsPixelCenter;
+flat out vec4 color;
+out vec2 texel;
+void main() {
+    uvec2 xy = uvec2((gl_VertexID & 1) == 0 ? firstXY.x : lastXY.x,
+                     (gl_VertexID & 2) == 0 ? firstXY.y : lastXY.y);
+    vec2 windowPx = (vec2(xy) - gsTransform.xy) * (1.0 / 16.0) + gsPixelCenter;
+    gl_Position = vec4(windowPx * gsTransform.zw + vec2(-1.0, 1.0), 0.0, 1.0);
+    color = lastRGBA;
+    uvec2 uv = uvec2((gl_VertexID & 1) == 0 ? firstUV.x : lastUV.x,
+                     (gl_VertexID & 2) == 0 ? firstUV.y : lastUV.y);
+    vec2 delta = vec2(lastXY) - vec2(firstXY);
+    vec2 duv = vec2(lastUV) - vec2(firstUV);
+    vec2 slope = vec2(delta.x != 0.0 ? duv.x / delta.x : 0.0,
+                      delta.y != 0.0 ? duv.y / delta.y : 0.0);
+    texel = vec2(uv) * (1.0 / 16.0) + slope * (gsPixelCenter - 0.5);
+}
+)";
+
+constexpr const char *kFragment = R"(#version 300 es
+precision highp float;
+precision highp int;
+flat in vec4 color;
+in vec2 texel;
+uniform highp sampler2D tex;
+uniform ivec4 tfx; // function, use alpha, full vertex colour, linear
+uniform ivec3 wrapU, wrapV; // mode, minimum/mask, maximum/fix
+layout(location = 0) out vec4 rgba;
+
+int wrap(int coord, int size, ivec3 mode) {
+    if (mode.x == 0) return coord & (size - 1);
+    if (mode.x == 1) return clamp(coord, 0, size - 1);
+    if (mode.x == 2) return min(min(max(coord, mode.y), mode.z), size - 1);
+    return ((coord & mode.y) | mode.z) & (size - 1);
+}
+
+vec4 readTexel(ivec2 uv, ivec2 size) {
+    return texelFetch(tex, ivec2(wrap(uv.x, size.x, wrapU), wrap(uv.y, size.y, wrapV)), 0);
+}
+
+vec4 sampleGS() {
+    ivec2 size = textureSize(tex, 0);
+    if (tfx.w == 0)
+        return readTexel(ivec2(floor(texel)), size);
+    vec2 uv = texel - 0.5;
+    ivec2 xy = ivec2(floor(uv));
+    vec2 weight = fract(uv);
+    return mix(mix(readTexel(xy, size), readTexel(xy + ivec2(1, 0), size), weight.x),
+               mix(readTexel(xy + ivec2(0, 1), size), readTexel(xy + 1, size), weight.x), weight.y);
+}
+
+void main() {
+    if (tfx.x < 0) {
+        rgba = color;
+        return;
+    }
+    vec4 t = floor(sampleGS() * 255.0 + 0.5);
+    vec4 c = floor(color * 255.0 + 0.5);
+    vec3 rgb = tfx.x == 1 ? t.rgb : tfx.z != 0 ? floor(t.rgb * c.rgb / 255.0 + 0.5)
+                                                    : floor(t.rgb * c.rgb / 128.0);
+    if (tfx.x >= 2)
+        rgb += c.a;
+    float alpha = c.a;
+    if (tfx.y != 0)
+        alpha = tfx.x == 0 ? floor(t.a * c.a / 128.0) : tfx.x == 2 ? t.a + c.a : t.a;
+    rgba = min(vec4(rgb, alpha), 255.0) * (1.0 / 255.0);
+}
+)";
+
+GLuint compile(GLenum type, const char *source)
+{
+    GLuint shader = glCreateShader(type);
+    if (!shader)
+        return 0;
+    glShaderSource(shader, 1, &source, nullptr);
+    glCompileShader(shader);
+    GLint ok;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (ok)
+        return shader;
+    char message[1024]{};
+    glGetShaderInfoLog(shader, sizeof(message), nullptr, message);
+    pclog::write("GLES sprites: %s", message);
+    glDeleteShader(shader);
+    return 0;
+}
+
+} // namespace
+
+GlesSprites::~GlesSprites()
+{
+    glDeleteBuffers(1, &buffer_);
+    glDeleteVertexArrays(1, &vao_);
+    if (program_)
+        glDeleteProgram(program_);
+}
+
+bool GlesSprites::init()
+{
+    if (program_)
+        return true;
+    GLuint vs = compile(GL_VERTEX_SHADER, kVertex);
+    if (!vs)
+        return false;
+    GLuint fs = compile(GL_FRAGMENT_SHADER, kFragment);
+    if (!fs) {
+        glDeleteShader(vs);
+        return false;
+    }
+    GLuint program = glCreateProgram();
+    if (!program) {
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        return false;
+    }
+    glAttachShader(program, vs);
+    glAttachShader(program, fs);
+    glLinkProgram(program);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    GLint linked = GL_FALSE;
+    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    if (!linked) {
+        char message[1024]{};
+        glGetProgramInfoLog(program, sizeof(message), nullptr, message);
+        pclog::write("GLES sprites: %s", message);
+        glDeleteProgram(program);
+        return false;
+    }
+
+    using pgl::prim::GsVertex;
+    // Upload the recorder's vertex pairs directly. Each GPU instance reads
+    // two fixed-point coordinates and the kicking vertex's flat colour.
+    constexpr GLsizei stride = 2 * sizeof(GsVertex);
+    static_assert(offsetof(GsVertex, y) == offsetof(GsVertex, x) + sizeof(uint16_t));
+    static_assert(offsetof(GsVertex, v) == offsetof(GsVertex, u) + sizeof(uint16_t));
+    glGenVertexArrays(1, &vao_);
+    glGenBuffers(1, &buffer_);
+    glBindVertexArray(vao_);
+    glBindBuffer(GL_ARRAY_BUFFER, buffer_);
+    glVertexAttribIPointer(0, 2, GL_UNSIGNED_SHORT, stride, reinterpret_cast<const void *>(offsetof(GsVertex, x)));
+    glVertexAttribIPointer(1, 2, GL_UNSIGNED_SHORT, stride,
+                           reinterpret_cast<const void *>(sizeof(GsVertex) + offsetof(GsVertex, x)));
+    glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride,
+                          reinterpret_cast<const void *>(sizeof(GsVertex) + offsetof(GsVertex, rgba)));
+    glVertexAttribIPointer(3, 2, GL_UNSIGNED_SHORT, stride, reinterpret_cast<const void *>(offsetof(GsVertex, u)));
+    glVertexAttribIPointer(4, 2, GL_UNSIGNED_SHORT, stride,
+                           reinterpret_cast<const void *>(sizeof(GsVertex) + offsetof(GsVertex, u)));
+    for (GLuint i = 0; i < 5; ++i) {
+        glEnableVertexAttribArray(i);
+        glVertexAttribDivisor(i, 1);
+    }
+    GLenum error = glGetError();
+    if (error != GL_NO_ERROR) {
+        pclog::write("GLES sprites: vertex stream setup failed (0x%04X)", error);
+        glDeleteBuffers(1, &buffer_);
+        glDeleteVertexArrays(1, &vao_);
+        glDeleteProgram(program);
+        buffer_ = vao_ = 0;
+        return false;
+    }
+    transform_ = glGetUniformLocation(program, "gsTransform");
+    pixelCenter_ = glGetUniformLocation(program, "gsPixelCenter");
+    textureMode_ = glGetUniformLocation(program, "tfx");
+    clampU_ = glGetUniformLocation(program, "wrapU");
+    clampV_ = glGetUniformLocation(program, "wrapV");
+    program_ = program;
+    return true;
+}
+
+void GlesSprites::draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, const View &view,
+                       const Texture *texture)
+{
+    glUseProgram(program_);
+    glUniform4f(transform_, static_cast<float>(view.offsetX), static_cast<float>(view.offsetY),
+                2.0f / view.gsWidth, -2.0f / view.gsHeight);
+    glUniform2f(pixelCenter_, 0.5f * view.gsWidth / view.pixelWidth, 0.5f * view.gsHeight / view.pixelHeight);
+    if (texture) {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, texture->id); // sampler's default unit is zero
+        glUniform4i(textureMode_, texture->function, texture->useAlpha, texture->fullColor, texture->linear);
+        const auto &clamp = texture->clamp;
+        glUniform3i(clampU_, clamp.wms, clamp.minu, clamp.maxu);
+        glUniform3i(clampV_, clamp.wmt, clamp.minv, clamp.maxv);
+    } else {
+        glUniform4i(textureMode_, -1, 0, 0, 0);
+    }
+    glBindVertexArray(vao_);
+    glBindBuffer(GL_ARRAY_BUFFER, buffer_);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(spriteCount) * 2 * sizeof(*pairs), pairs, GL_STREAM_DRAW);
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, spriteCount);
+}

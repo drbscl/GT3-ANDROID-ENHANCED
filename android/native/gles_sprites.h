@@ -1,0 +1,39 @@
+#pragma once
+
+#include <GLES3/gl3.h>
+#include "engine/pgl/native/gs_tex_format.h"
+#include "engine/pgl/native/pgl_state_prim.h"
+
+// Flat-colour or FST (fixed UV) GS sprite pairs. The caller owns blend,
+// depth, scissor and the framebuffer, and keeps this object's context current.
+class GlesSprites {
+public:
+    GlesSprites() = default;
+    ~GlesSprites();
+    GlesSprites(const GlesSprites &) = delete;
+    GlesSprites &operator=(const GlesSprites &) = delete;
+
+    bool init();
+    struct View {
+        unsigned offsetX, offsetY;
+        float gsWidth, gsHeight;    // GS dimensions of the GL viewport
+        int pixelWidth, pixelHeight;
+    };
+    struct Texture {
+        GLuint id;                // RGBA8 base-level image, full TEX0 dimensions
+        gstex::Clamp clamp;
+        unsigned function;       // TEX0.TFX
+        bool useAlpha;            // TEX0.TCC
+        bool fullColor;           // PRIM_FULL_COLOR
+        bool linear;              // caller's base-level filter choice
+    };
+    void draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, const View &view,
+              const Texture *texture = nullptr);
+
+private:
+    GLuint program_ = 0;
+    GLuint vao_ = 0;
+    GLuint buffer_ = 0;
+    GLint transform_ = -1;
+    GLint pixelCenter_ = -1, textureMode_ = -1, clampU_ = -1, clampV_ = -1;
+};
