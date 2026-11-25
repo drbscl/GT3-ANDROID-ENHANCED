@@ -35,6 +35,7 @@
 #include "eekernel.h"                   /* WaitSema, DeleteSema, WakeupThread, SleepThread, GetThreadId */
 #include "libmc.h"                      /* sceMcTblGetDir, sceMcRes* */
 #include "sifdev.h"                     /* SCE_RDONLY .. SCE_TRUNC (sceMcOpen modes) */
+#include <stdint.h>
 
 #include "engine/pgl/G001_flare.h"            /* PglFont, font_set, font_text_width / height */
 #include "engine/media/G002_mpeg_frameq.h"      /* intr_suspend, the semaphore / worker-thread helpers, ThreadCtx
@@ -157,7 +158,7 @@ struct McRequest {                      /* 0x5C */
     s32        cmd;                     /* 0x00 */
     s32        id;                      /* 0x04 */
     char       path[MC_PATH_SIZE];      /* 0x08 (PC: was 0x40) */
-    s32        ptr;                     /* 0x48 buf / out / newname / info (a pointer) */
+    uintptr_t  ptr;                     /* buf / out / newname / info (a native pointer) */
     s32        offset;                  /* 0x4C file offset; get_dir: skip; set_file_info: valid */
     s32        size;                    /* 0x50 byte count; get_dir: entry count */
     McCallback cb;                      /* 0x54 */
@@ -231,7 +232,7 @@ void mc_slot_poll_info(McSlot *slot);                                       /* 0
 int  mc_port_poll(McPort *port);                                            /* 0x0023E598 */
 void mc_ports_poll(McPorts *ports);                                         /* 0x0023E670 */
 void mc_thread_main(void *arg);                                             /* 0x0023E6C8 */
-void mc_request(int cmd, int id, const char *path, int ptr, int offset, int size,
+void mc_request(int cmd, int id, const char *path, uintptr_t ptr, int offset, int size,
                 McCallback cb, void *cbArg);                                /* 0x0023EBA0 */
 int  mc_port_slot_count(int port);                                          /* 0x0023ECF0 */
 int  mc_slot_valid(int id);                                                 /* 0x0023ED18 */

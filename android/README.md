@@ -37,10 +37,11 @@ The native RTC service supplies the game's PS2-style JST clock and local-time co
 The shared game formatter builds for both ABIs and sends game log messages to Android's log backend without truncating ARM64 pointers.
 All ten shared `src/engine/pgl/pgl_*.cpp` graphics-library sources now compile for ARM64 and ARMv7. Packet headers reserve space for host pointers without changing the DMA/GIF wire records. The font formatter also reads the native variadic ABI, so measuring a string does not consume its arguments before drawing.
 The shared sound driver and native SPU2 mixer build for both ABIs. Android's OpenSL ES audio output consumes the mixer on the same scheduler clock as the game; playback callbacks, shutdown and restart were exercised on the ARM64 emulator independently of the game.
+Android also has a native two-slot memory-card backend under the app's private files directory. The original memory-card worker wrote a save and read it back from a new ARM64 emulator process. It is not exposed in the launcher.
 
 The original PGL driver now records and presents supported 2D frames through GLES 3 on Android. A smoke test used the original frame, subpacket, sprite and display calls and checked the pixels on two successive native surfaces. The backend also accepts fixed-UV textures and packed and register-list GIF sprites. The game startup is not linked into the APK; model drawing, general GS blending and target feedback are not implemented by the Android renderer.
 
-A release smoke test needs a user-supplied disc: open the launcher, pick the image, start the game, enter a race, exercise both input sources, and confirm a memory-card save survives a full app restart. Synthetic ISO fixtures verify storage and error handling, not gameplay.
+The PAL v2.00 retail ISO was opened on the ARM64 emulator. The launcher indexed 5,428 files, and the native disc reader read early boot assets directly from it. End-to-end verification still requires launching the game, entering a race, exercising both input sources, and confirming a memory-card save survives a full app restart.
 
 ## Verify the Android scheduler
 

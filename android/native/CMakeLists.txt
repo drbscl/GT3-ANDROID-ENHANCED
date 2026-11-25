@@ -107,6 +107,18 @@ if(ANDROID)
     add_library(gt3_android_audio STATIC audio.cpp)
     target_link_libraries(gt3_android_audio PUBLIC gt3_sound_native PRIVATE gt3_android_kernel OpenSLES)
 
+    add_library(gt3_android_memcard STATIC memcard.cpp)
+    target_link_libraries(gt3_android_memcard PRIVATE gt3_android_kernel)
+    target_compile_definitions(gt3_android_memcard PRIVATE _FILE_OFFSET_BITS=64)
+
+    add_library(gt3_android_mc_manager STATIC
+        ../../src/engine/io/T501_memorycard_manager.cpp
+        ../../src/engine/io/mcard_io.cpp
+    )
+    target_compile_definitions(gt3_android_mc_manager PRIVATE GT3_PC=1)
+    target_compile_options(gt3_android_mc_manager PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
+    target_link_libraries(gt3_android_mc_manager PRIVATE gt3_android_memcard gt3_android_heap gt3_android_format)
+
     option(GT3_ANDROID_TEST_KERNEL "Build the existing EE scheduler test for adb shell" OFF)
     if(GT3_ANDROID_TEST_KERNEL)
         add_executable(schedtest ../../tools/schedtest/main.cpp)

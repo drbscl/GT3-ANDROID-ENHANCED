@@ -379,7 +379,7 @@ void mc_manager_shutdown(void)
 //   Stores a request for the worker thread (path copied, "" for NULL),
 //   marks the manager busy and signals the thread.  Does not wait for or
 //   check a pending request.
-void mc_request(int cmd, int id, const char *path, int ptr, int offset, int size,
+void mc_request(int cmd, int id, const char *path, uintptr_t ptr, int offset, int size,
                 McCallback cb, void *cbArg)
 {
     McManager *mgr = g_00352F60;
@@ -1016,7 +1016,7 @@ void mc_unlock(void)
 void mc_async_write_file(int id, const char *path, const void *buf, int size,
                          McCallback cb, void *cbArg)
 {
-    mc_request(MC_CMD_WRITE_FILE, id, path, (int)buf, 0, size, cb, cbArg);
+    mc_request(MC_CMD_WRITE_FILE, id, path, reinterpret_cast<uintptr_t>(buf), 0, size, cb, cbArg);
 }
 
 // FUNC 0x00240640 mc_async_delete
@@ -1041,7 +1041,7 @@ void mc_async_format(int id, McCallback cb, void *cbArg)
 void mc_async_get_dir(int id, const char *path, McDirEntry *out, int skip,
                       u32 count, McCallback cb, void *cbArg)
 {
-    mc_request(MC_CMD_GET_DIR, id, path, (int)out, skip, (int)count, cb, cbArg);
+    mc_request(MC_CMD_GET_DIR, id, path, reinterpret_cast<uintptr_t>(out), skip, (int)count, cb, cbArg);
 }
 
 // FUNC 0x00240748 mc_async_get_dir0
@@ -1049,7 +1049,7 @@ void mc_async_get_dir(int id, const char *path, McDirEntry *out, int skip,
 void mc_async_get_dir0(int id, const char *path, McDirEntry *out,
                        McCallback cb, void *cbArg)
 {
-    mc_request(MC_CMD_GET_DIR, id, path, (int)out, 0, 0, cb, cbArg);
+    mc_request(MC_CMD_GET_DIR, id, path, reinterpret_cast<uintptr_t>(out), 0, 0, cb, cbArg);
 }
 
 // FUNC 0x00240788 mc_async_mkdir
@@ -1062,21 +1062,21 @@ void mc_async_mkdir(int id, const char *path, McCallback cb, void *cbArg)
 void mc_async_read_file(int id, const char *path, void *buf, int offset, int size,
                         McCallback cb, void *cbArg)
 {
-    mc_request(MC_CMD_READ_FILE, id, path, (int)buf, offset, size, cb, cbArg);
+    mc_request(MC_CMD_READ_FILE, id, path, reinterpret_cast<uintptr_t>(buf), offset, size, cb, cbArg);
 }
 
 // FUNC 0x00240818 mc_async_rename
 void mc_async_rename(int id, const char *path, const char *newname,
                      McCallback cb, void *cbArg)
 {
-    mc_request(MC_CMD_RENAME, id, path, (int)newname, 0, 0, cb, cbArg);
+    mc_request(MC_CMD_RENAME, id, path, reinterpret_cast<uintptr_t>(newname), 0, 0, cb, cbArg);
 }
 
 // FUNC 0x00240858 mc_async_set_file_info
 void mc_async_set_file_info(int id, const char *path, void *info, unsigned int valid,
                             McCallback cb, void *cbArg)
 {
-    mc_request(MC_CMD_SET_FILE_INFO, id, path, (int)info, (int)valid, 0, cb, cbArg);
+    mc_request(MC_CMD_SET_FILE_INFO, id, path, reinterpret_cast<uintptr_t>(info), (int)valid, 0, cb, cbArg);
 }
 
 // FUNC 0x002408A0 mc_async_unformat
@@ -1089,7 +1089,7 @@ void mc_async_unformat(int id, McCallback cb, void *cbArg)
 void mc_async_write_file_at(int id, const char *path, const void *buf, int offset,
                             int size, McCallback cb, void *cbArg)
 {
-    mc_request(MC_CMD_WRITE_FILE, id, path, (int)buf, offset, size, cb, cbArg);
+    mc_request(MC_CMD_WRITE_FILE, id, path, reinterpret_cast<uintptr_t>(buf), offset, size, cb, cbArg);
 }
 
 // FUNC 0x00240928 mc_async_wait
