@@ -28,6 +28,7 @@ The first playable build targets native ARM64. Keep ARMv7 support alongside it, 
 Android's game heap uses the shared allocator with native-width addresses and an anonymous mapped arena. This is separate from the serialized asset ABI: it lets the allocator handle memory above 4 GiB on ARM64 but does not make 32-bit asset pointers valid there.
 
 Android's read-only `host:data` drive turns the indexed ISO into the RoFS directory view the game expects. The engine's real TOC lookup and reads of plain and gzip-packed files have been checked on the ARM64 emulator using a synthetic disc.
+Android reads the ISO's `SYSTEM.CNF` with the same release detection as the Windows launcher. The shared startup language code uses the recognized release to select regional database and product-config paths. Synthetic US, European and Japanese discs verified those lookups on the ARM64 emulator.
 The first localized text archive loaded by `game_init`, `text/realtime.dat`, is read directly through its fixed-width offsets on both ABIs. The reader does not rewrite the asset or allocate a second copy.
 On ARM64, the `product.gcf` loader also expands fixed-width section offsets into native records. It shares the disc's string bytes instead of copying them; ARMv7 keeps the existing in-place loader.
 The original IOP boot script and its interpreter compile for both Android ABIs. The interpreter keeps nested script and string pointers at native width, but the script's native service bindings have not been run on Android.

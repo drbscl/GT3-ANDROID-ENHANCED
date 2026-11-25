@@ -2,11 +2,15 @@
 #include "platform/language.h"
 #include "platform/host_file.h"
 #include "platform/log.h"
+#include "launcher/disc_release.h"
+#ifdef __ANDROID__
+#include "platform/disc_image.h"
+#else
 #include "platform/paths.h"
 #include "platform/settings.h"
-#include "platform/ui_text.h"                  /* PC (2026-11-16): the interface's languages (N_) */
+#endif
 
-#include <string.h>
+#include "platform/ui_text.h"                  /* translation marker N_ */
 
 #include <mutex>
 #include <string>
@@ -28,7 +32,7 @@ bool present(const std::string &path)
 int of_code(const std::string &c)
 {
     for (int i = 0; i < kCount; i++)
-        if (_stricmp(c.c_str(), kCodes[i]) == 0)
+        if (disc_release::ascii_equal(c, kCodes[i]))
             return i;
     return -1;
 }
@@ -52,11 +56,18 @@ void take()
     /* the databases: the language's, else the disc's own, else the US
      * build's (an earlier launcher's install: the US disc) */
     static const char *const kBases[3] = {"database/paramdb", "database/paramstr", "database/paramunistr"};
-    static const char *const kKeys[3] = {"database", "strings", "unistrings"};
+#ifdef __ANDROID__
+    const auto sourceDb = [](int kind) { return region_file(disc_language(), kBases[kind], ".db"); };
+#else
+    const auto sourceDb = [](int kind) {
+        static const char *const keys[] = {"database", "strings", "unistrings"};
+        return paths::install_info(keys[kind]);
+    };
+#endif
     /* converted (paramdb<r>.sqlite3): the first of the three with its
      * database or its files decides */
-    std::string disc = paths::install_info("database");
-    if (disc.size() > 3 && _stricmp(disc.c_str() + disc.size() - 3, ".db") == 0)
+    std::string disc = sourceDb(0);
+    if (disc.size() > 3 && disc_release::ascii_equal(std::string_view(disc).substr(disc.size() - 3), ".db"))
         disc.resize(disc.size() - 3);
     else
         disc.clear();
@@ -73,7 +84,7 @@ void take()
     for (int k = 0; k < 3; k++) {
         std::string f = region_file(g_current, kBases[k], ".db");
         if (!present(f)) {
-            const std::string disc = paths::install_info(kKeys[k]);
+            const std::string disc = sourceDb(k);
             f = !disc.empty() && present(disc) ? disc : std::string(kBases[k]) + "_us.db";
         }
         g_db[k] = f;
@@ -119,15 +130,21 @@ bool installed(int lang)
 
 int disc_language()
 {
+#ifdef __ANDROID__
+    const int l = of_code(disc_release::default_language(disc_image::release().version));
+#else
     const int l = of_code(paths::install_info("language"));
+#endif
     return l >= 0 ? l : kEnglishUS;
 }
 
 int chosen()
 {
+#ifndef __ANDROID__
     const int s = settings::language();
     if (s != settings::kLanguageAuto && installed(s))
         return s;
+#endif
     return disc_language();
 }
 

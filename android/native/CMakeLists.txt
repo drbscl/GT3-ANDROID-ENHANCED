@@ -42,6 +42,9 @@ if(ANDROID)
     )
     target_link_libraries(gt3_android_kernel PRIVATE log)
 
+    add_library(gt3_android_language STATIC ../../src/platform/language.cpp)
+    target_link_libraries(gt3_android_language PUBLIC gt3_android_disc PRIVATE gt3_android_kernel)
+
     add_library(gt3_android_gpu STATIC
         egl_context.cpp
         gles_render_target.cpp

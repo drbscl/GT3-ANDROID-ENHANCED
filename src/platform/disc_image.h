@@ -29,6 +29,10 @@
 #include <string>
 #include <vector>
 
+#ifndef _WIN32
+#include "launcher/disc_release.h"
+#endif
+
 namespace disc_image {
 
 /* A file of the volume. */
@@ -49,10 +53,17 @@ bool mount(const std::string &image, const std::string &volume, const std::strin
 #else
 /* Mounts a seekable ISO descriptor (e.g. an Android document-provider
  * descriptor). The caller may close fd on return. `name` is for the log,
- * never opened as a path. `volume` and `language` are as above.
+ * never opened as a path. If `language` is empty, use the boot release's
+ * default for flat course paths when recognized.
  * Mounting invalidates earlier File references; do not mount during reads. */
 bool mount_fd(int fd, const std::string &name, const std::string &volume, const std::string &language,
               std::string *error);
+
+struct Release {
+    std::string boot; // SYSTEM.CNF's boot filename, empty when unavailable
+    disc_release::Version version = disc_release::Version::data_only;
+};
+const Release &release(); // cleared on a failed mount; valid until next mount
 #endif
 bool mounted();
 /* The image's path or display name, for the log. */

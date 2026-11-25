@@ -45,6 +45,7 @@
  * the progress and asks for cancellation. */
 #pragma once
 
+#include "disc_release.h"
 #include "iso9660.h"
 
 #include <cstdint>
@@ -62,7 +63,7 @@ constexpr const wchar_t *kMarkerFile = L"gt3pc_install.txt";
 constexpr const wchar_t *kVolumeFile = L"gt3.vol";
 
 /* The playable versions, and the rest (data only). */
-enum class Version { us, eu, jp, data_only };
+using Version = disc_release::Version;
 constexpr int kVersions = 3;
 /* "Gran Turismo 3 A-Spec (USA)"; its data folder "data_US"; its code "US"
  * (gt3pc.ini [Game] Version). */

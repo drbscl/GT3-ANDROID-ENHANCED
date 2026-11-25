@@ -51,19 +51,6 @@ bool same_text(const std::string &a, const char *b)
     return _stricmp(a.c_str(), b) == 0;
 }
 
-/* The playable version of a boot file (the bundle has the US disc's files),
- * else data only. */
-Version version_of(const std::string &boot)
-{
-    if (same_text(boot, "SCUS_971.02") || same_text(boot, "PBPX_955.03"))
-        return Version::us;
-    if (same_text(boot, "SCES_502.94"))
-        return Version::eu;
-    if (same_text(boot, "SCPS_150.09"))
-        return Version::jp;
-    return Version::data_only;
-}
-
 /* A disc's data folder: its version's, else data_<boot file> (a demo
  * disc's game, or a disc without SYSTEM.CNF: data_<its folder or volume
  * name>), with the characters a folder name cannot have replaced. */
@@ -203,45 +190,6 @@ std::string marker_head(const std::wstring &release, const std::string &boot, co
     if (!f.unistrings.empty())
         m += "unistrings " + f.unistrings + "\r\n";
     return m;
-}
-
-std::string trim(const std::string &s)
-{
-    size_t b = s.find_first_not_of(" \t\r\n");
-    size_t e = s.find_last_not_of(" \t\r\n");
-    return b == std::string::npos ? std::string() : s.substr(b, e - b + 1);
-}
-
-/* The value of `key` in SYSTEM.CNF ("BOOT2 = cdrom0:\SCUS_971.02;1"). */
-bool cnf_value(const std::string &cnf, const char *key, std::string *value)
-{
-    size_t pos = 0;
-    while (pos < cnf.size()) {
-        size_t end = cnf.find('\n', pos);
-        if (end == std::string::npos)
-            end = cnf.size();
-        std::string line = cnf.substr(pos, end - pos);
-        pos = end + 1;
-        size_t eq = line.find('=');
-        if (eq == std::string::npos)
-            continue;
-        if (same_text(trim(line.substr(0, eq)), key)) {
-            *value = trim(line.substr(eq + 1));
-            return true;
-        }
-    }
-    return false;
-}
-
-/* "cdrom0:\SCUS_971.02;1" -> "SCUS_971.02". */
-std::string boot_file(const std::string &boot2)
-{
-    size_t start = boot2.find_last_of("\\/:");
-    std::string name = start == std::string::npos ? boot2 : boot2.substr(start + 1);
-    size_t semi = name.find(';');
-    if (semi != std::string::npos)
-        name.resize(semi);
-    return trim(name);
 }
 
 /* The RoFS table of contents at the start of a volume (volume.h): magic
@@ -755,7 +703,7 @@ std::vector<std::string> marker_lines(const std::wstring &folder, const std::wst
         size_t end = text.find('\n', pos);
         if (end == std::string::npos)
             end = text.size();
-        lines.push_back(trim(text.substr(pos, end - pos)));
+        lines.emplace_back(disc_release::trim(std::string_view(text).substr(pos, end - pos)));
         pos = end + 1;
     }
     return lines;
@@ -767,7 +715,7 @@ std::string marker_value(const std::vector<std::string> &lines, const char *key)
     const size_t n = strlen(key);
     for (const std::string &l : lines)
         if (l.size() > n && l.compare(0, n, key) == 0 && l[n] == ' ')
-            return trim(l.substr(n + 1));
+            return std::string(disc_release::trim(std::string_view(l).substr(n + 1)));
     return std::string();
 }
 
@@ -863,7 +811,7 @@ std::wstring migrate_earlier_install(const std::wstring &folder)
         return std::wstring();
     const std::string boot = marker_value(marker_lines(folder, kDataFolder), "boot");
     /* an earlier launcher's marker without a boot file: the US disc */
-    const Version v = boot.empty() ? Version::us : version_of(boot);
+    const Version v = boot.empty() ? Version::us : disc_release::version_of(boot);
     const std::wstring target = data_folder_of(v, boot, std::string(), std::string());
     const std::wstring from = util::with_slash(folder) + kDataFolder, to = util::with_slash(folder) + target;
     if (is_folder(to) || !MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH))
@@ -904,13 +852,13 @@ bool check_disc(const iso9660::Image &image, DiscInfo *info, std::wstring *messa
      * disc's menu: the game is named by its folder) */
     info->boot.clear();
     iso9660::Entry cnf_entry;
-    std::string cnf, boot2;
-    if (image.find("SYSTEM.CNF", &cnf_entry, &err) && image.read_all(cnf_entry, &cnf, &err) &&
-        cnf_value(cnf, "BOOT2", &boot2))
-        info->boot = boot_file(boot2);
+    std::string cnf;
+    if (image.find("SYSTEM.CNF", &cnf_entry, &err) && !cnf_entry.is_directory &&
+        cnf_entry.size <= 4096 && image.read_all(cnf_entry, &cnf, &err))
+        info->boot.assign(disc_release::boot_file(cnf));
     info->release = release_name(info->boot, info->folder, image.volume_id());
     /* the main versions are played, the rest extracted as data only */
-    info->version = info->folder.empty() ? version_of(info->boot) : Version::data_only;
+    info->version = info->folder.empty() ? disc_release::version_of(info->boot) : Version::data_only;
     info->data = data_folder_of(info->version, info->folder.empty() ? info->boot : std::string(), info->folder,
                                 image.volume_id());
 
@@ -999,10 +947,9 @@ Result install_from_volume(const std::wstring &volume_path, const std::wstring &
      * installed (the US disc) */
     const std::wstring dir = volume_path.substr(0, volume_path.find_last_of(L"\\/") + 1);
     std::vector<uint8_t> core, cnf;
-    std::string boot, boot2;
-    if (read_small_file(dir + L"SYSTEM.CNF", 4096, &cnf) &&
-        cnf_value(std::string(cnf.begin(), cnf.end()), "BOOT2", &boot2))
-        boot = boot_file(boot2);
+    std::string boot;
+    if (read_small_file(dir + L"SYSTEM.CNF", 4096, &cnf))
+        boot.assign(disc_release::boot_file(std::string_view(reinterpret_cast<const char *>(cnf.data()), cnf.size())));
     std::wstring release = kEarlierRelease;
     CoreFacts facts;
     facts.language = "US";
@@ -1010,7 +957,7 @@ Result install_from_volume(const std::wstring &volume_path, const std::wstring &
     if (read_small_file(dir + L"CORE.GT3", 64u << 20, &core)) {
         facts = core_facts(core, boot);
         release = release_name(boot, std::string(), std::string());
-        version = version_of(boot);
+        version = disc_release::version_of(boot);
     }
     const std::wstring data = data_folder_of(version, boot, std::string(), std::string());
     volume::Reader read = [h](uint64_t offset, void *buf, uint32_t n) {

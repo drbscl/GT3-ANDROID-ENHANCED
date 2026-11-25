@@ -40,6 +40,9 @@ std::string g_path;
 bool g_mounted = false;
 std::vector<File> g_files;
 std::unordered_map<std::string, size_t> g_byName;      /* the lower-case rel -> g_files */
+#ifndef _WIN32
+Release g_release;
+#endif
 
 struct Kept {
     const File *file;
@@ -185,12 +188,30 @@ bool mount_fd(int fd, const std::string &name, const std::string &volume, const 
               std::string *error)
 {
     reset_mount(name);
+    g_release = {};
     std::wstring err;
     if (!g_image.open_fd(fd, &err)) {
         *error = narrow_utf8(err);
         return false;
     }
-    return index_image(volume, language, error);
+    Release disc;
+    iso9660::Entry cnf;
+    std::string config;
+    if (g_image.find("SYSTEM.CNF", &cnf, &err) && !cnf.is_directory &&
+        cnf.size <= 4096 && g_image.read_all(cnf, &config, &err)) {
+        disc.boot.assign(disc_release::boot_file(config));
+        disc.version = disc_release::version_of(disc.boot);
+    }
+    const auto sourceLanguage = language.empty() ? disc_release::default_language(disc.version) : language;
+    if (!index_image(volume, sourceLanguage, error))
+        return false;
+    g_release = std::move(disc);
+    return true;
+}
+
+const Release &release()
+{
+    return g_release;
 }
 #endif
 
