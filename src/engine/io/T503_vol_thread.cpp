@@ -156,21 +156,13 @@ void vol_thread_main(void *arg)
                 dst += chunk;
             }
         } else {
-            /* the window: a 64-aligned block of a 0x2040-byte variable-size
-             * array (sp -= 0x2040, restored after the block; $fp is the
-             * frame pointer) */
-            int windowSize = INFLATE_WINDOW_SIZE;
-            u8 windowRaw[INFLATE_WINDOW_SIZE + 0x40];  /* PC: a fixed array (was a GNU VLA) */
+            alignas(64) u8 window[INFLATE_WINDOW_SIZE];
             ChangeThreadPriority(GetThreadId(), VOL_INFLATE_PRIORITY);
-            /* the mask in a variable, as in file_read_sound_bank: retail ties
-             * the sum, not the mask, to the argument register */
-            int alignMask = ~0x3F;
-            void *window = (void *)(((int)windowRaw + 0x3F) & alignMask);
             /* a temporary at fp+0x130: its constructor inflates the whole
              * stream into data, then ~InflateLoader (flags 2) */
             {
                 /* PC: named, with the output end (was a temporary without one) */
-                GZIP::InflateLoader loader(stream, data, (u32)req.size, window, windowSize);
+                GZIP::InflateLoader loader(stream, data, (u32)req.size, window, sizeof(window));
                 if (loader.stopped != GZIP::GZ_STOP_NONE && io_once("inflate", req.path)) {
                     if (loader.stopped == GZIP::GZ_STOP_OUTPUT_END)
                         printf("PC: %s.gz unpacks to more than %d bytes: cut there\n", req.path, req.size);
@@ -462,12 +454,13 @@ void *file_read_sound_bank(const char *path, int spuAddr, void *buf, int size)
     FileLoc loc;                                /* fp+0x000 */
     char hostName[IO_PATH_MAX];                 /* fp+0x010 (PC: was 0x100 bytes) */
     int openLsn;                                /* fp+0x114 */
-    /* sp -= 0x80 ($fp is the frame pointer).  The mask is set before the
-     * alloca: retail loads it first ($v1; written in place, it comes after
-     * the sum and takes $v0). */
-    int alignMask = ~0x3F;
-    SoundBankHeader *head =
-        (SoundBankHeader *)(((int)__builtin_alloca(0x80) + 0x3F) & alignMask);
+    // The file stores 32-bit offsets, not SoundBankHeader's native pointers.
+    struct BankDiskHeader {
+        u32 magic, self, size, spuBase, spuSize, samples, nPrograms, programs;
+    };
+    static_assert(sizeof(BankDiskHeader) == SOUND_BANK_HEAD_SIZE);
+    alignas(64) BankDiskHeader header;
+    BankDiskHeader *head = &header;
 
     while (file_resolve(path, &loc, &vol_device_object) == -1)
         file_missing_wait(path);   /* PC: log and yield (a disc never lacked a file) */
@@ -513,8 +506,9 @@ void *file_read_sound_bank(const char *path, int spuAddr, void *buf, int size)
         memcpy(buf, head, SOUND_BANK_HEAD_SIZE);
         /* PC: the sound trace names the memory the samples fill
          * (GT3PC_SND_TRACE, docs/sound.md 3.6; nothing when off) */
-        spu_memory_name((u32)spuAddr, (u32)((SoundBankHeader *)buf)->spuSize, bankName);
-        pdipipe_read2(stream, (void *)spuAddr, ((SoundBankHeader *)buf)->spuSize, 1);
+        spu_memory_name((u32)spuAddr, head->spuSize, bankName);
+        pdipipe_read2(stream, reinterpret_cast<void *>(static_cast<uintptr_t>(static_cast<u32>(spuAddr))),
+                      head->spuSize, 1);
     }
     pdipipe_close(stream);
     return buf;

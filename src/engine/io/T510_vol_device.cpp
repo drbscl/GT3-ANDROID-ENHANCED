@@ -94,8 +94,7 @@ static inline u32 vol_toc_body_size(const VolToc *toc)
 
 void vol_mount(VolDevice *dev, int type, const char *name, u32 nsect)
 {
-    u8 buf[0x40 + 0x3F];                        /* sp+0x00: room for a 64-byte aligned header */
-    u32 *hdr = (u32 *)(((s32)buf + 0x3F) & ~0x3F);
+    alignas(64) u32 hdr[0x40 / sizeof(u32)];
 
     dev->type = (VolDeviceType)type;
     dev->name = name;

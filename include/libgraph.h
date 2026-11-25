@@ -33,9 +33,9 @@ typedef struct {
 } sceGsGParam;                       /* 0x10 */
 
 #ifdef __cplusplus
-static_assert(sizeof(sceGsGParam) == 0x10, "sceGsGParam");
+static_assert(sizeof(sceGsGParam) == (sizeof(void *) == 4 ? 0x10 : 0x18), "sceGsGParam");
 #else
-_Static_assert(sizeof(sceGsGParam) == 0x10, "sceGsGParam");
+_Static_assert(sizeof(sceGsGParam) == (sizeof(void *) == 4 ? 0x10 : 0x18), "sceGsGParam");
 #endif
 
 /* sceGsResetGraph arguments */

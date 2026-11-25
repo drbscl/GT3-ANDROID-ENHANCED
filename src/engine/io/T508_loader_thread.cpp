@@ -181,7 +181,7 @@ void loader_defer(LoaderFn func, void *arg, int arg2)
 
     cb.func = func;
     cb.arg = arg;
-    cb.arg2 = (void *)arg2;
+    cb.arg2 = reinterpret_cast<void *>(static_cast<intptr_t>(arg2));
     loader_ring_push(&g_002F3C30, &cb);
     intr_resume(wasEnabled);
 }
@@ -196,7 +196,7 @@ void loader_run_deferred(void)
 
     for (int i = 0; i < n; i++) {
         LoaderCallback cb = loader_ring_pop(&g_002F3C30);   /* sp+0x00 */
-        cb.func(cb.arg, (int)cb.arg2);
+        cb.func(cb.arg, static_cast<int>(reinterpret_cast<intptr_t>(cb.arg2)));
     }
     intr_resume(wasEnabled);
 }

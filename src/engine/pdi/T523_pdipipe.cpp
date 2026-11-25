@@ -147,6 +147,8 @@ void pdipipe_read2(int h, void *buf, int size, int toSpu)
     }
     if (size <= 0)
         return;                     /* PC: nothing (a damaged bank's size) */
+    // toSpu carries a 32-bit SPU byte address in the legacy pointer argument.
+    const auto spuAddr = static_cast<u32>(reinterpret_cast<uintptr_t>(buf));
     u8 *tmp = (u8 *)malloc(size);
     if (tmp == NULL) {
         printf("PC: no memory for a %d-byte sound upload; not loaded\n", size);   /* PC */
@@ -168,18 +170,18 @@ void pdipipe_read2(int h, void *buf, int size, int toSpu)
      * as the PS2, the upload goes under it).  Not on a non-game thread. */
     if (sched::current_thread() != 0) {
         int waited = 0;
-        int busy = spu_memory_voices_reading((u32)buf, (u32)size);
+        int busy = spu_memory_voices_reading(spuAddr, (u32)size);
         int first = busy;
         while (busy > 0 && waited < kSpuUploadWaitUs) {
             sched::delay_thread(kSpuUploadPollUs);
             waited += kSpuUploadPollUs;
-            busy = spu_memory_voices_reading((u32)buf, (u32)size);
+            busy = spu_memory_voices_reading(spuAddr, (u32)size);
         }
         if (first > 0 && snd_trace_level() > 0)
-            printf("snd: upload to SPU 0x%07X waited %d ms for %d voice(s) sounding there%s\n", (u32)buf,
+            printf("snd: upload to SPU 0x%07X waited %d ms for %d voice(s) sounding there%s\n", spuAddr,
                    waited / 1000, first, busy > 0 ? " (gave up: some still sound)" : "");
     }
-    spu_memory_write((u32)buf, tmp, size);
+    spu_memory_write(spuAddr, tmp, size);
     free(tmp);
     sched::preempt_point();
 }

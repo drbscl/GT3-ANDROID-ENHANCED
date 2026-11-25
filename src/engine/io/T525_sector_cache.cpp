@@ -32,7 +32,8 @@ void sector_cache_init(void *buf, u32 size)
     cache->entries  = (SectorCacheEntry *)buf;
     cache->capacity = capacity;
     /* the data: 64-byte aligned after the entries (int mask: addiu -0x40) */
-    cache->data     = (u8 *)(((int)((SectorCacheEntry *)buf + capacity) + 0x3F) & ~0x3F);
+    const uintptr_t data = reinterpret_cast<uintptr_t>(cache->entries + capacity);
+    cache->data = reinterpret_cast<u8 *>((data + 0x3F) & ~uintptr_t(0x3F));
 }
 
 /* Caller: iso9660_find, when the volume descriptor cannot be read. */

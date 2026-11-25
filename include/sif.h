@@ -221,12 +221,14 @@ typedef struct _sif_queue_data {
     struct _sif_queue_data  *next;     /* +0x14 next queue                        */
 } sceSifQueueData;                     /* 0x18 */
 
+/* RPC control blocks contain live native pointers, unlike the SIF packet
+ * records above. Keep explicit checks for both supported address widths. */
 #ifdef __cplusplus
-static_assert(sizeof(sceSifClientData) == 0x28, "sceSifClientData");
-static_assert(sizeof(sceSifServeData) == 0x44, "sceSifServeData");
+static_assert(sizeof(sceSifClientData) == (sizeof(void *) == 4 ? 0x28 : 0x48), "sceSifClientData");
+static_assert(sizeof(sceSifServeData) == (sizeof(void *) == 4 ? 0x44 : 0x80), "sceSifServeData");
 #else
-_Static_assert(sizeof(sceSifClientData) == 0x28, "sceSifClientData");
-_Static_assert(sizeof(sceSifServeData) == 0x44, "sceSifServeData");
+_Static_assert(sizeof(sceSifClientData) == (sizeof(void *) == 4 ? 0x28 : 0x48), "sceSifClientData");
+_Static_assert(sizeof(sceSifServeData) == (sizeof(void *) == 4 ? 0x44 : 0x80), "sceSifServeData");
 #endif
 
 void  sceSifInitRpc(unsigned int mode);                                   /* 0x0101DA50 */

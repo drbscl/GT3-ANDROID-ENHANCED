@@ -1,6 +1,7 @@
 /* host_file.cpp - "host:" files of GT3 PC (host_file.h). */
 #include "platform/host_file.h"
 #include "platform/disc_image.h"                /* PC (2026-11-14): a disc image's volume under the data folder */
+#include "platform/host_toc.h"
 #include "platform/log.h"
 #include "platform/paths.h"
 #include "platform/settings.h"
@@ -306,17 +307,7 @@ std::shared_ptr<const std::vector<uint8_t>> disc_unpacked(int fd, const disc_ima
 
 /* ---- host_file_toc --------------------------------------------------------- */
 
-/* A file or folder of the listed tree; off / nameOff: its record and name in
- * the TOC image. */
-struct TocNode {
-    std::string name;
-    bool dir = false;
-    uint32_t size = 0;
-    std::vector<TocNode> children;
-    uint32_t off = 0;
-};
-
-constexpr uint32_t kTocRoot = 0x14;         /* the root record (VOL_ROOT_DIR) */
+using TocNode = host_toc::Node;
 
 /* Lists `folder' into node.  False only when the data folder itself (depth
  * 0) cannot be listed; a sub-folder that cannot be (too deep, a path past
@@ -429,53 +420,6 @@ void toc_add_tree(TocNode *root, const TocNode &from, const std::string &rel, ui
         else
             toc_add_file(root, r, c.size, files, folders, "data", "the disc image");
     }
-}
-
-void toc_sort(TocNode *n)
-{
-    std::sort(n->children.begin(), n->children.end(),
-              [](const TocNode &a, const TocNode &b) { return a.name < b.name; });
-    for (TocNode &c : n->children)
-        if (c.dir)
-            toc_sort(&c);
-}
-
-/* Records in pre-order from *next: a folder's 0xC bytes + 4 per entry (at
- * least 0x10), a file's 0x10. */
-void toc_place(TocNode *n, uint32_t *next)
-{
-    n->off = *next;
-    uint32_t bytes = n->dir ? 0xC + 4 * (uint32_t)n->children.size() : 0x10;
-    *next += bytes < 0x10 ? 0x10 : bytes;
-    for (TocNode &c : n->children)
-        toc_place(&c, next);
-}
-
-void toc_put(std::vector<uint8_t> &img, uint32_t off, uint32_t v)
-{
-    memcpy(&img[off], &v, 4);
-}
-
-/* Writes n's record (type 1 for a folder, else 0) and its name into `names`,
- * which follows the records at `namesAt`. */
-void toc_write(const TocNode &n, uint32_t parent, std::vector<uint8_t> &img, std::string &names, uint32_t namesAt)
-{
-    uint32_t nameOff = namesAt + (uint32_t)names.size();
-    names += n.name;
-    names += '\0';
-    toc_put(img, n.off, nameOff | ((n.dir ? 1u : 0u) << 24));
-    if (!n.dir) {
-        toc_put(img, n.off + 4, 0);         /* no sector: file_resolve asks host: */
-        toc_put(img, n.off + 8, n.size);
-        toc_put(img, n.off + 0xC, 0);
-        return;
-    }
-    toc_put(img, n.off + 4, (uint32_t)n.children.size() + 1);
-    toc_put(img, n.off + 8, parent);
-    for (size_t i = 0; i < n.children.size(); i++)
-        toc_put(img, n.off + 0xC + 4 * (uint32_t)i, n.children[i].off);
-    for (const TocNode &c : n.children)
-        toc_write(c, n.off, img, names, namesAt);
 }
 
 } // namespace
@@ -751,7 +695,7 @@ uint8_t *host_file_toc(const char *path, void *(*alloc)(uint32_t size), uint32_t
             toc_add_file(&root, d.rel, d.size, &files, &folders, "disc image", "the disc image");
         const uint32_t discFiles = files;
         toc_add_tree(&root, real, std::string(), &files, &folders);
-        toc_sort(&root);
+        host_toc::sort(root);
         pclog::write("data: %u files of the disc image, %u of the data folder (%u of them in place of the disc's)",
                      discFiles, realFiles, discFiles + realFiles - files);
     } else if (!toc_list(folder, &root, 0, &files, &folders)) {
@@ -761,32 +705,14 @@ uint8_t *host_file_toc(const char *path, void *(*alloc)(uint32_t size), uint32_t
     std::call_once(g_modsOnce, mods_load);
     if (data && !g_modFiles.empty()) {
         toc_add_mods(&root, &files, &folders);
-        toc_sort(&root);
+        host_toc::sort(root);
     }
 
-    uint32_t namesAt = kTocRoot;
-    toc_place(&root, &namesAt);
-    std::vector<uint8_t> img(namesAt, 0);
-    std::string names;
-    toc_write(root, 0, img, names, namesAt);
-    if (namesAt + names.size() > 0xFFFFFF) {         /* names are 24-bit offsets */
-        pclog::write("data: %s holds too many files to list", folder.c_str());
+    uint8_t *out = host_toc::build(root, alloc, size);
+    if (out == nullptr) {
+        pclog::write("data: could not allocate a table of contents for %s", folder.c_str());
         return nullptr;
     }
-    img.insert(img.end(), names.begin(), names.end());
-    /* The header: magic, GT3.VOL's word 1, the TOC size, the records' size
-     * (the "header") and the names' (the "body"). */
-    memcpy(&img[0], "RoFS", 4);
-    toc_put(img, 4, 0x20002);
-    toc_put(img, 8, (uint32_t)img.size());
-    toc_put(img, 12, namesAt);
-    toc_put(img, 16, (uint32_t)names.size());
-
-    uint8_t *out = (uint8_t *)alloc((uint32_t)img.size());
-    if (out == nullptr)
-        return nullptr;
-    memcpy(out, img.data(), img.size());
-    *size = (uint32_t)img.size();
     pclog::write("data: %u files in %u folders listed (a %u-byte table)", files, folders, *size);
     return out;
 }
