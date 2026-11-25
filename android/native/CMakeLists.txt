@@ -27,6 +27,21 @@ if(ANDROID)
     )
     target_link_libraries(gt3_android_kernel PRIVATE log)
 
+    add_library(gt3_android_heap STATIC
+        ../../src/engine/pdistd/T530_allocator.cpp
+        ../../src/engine/pdistd/T532_heap.cpp
+        heap_arena.cpp
+    )
+    target_include_directories(gt3_android_heap PRIVATE ../../include ../../src)
+    target_compile_features(gt3_android_heap PRIVATE cxx_std_17)
+    set_source_files_properties(
+        ../../src/engine/pdistd/T530_allocator.cpp
+        ../../src/engine/pdistd/T532_heap.cpp
+        PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h"
+                   COMPILE_DEFINITIONS GT3_PC=1
+    )
+    target_link_libraries(gt3_android_heap PUBLIC gt3_android_kernel)
+
     option(GT3_ANDROID_TEST_KERNEL "Build the existing EE scheduler test for adb shell" OFF)
     if(GT3_ANDROID_TEST_KERNEL)
         add_executable(schedtest ../../tools/schedtest/main.cpp)

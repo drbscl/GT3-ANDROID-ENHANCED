@@ -24,6 +24,7 @@
 
 #include "types.h"
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 
@@ -62,7 +63,7 @@ namespace pdistd {
  */
 class Allocator {
 public:
-    /* Block header, 0x10 bytes; the payload starts right after it. */
+    /* Block header: four native pointers; the payload starts right after it. */
     struct Rep {
         Rep *prev;      /* +0x00 previous Rep in address order (0 = chain head)        */
         Rep *next;      /* +0x04 next Rep in address order == end of this block        */
@@ -109,7 +110,7 @@ private:
 };
 
 /* Marker stored in Rep::prevFree / Rep::nextFree of an allocated block. */
-#define PDISTD_REP_ALLOCATED ((pdistd::Allocator::Rep *)0xFFFFFFFF)
+#define PDISTD_REP_ALLOCATED ((pdistd::Allocator::Rep *)UINTPTR_MAX)
 
 /* reset is defined before repValid: egcs emits the #pragma implementation
  * copies in reverse definition order, and the binary has repValid
@@ -148,8 +149,8 @@ inline bool Allocator::repValid(Rep *rep)
 
 } /* namespace pdistd */
 
-static_assert(sizeof(pdistd::Allocator::Rep) == 0x10, "Allocator::Rep");
-static_assert(sizeof(pdistd::Allocator) == 0x18, "pdistd::Allocator");
+static_assert(sizeof(pdistd::Allocator::Rep) == 4 * sizeof(void *), "Allocator::Rep");
+static_assert(sizeof(pdistd::Allocator) == 6 * sizeof(void *), "Allocator");
 
 #endif /* __cplusplus */
 

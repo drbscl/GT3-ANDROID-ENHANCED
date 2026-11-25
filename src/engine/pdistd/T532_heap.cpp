@@ -59,7 +59,7 @@ static void heap_init_once(void)
     if (heap_base == 0) {
         u32 arenaSize;
         u8 *arena = (u8 *)heap_arena(&arenaSize);
-        u8 *base = (u8 *)(((u32)arena + 0xF) & ~0xFu);
+        u8 *base = (u8 *)((reinterpret_cast<uintptr_t>(arena) + 0xF) & ~uintptr_t(0xF));
         u32 size = (u32)(arena + arenaSize - base) & ~0xFu;
 
         new (&heap_object) pdistd::Allocator(0);
@@ -112,7 +112,9 @@ extern "C" int heap_free_block_count(void)
 extern "C" void *calloc(size_t nmemb, size_t size)
 {
     heap_init_once();
-    return heap_object.allocate((u32)(nmemb * size), 0x10);
+    if (size && nmemb > UINT32_MAX / size)
+        return nullptr;
+    return heap_object.allocate(static_cast<u32>(nmemb * size), 0x10);
 }
 
 // FUNC 0x0026C380 free
@@ -129,6 +131,8 @@ extern "C" void free(void *ptr)
 // including operator new (0x0027C138).
 extern "C" void *malloc(size_t size)
 {
+    if (size > UINT32_MAX)
+        return nullptr;
     heap_init_once();
     return heap_object.allocate(size, 0x10);
 }
@@ -138,6 +142,8 @@ extern "C" void *malloc(size_t size)
 // 2 callers.
 extern "C" void *realloc(void *ptr, size_t size)
 {
+    if (size > UINT32_MAX)
+        return nullptr;
     heap_init_once();
     return heap_object.reallocate(ptr, size, 0x10);
 }
@@ -147,6 +153,8 @@ extern "C" void *realloc(void *ptr, size_t size)
 // is raised to 16 by allocate).  36 callers.
 extern "C" void *memalign(size_t align, size_t size)
 {
+    if (align > UINT32_MAX || size > UINT32_MAX)
+        return nullptr;
     heap_init_once();
     return heap_object.allocate(size, align);
 }

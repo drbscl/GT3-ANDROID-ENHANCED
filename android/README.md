@@ -25,6 +25,8 @@ Keep the Windows entry point, launcher, renderer and build tree in place. Androi
 
 The first playable build targets native ARM64. Keep ARMv7 support alongside it, testing gameplay on a 32-bit-capable device. The `.mbl` menu link loader now expands the disc's fixed-width offsets into a native graph on ARM64; the 32-bit build still uses in-place relocation. `.pmb` layouts and their embedded textures are separate formats and are not covered by this change.
 
+Android's game heap uses the shared allocator with native-width addresses and an anonymous mapped arena. This is separate from the serialized asset ABI: it lets the allocator handle memory above 4 GiB on ARM64 but does not make 32-bit asset pointers valid there.
+
 A release smoke test needs a user-supplied disc: open the launcher, pick the image, start the game, enter a race, exercise both input sources, and confirm a memory-card save survives a full app restart. Synthetic ISO fixtures verify storage and error handling, not gameplay.
 
 ## Verify the Android scheduler

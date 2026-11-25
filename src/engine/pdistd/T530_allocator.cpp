@@ -26,8 +26,13 @@
 
 namespace pdistd {
 
-/* All size arithmetic is on the 32-bit addresses (sltu = unsigned compares). */
-#define REP_ADDR(r) ((u32)(r))
+/* Keep addresses native-width; distances inside the arena fit in u32. */
+#define REP_ADDR(r) (reinterpret_cast<uintptr_t>(r))
+
+namespace {
+constexpr u32 kHeapAlign = 16;
+constexpr u32 kMinBlock = sizeof(Allocator::Rep) + kHeapAlign;
+}
 
 // FUNC 0x0026A7C8 pdistd::Allocator::Allocator(int)
 // Empty allocator: stores the fit-mode flag (+0x10), sets the vptr (+0x14) to
@@ -44,11 +49,9 @@ Allocator::Allocator(int firstFit)
 }
 
 // FUNC 0x0026A7F0 pdistd::Allocator::Allocator(void*, unsigned int, int)
-// Stores the flag and vptr, then assign(base, size).  first/end/head/freeList
-// are not zeroed first (assign reads the stale m_first for its unused return
-// value).  Unreferenced.
+// Initialize before assign, which returns the prior arena.
 Allocator::Allocator(void *base, u32 size, int firstFit)
-    : m_firstFit(firstFit)
+    : Allocator(firstFit)
 {
     assign(base, size);
 }
@@ -79,9 +82,9 @@ Allocator::~Allocator()
 // Returns the (possibly new) Rep.  Only caller: allocate.
 Allocator::Rep *Allocator::alignRepStart(Rep *rep, u32 align)
 {
-    u32 mask = align - 1;
-    u32 payload = REP_ADDR(rep) + sizeof(Rep);
-    u32 aligned = (payload + mask) & ~mask;
+    const uintptr_t mask = align - 1;
+    const uintptr_t payload = REP_ADDR(rep) + sizeof(Rep);
+    const uintptr_t aligned = (payload + mask) & ~mask;
     Rep *moved;
 
     if (payload == aligned)
@@ -89,7 +92,7 @@ Allocator::Rep *Allocator::alignRepStart(Rep *rep, u32 align)
 
     u32 gap = aligned - payload;
     moved = (Rep *)(aligned - sizeof(Rep));
-    if (gap < 0x20) {
+    if (gap < kMinBlock) {
         Rep *prev = rep->prev;
         Rep *next = rep->next;
         moved->prev = prev;
@@ -191,14 +194,15 @@ void Allocator::removeFreeRep(Rep *rep)
 // Allocator(void*,u32,int), heap_init_once and four game functions.
 void *Allocator::assign(void *base, u32 size)
 {
-    /* signed arithmetic: the mask is the immediate -16 (li), unlike the
-     * unsigned 0xFFFFFFF0 (lui/ori) below.  PC: unsigned (the arena may lie
-     * above 0x7FFFFFFF; the same bits) */
-    Rep  *first = (Rep *)((REP_ADDR(base) + 0xF) & ~0xFu);
-    void *old;
-
-    size = (size - (REP_ADDR(first) - REP_ADDR(base))) & 0xFFFFFFF0;
-    old = m_first;
+    const uintptr_t addr = REP_ADDR(base);
+    const u32 skip = (uintptr_t(0) - addr) & (kHeapAlign - 1);
+    void *old = m_first;
+    if (!base || size < skip || ((size - skip) & ~(kHeapAlign - 1)) < kMinBlock) {
+        reset();
+        return old;
+    }
+    size = (size - skip) & ~(kHeapAlign - 1);
+    Rep *first = reinterpret_cast<Rep *>(addr + skip);
     m_first    = first;
     m_head     = first;
     m_end      = (Rep *)((u8 *)first + size);
@@ -231,20 +235,22 @@ void *Allocator::unassign(void)
 // chosen block is taken off the free list, aligned (alignRepStart), and if
 // at least need + 0x20 bytes remain, the tail is split off at +need and
 // pushed back on the free list.  The block is marked allocated
-// (prevFree = nextFree = 0xFFFFFFFF).  Returns rep + 0x10, or NULL.
+// (both free links set to the allocated marker). Returns the payload or NULL.
 // 48 callers: the malloc family and the game's own Allocators.
 void *Allocator::allocate(u32 size, u32 align)
 {
     Rep *best = 0;
     Rep *rep;
     u32  bestSize;
-    u32  mask;
+    uintptr_t mask;
     u32  need;
     int  intr;
     int  firstFit;
 
-    if (!(0xF < align))
-        align = 0x10;
+    if (align < kHeapAlign)
+        align = kHeapAlign;
+    if ((align & (align - 1)) != 0 || size > UINT32_MAX - (align - 1) - sizeof(Rep))
+        return nullptr;
     mask = align - 1;
     need = ((size + mask) & ~mask) + sizeof(Rep);
 
@@ -253,12 +259,11 @@ void *Allocator::allocate(u32 size, u32 align)
     firstFit = m_firstFit;      /* read once, before the scan */
     bestSize = 0;
     for (rep = m_freeList; rep != 0; rep = rep->nextFree) {
-        u32 payload   = REP_ADDR(rep) + sizeof(Rep);
-        u32 blockSize = REP_ADDR(rep->next) - REP_ADDR(rep);
-        u32 m         = align - 1;
-        u32 slack     = ((payload + m) & ~m) - payload;
+        const uintptr_t payload = REP_ADDR(rep) + sizeof(Rep);
+        const u32 blockSize = REP_ADDR(rep->next) - REP_ADDR(rep);
+        const u32 slack = ((payload + mask) & ~mask) - payload;
 
-        if (blockSize < need + slack)
+        if (blockSize < need || blockSize - need < slack)
             continue;
         if (best != 0 && bestSize < blockSize)
             continue;
@@ -272,7 +277,7 @@ void *Allocator::allocate(u32 size, u32 align)
         removeFreeRep(best);
         best = alignRepStart(best, align);
         bestSize = REP_ADDR(best->next) - REP_ADDR(best);
-        if (!(bestSize < need + 0x20))
+        if (bestSize - need >= kMinBlock)
             pushFreeRep(insertRepAt(best, need));
         best->prevFree = PDISTD_REP_ALLOCATED;
         best->nextFree = PDISTD_REP_ALLOCATED;
@@ -286,29 +291,24 @@ void *Allocator::allocate(u32 size, u32 align)
 
 // FUNC 0x0026ABC0 pdistd::Allocator::reallocate
 // ptr == NULL -> allocate(size, align).  An invalid ptr (repValid fails)
-// returns NULL.  The in-place test always rounds size to 16:
-// need = roundup16(size) + 0x10.
-//  - block already >= need: returns ptr unchanged (no shrink/split).
-//  - else, if the following block is inside the arena and free, it is
-//    absorbed; if the merged block is >= roundup16(size) + 0x30, the tail is
-//    split off at +need, freed, and ptr is returned.
-//  - otherwise (interrupts restored first): new = allocate(need, align),
-//    memcpy(new, ptr, rep->next - rep), free(ptr), return new.
-// Quirks, reproduced: the fresh allocation asks for `need` (0x10 more than
-// size); the copy length is the whole old block INCLUDING its 16-byte header
-// (reads 16 bytes past the old payload, can write 16 bytes past the new one);
-// the result of allocate() is not checked for NULL.  Only caller: realloc.
+// returns NULL. Grow in place if the adjacent free block can satisfy the
+// request and the existing payload meets the requested alignment. A failed
+// move leaves the old allocation intact.
 void *Allocator::reallocate(void *ptr, u32 size, u32 align)
 {
     Rep  *rep;
     Rep  *next;
     void *result;
-    u32   alignedSize;
+    u32   oldSize;
     u32   need;
     int   intr;
 
     if (ptr == 0)
         return allocate(size, align);
+    if (align < kHeapAlign)
+        align = kHeapAlign;
+    if ((align & (align - 1)) != 0 || size > UINT32_MAX - (kHeapAlign - 1) - sizeof(Rep))
+        return nullptr;
 
     rep = (Rep *)ptr - 1;
     if (!repValid(rep))
@@ -317,17 +317,17 @@ void *Allocator::reallocate(void *ptr, u32 size, u32 align)
     result = ptr;
     intr = intr_suspend();
     next = rep->next;
-    alignedSize = ((int)size + 0xF) & ~0xF;
-    need = alignedSize + sizeof(Rep);
-    if (REP_ADDR(next) - REP_ADDR(rep) < need) {
-        result = 0;
-        if (next < m_end && next->prevFree != PDISTD_REP_ALLOCATED) {
+    oldSize = REP_ADDR(next) - REP_ADDR(rep) - sizeof(Rep);
+    need = ((size + kHeapAlign - 1) & ~(kHeapAlign - 1)) + sizeof(Rep);
+    if ((REP_ADDR(ptr) & (align - 1)) != 0 || oldSize + sizeof(Rep) < need) {
+        result = nullptr;
+        if ((REP_ADDR(ptr) & (align - 1)) == 0 && next < m_end &&
+            next->prevFree != PDISTD_REP_ALLOCATED && REP_ADDR(next->next) - REP_ADDR(rep) >= need) {
             removeFreeRep(next);
             unlinkRep(rep, next);
-            if (!(REP_ADDR(rep->next) - REP_ADDR(rep) < alignedSize + 0x30)) {
-                result = ptr;
+            if (REP_ADDR(rep->next) - REP_ADDR(rep) - need >= kMinBlock)
                 pushFreeRep(insertRepAt(rep, need));
-            }
+            result = ptr;
         }
     }
 
@@ -335,8 +335,10 @@ void *Allocator::reallocate(void *ptr, u32 size, u32 align)
         EI();
 
     if (result == 0) {
-        result = allocate(need, align);
-        memcpy(result, ptr, REP_ADDR(rep->next) - REP_ADDR(rep));
+        result = allocate(size, align);
+        if (!result)
+            return nullptr;
+        memcpy(result, ptr, size < oldSize ? size : oldSize);
         free(ptr);
     }
     return result;
@@ -349,11 +351,11 @@ void *Allocator::reallocate(void *ptr, u32 size, u32 align)
 // previous block, rebuildHeadRep(rep) re-creates the head at m_first.  Then
 // a free following block is absorbed, and the result is pushed on the free
 // list.
-// QUIRK (reproduced): after rebuildHeadRep the code keeps working on the old
-// `rep` header - wrong if alignRepStart had slid the head header up (latent
-// heap corruption, see the bootstrap notes).  47 callers.
+// Rebuilding a moved head switches the active header back to m_first.
 void Allocator::free(void *ptr)
 {
+    if (!ptr)
+        return;
     Rep *rep = (Rep *)ptr - 1;
     Rep *prev;
     Rep *next;
@@ -373,6 +375,7 @@ void Allocator::free(void *ptr)
         }
     } else {
         rebuildHeadRep(rep);
+        rep = m_first;
     }
 
     next = rep->next;
@@ -388,7 +391,7 @@ void Allocator::free(void *ptr)
 
 // FUNC 0x0026AEC0 pdistd::Allocator::getMaxFreeSize
 // Under intr_suspend: largest (next - rep) over the free list, minus the
-// 0x10 header.  Quirk: with an empty free list it returns 0xFFFFFFF0.
+// native header size. No free blocks means zero available bytes.
 u32 Allocator::getMaxFreeSize(void)
 {
     int  intr = intr_suspend();
@@ -403,7 +406,7 @@ u32 Allocator::getMaxFreeSize(void)
 
     if (intr)
         EI();
-    return max - sizeof(Rep);
+    return max ? max - sizeof(Rep) : 0;
 }
 
 // FUNC 0x0026AF28 pdistd::Allocator::getTotalFreeSize
@@ -430,15 +433,13 @@ void Allocator::debug(void)
     int  intr = intr_suspend();
     Rep *rep;
 
-    printf("Allocator::debug - %#010x %#010x\n", REP_ADDR(m_head), REP_ADDR(m_freeList));
-    printf("  %#010x: --- start\n", REP_ADDR(m_first));
+    printf("Allocator::debug - %p %p\n", (void *)m_head, (void *)m_freeList);
+    printf("  %p: --- start\n", (void *)m_first);
     for (rep = m_head; !(rep < m_first) && rep < m_end; rep = rep->next) {
-        printf("  %#010x: %#010x %#010x %#010x %#010x %#010x\n",
-               REP_ADDR(rep), REP_ADDR(rep->prev), REP_ADDR(rep->next),
-               REP_ADDR(rep->prevFree), REP_ADDR(rep->nextFree),
-               REP_ADDR(rep->next) - REP_ADDR(rep));
+        printf("  %p: %p %p %p %p %#010x\n", (void *)rep, (void *)rep->prev, (void *)rep->next,
+               (void *)rep->prevFree, (void *)rep->nextFree, (u32)(REP_ADDR(rep->next) - REP_ADDR(rep)));
     }
-    printf("  %#010x: --- end\n", REP_ADDR(m_end));
+    printf("  %p: --- end\n", (void *)m_end);
 
     if (intr)
         EI();
