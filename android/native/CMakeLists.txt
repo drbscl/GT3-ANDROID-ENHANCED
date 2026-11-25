@@ -33,6 +33,7 @@ if(ANDROID)
     add_library(gt3_android_kernel STATIC
         ../../src/platform/scheduler.cpp
         ../../src/platform/ee_kernel.cpp
+        ../../src/platform/pc_time.cpp
         log.cpp
     )
     target_compile_features(gt3_android_kernel PUBLIC cxx_std_17)

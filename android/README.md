@@ -32,6 +32,7 @@ Android reads the ISO's `SYSTEM.CNF` with the same release detection as the Wind
 The first localized text archive loaded by `game_init`, `text/realtime.dat`, is read directly through its fixed-width offsets on both ABIs. The reader does not rewrite the asset or allocate a second copy.
 On ARM64, the `product.gcf` loader also expands fixed-width section offsets into native records. It shares the disc's string bytes instead of copying them; ARMv7 keeps the existing in-place loader.
 The original IOP boot script and its interpreter compile for both Android ABIs. The interpreter keeps nested script and string pointers at native width, but the script's native service bindings have not been run on Android.
+The native RTC service supplies the game's PS2-style JST clock and local-time conversion on Android, including daylight-saving rules for save timestamps.
 
 The GLES 3 backend consumes the shared GS command lists for flat and fixed-UV sprites, including texture uploads, alpha tests, depth tests and scissor. The sprite subset also accepts packed and register-list GIF packets (including the bitmap text layout) and host-to-local image transfers. It tracks offscreen colour targets and can blit them to an Android window; its EGL context survives window replacement. The game is not wired to this backend yet. Unsupported draws fail submission rather than disappearing silently; models, general GS blending and target feedback are not implemented.
 
