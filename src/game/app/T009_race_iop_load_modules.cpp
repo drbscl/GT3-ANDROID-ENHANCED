@@ -46,48 +46,48 @@ extern const IOPLoadCommand g_00308E08[];   /* 0x00308E08 the same again */
 
 const IOPLoadCommand g_00308B00[] = {
     { (IOPLoadCmd)&RaceIOPLoadModules::cmdSetMediaMode, 0 },
-    { &IOPLoadModuleBase::run, (int)g_00308DC8 },
-    { &IOPLoadModuleBase::run, (int)g_00308B88 },
-    { &IOPLoadModuleBase::run, (int)g_00308E08 },
-    { &IOPLoadModuleBase::run, (int)g_00308CD0 },
-    { &IOPLoadModuleBase::run, (int)g_00308DC8 },
-    { &IOPLoadModuleBase::run, (int)g_00308C50 },
-    { &IOPLoadModuleBase::run, (int)g_00308E08 },
-    { &IOPLoadModuleBase::run, (int)g_00308D48 },
+    { &IOPLoadModuleBase::run, (IOPLoadArg)g_00308DC8 },
+    { &IOPLoadModuleBase::run, (IOPLoadArg)g_00308B88 },
+    { &IOPLoadModuleBase::run, (IOPLoadArg)g_00308E08 },
+    { &IOPLoadModuleBase::run, (IOPLoadArg)g_00308CD0 },
+    { &IOPLoadModuleBase::run, (IOPLoadArg)g_00308DC8 },
+    { &IOPLoadModuleBase::run, (IOPLoadArg)g_00308C50 },
+    { &IOPLoadModuleBase::run, (IOPLoadArg)g_00308E08 },
+    { &IOPLoadModuleBase::run, (IOPLoadArg)g_00308D48 },
     { 0, 0 }
 };
 
 const IOPLoadCommand g_00308B88[] = {
     { &IOPLoadModuleBase::cmdInit,        0 },
-    { &IOPLoadModuleBase::cmdReboot,      (int)"ioprp224.img" },
+    { &IOPLoadModuleBase::cmdReboot,      (IOPLoadArg)"ioprp224.img" },
     { &IOPLoadModuleBase::cmdInit,        0 },
     { &IOPLoadModuleBase::cmdReset,       0 },
     { &IOPLoadModuleBase::cmdInitIopHeap, 0 },
     { 0, 0 }
 };
 const IOPLoadCommand g_00308C50[] = {
-    { &IOPLoadModuleBase::cmdLoadModule, (int)"sio2man.irx" },
-    { &IOPLoadModuleBase::cmdLoadModule, (int)"mtapman.irx" },
-    { &IOPLoadModuleBase::cmdLoadModule, (int)"mcman.irx" },
-    { &IOPLoadModuleBase::cmdLoadModule, (int)"mcserv.irx" },
-    { &IOPLoadModuleBase::cmdLoadModule, (int)"padman.irx" },
-    { &IOPLoadModuleBase::cmdLoadModule, (int)"libsd.irx" },
-    { &IOPLoadModuleBase::cmdLoadModule, (int)"usbd.irx" },
-    { &IOPLoadModuleBase::cmdLoadModule, (int)"ilink.irx" },
+    { &IOPLoadModuleBase::cmdLoadModule, (IOPLoadArg)"sio2man.irx" },
+    { &IOPLoadModuleBase::cmdLoadModule, (IOPLoadArg)"mtapman.irx" },
+    { &IOPLoadModuleBase::cmdLoadModule, (IOPLoadArg)"mcman.irx" },
+    { &IOPLoadModuleBase::cmdLoadModule, (IOPLoadArg)"mcserv.irx" },
+    { &IOPLoadModuleBase::cmdLoadModule, (IOPLoadArg)"padman.irx" },
+    { &IOPLoadModuleBase::cmdLoadModule, (IOPLoadArg)"libsd.irx" },
+    { &IOPLoadModuleBase::cmdLoadModule, (IOPLoadArg)"usbd.irx" },
+    { &IOPLoadModuleBase::cmdLoadModule, (IOPLoadArg)"ilink.irx" },
     { 0, 0 }
 };
 const IOPLoadCommand g_00308CD0[] = {
-    { &IOPLoadModuleBase::cmdLoadModule, (int)"memclear.irx" },
+    { &IOPLoadModuleBase::cmdLoadModule, (IOPLoadArg)"memclear.irx" },
     { 0, 0 }
 };
 const IOPLoadCommand g_00308D48[] = {
     { (IOPLoadCmd)&RaceIOPLoadModules::cmdInitClients, 0 },
-    { &IOPLoadModuleBase::cmdLoadModule, (int)"libpdi.irx" },
-    { &IOPLoadModuleBase::cmdLoadModule, (int)"pdicdvd.irx" },
-    { &IOPLoadModuleBase::cmdLoadModule, (int)"pdispu2.irx" },
-    { &IOPLoadModuleBase::cmdLoadModule, (int)"pdistr.irx" },
-    { &IOPLoadModuleBase::cmdLoadModule, (int)"pdi1394.irx" },
-    { &IOPLoadModuleBase::cmdLoadModule, (int)"pdiusb.irx" },
+    { &IOPLoadModuleBase::cmdLoadModule, (IOPLoadArg)"libpdi.irx" },
+    { &IOPLoadModuleBase::cmdLoadModule, (IOPLoadArg)"pdicdvd.irx" },
+    { &IOPLoadModuleBase::cmdLoadModule, (IOPLoadArg)"pdispu2.irx" },
+    { &IOPLoadModuleBase::cmdLoadModule, (IOPLoadArg)"pdistr.irx" },
+    { &IOPLoadModuleBase::cmdLoadModule, (IOPLoadArg)"pdi1394.irx" },
+    { &IOPLoadModuleBase::cmdLoadModule, (IOPLoadArg)"pdiusb.irx" },
     { (IOPLoadCmd)&RaceIOPLoadModules::cmdBindClients, 0 },
     { 0, 0 }
 };
@@ -95,16 +95,16 @@ const IOPLoadCommand g_00308D48[] = {
  * arguments.  Two identical scripts (before the reboot image and before the
  * modules). */
 const IOPLoadCommand g_00308DC8[] = {
-    { &IOPLoadModuleBase::cmdSetPrefix, (int)"cdrom0:\\" },
+    { &IOPLoadModuleBase::cmdSetPrefix, (IOPLoadArg)"cdrom0:\\" },
     { &IOPLoadModuleBase::cmdSetUpcase, 1 },
-    { &IOPLoadModuleBase::cmdSetSuffix, (int)";1" },
+    { &IOPLoadModuleBase::cmdSetSuffix, (IOPLoadArg)";1" },
     { &IOPLoadModuleBase::cmdClearArgs, 0 },
     { 0, 0 }
 };
 const IOPLoadCommand g_00308E08[] = {
-    { &IOPLoadModuleBase::cmdSetPrefix, (int)"cdrom0:\\" },
+    { &IOPLoadModuleBase::cmdSetPrefix, (IOPLoadArg)"cdrom0:\\" },
     { &IOPLoadModuleBase::cmdSetUpcase, 1 },
-    { &IOPLoadModuleBase::cmdSetSuffix, (int)";1" },
+    { &IOPLoadModuleBase::cmdSetSuffix, (IOPLoadArg)";1" },
     { &IOPLoadModuleBase::cmdClearArgs, 0 },
     { 0, 0 }
 };
@@ -127,20 +127,20 @@ RaceIOPLoadModules::~RaceIOPLoadModules()
 // FUNC 0x00102A40 RaceIOPLoadModules::load
 void RaceIOPLoadModules::load()
 {
-    run((int)g_00308B00);
+    run((IOPLoadArg)g_00308B00);
 }
 
 /* Script command (entry 0x00308B00): the media mode of the build switch
  * F_00102E58 (2). */
 // FUNC 0x00102A60 RaceIOPLoadModules::cmdSetMediaMode
-void RaceIOPLoadModules::cmdSetMediaMode(int arg)
+void RaceIOPLoadModules::cmdSetMediaMode(IOPLoadArg arg)
 {
     setMediaMode(F_00102E58());
 }
 
 /* Script command (entry 0x00308D48), before the pdi modules are loaded. */
 // FUNC 0x00102A90 RaceIOPLoadModules::cmdInitClients
-void RaceIOPLoadModules::cmdInitClients(int arg)
+void RaceIOPLoadModules::cmdInitClients(IOPLoadArg arg)
 {
     usbd_init(1);
     pdi1394_init(1);
@@ -148,7 +148,7 @@ void RaceIOPLoadModules::cmdInitClients(int arg)
 
 /* Script command (entry 0x00308D9C), after the pdi modules are loaded. */
 // FUNC 0x00102AB8 RaceIOPLoadModules::cmdBindClients
-void RaceIOPLoadModules::cmdBindClients(int arg)
+void RaceIOPLoadModules::cmdBindClients(IOPLoadArg arg)
 {
     usbjoy_start();
     pdi1394_bind();

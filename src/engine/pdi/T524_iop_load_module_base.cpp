@@ -74,7 +74,7 @@ int IOPLoadModuleBase::checkLoaded(const char *path)
 /* Callers: RaceIOPLoadModules::load (0x00102A40), and the script itself.  A
  * virtual member pointer is resolved through the vptr (+0x4020) in egcs. */
 // FUNC 0x0025DB98 IOPLoadModuleBase::run
-void IOPLoadModuleBase::run(int script)
+void IOPLoadModuleBase::run(IOPLoadArg script)
 {
     const IOPLoadCommand *cmd = (const IOPLoadCommand *)script;
 
@@ -82,7 +82,7 @@ void IOPLoadModuleBase::run(int script)
      * the argument loaded before the end test) */
     for (;;) {
         IOPLoadCmd f = cmd->func;
-        int arg = cmd->arg;
+        IOPLoadArg arg = cmd->arg;
         if (f == 0)
             break;
         (this->*f)(arg);
@@ -100,7 +100,7 @@ void IOPLoadModuleBase::setMediaMode(int mode)
 
 /* Script command (0x00308B8C, 0x00308BA4). */
 // FUNC 0x0025DC78 IOPLoadModuleBase::cmdInit
-void IOPLoadModuleBase::cmdInit(int arg)
+void IOPLoadModuleBase::cmdInit(IOPLoadArg arg)
 {
     /* PC: sceSifInitRpc, sceCdInit, sceCdMmode(mediaMode): no IOP. */
     count = 0;
@@ -108,56 +108,56 @@ void IOPLoadModuleBase::cmdInit(int arg)
 
 /* Script command (0x00308BB0), after an IOP reboot. */
 // FUNC 0x0025DCB8 IOPLoadModuleBase::cmdReset
-void IOPLoadModuleBase::cmdReset(int arg)
+void IOPLoadModuleBase::cmdReset(IOPLoadArg arg)
 {
     /* PC: sceSifLoadFileReset, sceFsReset: no IOP. */
 }
 
 /* Script command (0x00308BBC). */
 // FUNC 0x0025DCE0 IOPLoadModuleBase::cmdInitIopHeap
-void IOPLoadModuleBase::cmdInitIopHeap(int arg)
+void IOPLoadModuleBase::cmdInitIopHeap(IOPLoadArg arg)
 {
     /* PC: sceSifInitIopHeap: no IOP. */
 }
 
 /* Script command (0x00308DCC, 0x00308E0C). */
 // FUNC 0x0025DD00 IOPLoadModuleBase::cmdSetPrefix
-void IOPLoadModuleBase::cmdSetPrefix(int arg)
+void IOPLoadModuleBase::cmdSetPrefix(IOPLoadArg arg)
 {
     prefix = (const char *)arg;
 }
 
 /* Script command (0x00308DD8, 0x00308E18). */
 // FUNC 0x0025DD08 IOPLoadModuleBase::cmdSetUpcase
-void IOPLoadModuleBase::cmdSetUpcase(int arg)
+void IOPLoadModuleBase::cmdSetUpcase(IOPLoadArg arg)
 {
     upcase = arg;
 }
 
 /* Script command (0x00308DE4, 0x00308E24). */
 // FUNC 0x0025DD10 IOPLoadModuleBase::cmdSetSuffix
-void IOPLoadModuleBase::cmdSetSuffix(int arg)
+void IOPLoadModuleBase::cmdSetSuffix(IOPLoadArg arg)
 {
     suffix = (const char *)arg;
 }
 
 /* Not in the retail script. */
 // FUNC 0x0025DD18 IOPLoadModuleBase::cmdSetArgc
-void IOPLoadModuleBase::cmdSetArgc(int arg)
+void IOPLoadModuleBase::cmdSetArgc(IOPLoadArg arg)
 {
     argc = arg;
 }
 
 /* Not in the retail script. */
 // FUNC 0x0025DD20 IOPLoadModuleBase::cmdSetArgs
-void IOPLoadModuleBase::cmdSetArgs(int arg)
+void IOPLoadModuleBase::cmdSetArgs(IOPLoadArg arg)
 {
     args = (const char *)arg;
 }
 
 /* Script command (0x00308DF0, 0x00308E30). */
 // FUNC 0x0025DD28 IOPLoadModuleBase::cmdClearArgs
-void IOPLoadModuleBase::cmdClearArgs(int arg)
+void IOPLoadModuleBase::cmdClearArgs(IOPLoadArg arg)
 {
     argc = 0;
     args = NULL;
@@ -165,7 +165,7 @@ void IOPLoadModuleBase::cmdClearArgs(int arg)
 
 /* Script command (0x00308B98): reboots the IOP with the image `arg'. */
 // FUNC 0x0025DD38 IOPLoadModuleBase::cmdReboot
-void IOPLoadModuleBase::cmdReboot(int arg)
+void IOPLoadModuleBase::cmdReboot(IOPLoadArg arg)
 {
     char path[IOP_PATH_MAX];
 
@@ -177,7 +177,7 @@ void IOPLoadModuleBase::cmdReboot(int arg)
 /* Script command (0x00308C54..0x00308C90): loads the module `arg' unless it
  * was loaded before, retrying until sceSifLoadModule succeeds. */
 // FUNC 0x0025DD78 IOPLoadModuleBase::cmdLoadModule
-void IOPLoadModuleBase::cmdLoadModule(int arg)
+void IOPLoadModuleBase::cmdLoadModule(IOPLoadArg arg)
 {
     char path[IOP_PATH_MAX];
 

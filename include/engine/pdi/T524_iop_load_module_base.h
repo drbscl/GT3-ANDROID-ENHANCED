@@ -5,16 +5,23 @@
 
 #include "game/game.h"
 
+#ifdef GT3_PC
+#include <stdint.h>
+typedef intptr_t IOPLoadArg;
+#else
+typedef int IOPLoadArg;
+#endif
+
 class IOPLoadModuleBase;
 
 /* One command of an IOP set-up script: a member pointer and its argument
  * word (egcs member pointer: {s16 delta, s16 index, pfn / vptr offset}).
- * A null member pointer ends the script.  The commands take the word as an
- * int; the ones that need a string or a sub-script cast it back. */
-typedef void (IOPLoadModuleBase::*IOPLoadCmd)(int arg);
+ * A null member pointer ends the script. Arguments hold integers, strings
+ * or sub-scripts; the tables are compiled in, not read from disc. */
+typedef void (IOPLoadModuleBase::*IOPLoadCmd)(IOPLoadArg arg);
 struct IOPLoadCommand {
     IOPLoadCmd func;            /* 0x0 */
-    int        arg;             /* 0x8 */
+    IOPLoadArg arg;             /* 0x8 */
 };
 EGCS_SIZE_ABI(IOPLoadCommand, 0xC);
 
@@ -33,20 +40,20 @@ public:
 
     char *makePath(char *out, const char *name);            /* 0x0025DA60 */
     int   checkLoaded(const char *path);                    /* 0x0025DAF8 1 = loaded before, else appended to names */
-    void  run(int script);                                  /* 0x0025DB98 script = const IOPLoadCommand * */
+    void  run(IOPLoadArg script);                          /* 0x0025DB98 script = const IOPLoadCommand * */
     void  setMediaMode(int mode);                           /* 0x0025DC70 */
     /* script commands */
-    void  cmdInit(int arg);                                 /* 0x0025DC78 sceSifInitRpc, sceCdInit, sceCdMmode */
-    void  cmdReset(int arg);                                /* 0x0025DCB8 sceSifLoadFileReset, sceFsReset */
-    void  cmdInitIopHeap(int arg);                          /* 0x0025DCE0 */
-    void  cmdSetPrefix(int arg);                            /* 0x0025DD00 */
-    void  cmdSetUpcase(int arg);                            /* 0x0025DD08 */
-    void  cmdSetSuffix(int arg);                            /* 0x0025DD10 */
-    void  cmdSetArgc(int arg);                              /* 0x0025DD18 */
-    void  cmdSetArgs(int arg);                              /* 0x0025DD20 */
-    void  cmdClearArgs(int arg);                            /* 0x0025DD28 */
-    void  cmdReboot(int arg);                               /* 0x0025DD38 reboots the IOP with the image arg */
-    void  cmdLoadModule(int arg);                           /* 0x0025DD78 loads the module arg once */
+    void  cmdInit(IOPLoadArg arg);                          /* 0x0025DC78 sceSifInitRpc, sceCdInit, sceCdMmode */
+    void  cmdReset(IOPLoadArg arg);                         /* 0x0025DCB8 sceSifLoadFileReset, sceFsReset */
+    void  cmdInitIopHeap(IOPLoadArg arg);                   /* 0x0025DCE0 */
+    void  cmdSetPrefix(IOPLoadArg arg);                     /* 0x0025DD00 */
+    void  cmdSetUpcase(IOPLoadArg arg);                     /* 0x0025DD08 */
+    void  cmdSetSuffix(IOPLoadArg arg);                     /* 0x0025DD10 */
+    void  cmdSetArgc(IOPLoadArg arg);                       /* 0x0025DD18 */
+    void  cmdSetArgs(IOPLoadArg arg);                       /* 0x0025DD20 */
+    void  cmdClearArgs(IOPLoadArg arg);                     /* 0x0025DD28 */
+    void  cmdReboot(IOPLoadArg arg);                        /* 0x0025DD38 reboots the IOP with the image arg */
+    void  cmdLoadModule(IOPLoadArg arg);                    /* 0x0025DD78 loads the module arg once */
 
     int         mediaMode;      /* 0x0000 sceCdMmode argument */
     int         unk_0004;       /* 0x0004 (not initialised) */

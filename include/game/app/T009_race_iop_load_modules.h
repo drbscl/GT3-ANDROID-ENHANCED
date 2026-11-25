@@ -24,10 +24,10 @@ public:
     virtual void load();                    /* [1] +0x14 0x00102A40 run(g_00308B00) */
 
     /* Script commands (the argument word is not used). */
-    void cmdSetMediaMode(int arg);          /* 0x00102A60 setMediaMode(F_00102E58()) (T008: 2) */
-    void cmdInitClients(int arg);           /* 0x00102A90 before the pdi modules: usbd_init(1),
+    void cmdSetMediaMode(IOPLoadArg arg);  /* 0x00102A60 setMediaMode(F_00102E58()) (T008: 2) */
+    void cmdInitClients(IOPLoadArg arg);   /* 0x00102A90 before the pdi modules: usbd_init(1),
                                                pdi1394_init(1) */
-    void cmdBindClients(int arg);           /* 0x00102AB8 after them: usbjoy_start, pdi1394_bind,
+    void cmdBindClients(IOPLoadArg arg);   /* 0x00102AB8 after them: usbjoy_start, pdi1394_bind,
                                                pdicdvd_init, pdispu2_init, pdibgm_init, pdimpeg_init,
                                                pdipipe_init */
 };

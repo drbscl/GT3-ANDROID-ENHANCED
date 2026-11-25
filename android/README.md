@@ -30,6 +30,7 @@ Android's game heap uses the shared allocator with native-width addresses and an
 Android's read-only `host:data` drive turns the indexed ISO into the RoFS directory view the game expects. The engine's real TOC lookup and reads of plain and gzip-packed files have been checked on the ARM64 emulator using a synthetic disc.
 The first localized text archive loaded by `game_init`, `text/realtime.dat`, is read directly through its fixed-width offsets on both ABIs. The reader does not rewrite the asset or allocate a second copy.
 On ARM64, the `product.gcf` loader also expands fixed-width section offsets into native records. It shares the disc's string bytes instead of copying them; ARMv7 keeps the existing in-place loader.
+The original IOP boot script and its interpreter compile for both Android ABIs. The interpreter keeps nested script and string pointers at native width, but the script's native service bindings have not been run on Android.
 
 The GLES 3 backend consumes the shared GS command lists for flat and fixed-UV sprites, including texture uploads, alpha tests, depth tests and scissor. It tracks offscreen colour targets and can blit them to an Android window; its EGL context survives window replacement. The game is not wired to this backend yet. Unsupported state and commands fail submission rather than silently dropping draws; GIF packets, models, general GS blending and target feedback are not implemented.
 
