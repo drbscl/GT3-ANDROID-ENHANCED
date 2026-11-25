@@ -32,8 +32,8 @@ public:
 };
 EGCS_SIZE(GT2KRealTimeText, 0x18);
 
-/* Once: reads text/realtime.dat (unpacked, from vol_device_object), turns its
- * offsets into pointers, applies the current language (0x00352FD8). */
+/* Once: opens the offset-based text archive and applies the current
+ * language (0x00352FD8). The archive remains alive for the game session. */
 void realtime_load(void);                       /* 0x00245588 */
 /* Every key of every table: the text of "<name>_<key>" in language lang's
  * block, if it is in the index and not empty.  The file must be loaded. */

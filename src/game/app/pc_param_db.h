@@ -20,6 +20,7 @@
 #define GAME_APP_PC_PARAM_DB_H
 
 #include "types.h"
+#include <stddef.h>
 
 /* File `kind' (0 paramdb, 1 paramstr, 2 paramunistr) built from the run's
  * database: a copy in a 64-byte-aligned buffer of the game heap (CarDataBase
@@ -37,8 +38,8 @@ void *pc_common_db_file(int which);
 
 /* text/realtime.dat built from text/realtime.sqlite3 (the texts the game
  * prints in each language, T517), as pc_param_db_file; NULL when there is
- * none (the .dat is read). */
-void *pc_realtime_db_file(void);
+ * none (the .dat is read). On success *size is the exact image size. */
+void *pc_realtime_db_file(size_t *size);
 
 /* A column the schema does not know of the row of `code' in table `table'
  * ("CAR"; the shared database's too, COLOR's rows by their colour code), by

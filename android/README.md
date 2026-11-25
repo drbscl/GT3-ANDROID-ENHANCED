@@ -28,6 +28,7 @@ The first playable build targets native ARM64. Keep ARMv7 support alongside it, 
 Android's game heap uses the shared allocator with native-width addresses and an anonymous mapped arena. This is separate from the serialized asset ABI: it lets the allocator handle memory above 4 GiB on ARM64 but does not make 32-bit asset pointers valid there.
 
 Android's read-only `host:data` drive turns the indexed ISO into the RoFS directory view the game expects. The engine's real TOC lookup and reads of plain and gzip-packed files have been checked on the ARM64 emulator using a synthetic disc.
+The first localized text archive loaded by `game_init`, `text/realtime.dat`, is read directly through its fixed-width offsets on both ABIs. The reader does not rewrite the asset or allocate a second copy.
 
 A release smoke test needs a user-supplied disc: open the launcher, pick the image, start the game, enter a race, exercise both input sources, and confirm a memory-card save survives a full app restart. Synthetic ISO fixtures verify storage and error handling, not gameplay.
 

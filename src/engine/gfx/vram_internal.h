@@ -84,27 +84,5 @@
 #define VRAM_PAGE_WORDS 0x800           /* a GS page (8 KB): the allocation unit */
 #define VRAM_BLOCK_SHIFT 6              /* 64-word blocks (TBP0, Tex1Image.vramSize) -> words */
 
-/* ======================================================================== */
-/* T517                                                                     */
-/* ======================================================================== */
-
-/* An entry of text/realtime.dat's index (sorted by name). */
-struct RealTimeEntry {
-    const char *name;                       /* 0x0 "<table>_<key>" (an offset in the file) */
-    int         text;                       /* 0x4 offset of the text in a language block */
-};
-/* text/realtime.dat, as loaded. */
-struct RealTimeData {
-    u8            pad_00[8];
-    char         *texts;                    /* 0x08 the language blocks (an offset in the file) */
-    u32           count;                    /* 0x0C entries */
-    int           langSize;                 /* 0x10 bytes per language block */
-    RealTimeEntry entries[1];               /* 0x14 [count] */
-};
-/* T517's .sdata (defined there). */
-extern RealTimeData     *g_realtimeData;    /* 0x00353018 gp-0x49D8 the loaded file, NULL before realtime_load */
-extern GT2KRealTimeText *g_realtimeTables;  /* 0x00353024 gp-0x49CC the list of tables (newest first) */
-
-RealTimeEntry *realtime_find(const char *name); /* 0x002454E0 */
 
 #endif /* U112_H */

@@ -5,91 +5,56 @@
  * block of texts per language.  realtime_set_language points each table's
  * texts[] into the block of a language (empty texts keep the built-in
  * default). */
-#include "engine/gfx/vram_internal.h"
+#include "engine/text/realtime_file.h"
+#include "engine/io/T503_vol_thread.h"
+#include "game/data/T516_country.h"
 #include "engine/text/T517_realtime_text.h"
 #include "game/app/pc_param_db.h"                   /* PC: pc_realtime_db_file (text/realtime.sqlite3) */
+#include "libc.h"
+#include "platform/log.h"
 
-/* T517's .sdata, in the original's order: g_realtimeData (initialised, so
- * written here), realtime_set_language's "_", then g_realtimeTables (a
- * global without an initialiser: zeros at the end of the file's output). */
-RealTimeData     *g_realtimeData = NULL;        /* 0x00353018 gp-0x49D8 */
-GT2KRealTimeText *g_realtimeTables;             /* 0x00353024 gp-0x49CC */
+#include <stdio.h>
 
-/* An offset in the file -> a pointer (in place).  The field's address is the
- * reference argument: retail computes &entries[i].name into a register for
- * the load and the store. */
-template <class T> static inline void realtime_reloc(T *&p, const void *base)
-{
-    p = (T *)((u32)p + (u32)base);
-}
-
-// FUNC 0x002454E0 realtime_find
-//   Binary search of the index by name (strcmp); NULL if not found or the
-//   index is empty.
-RealTimeEntry *realtime_find(const char *name)
-{
-    int lo = 0;
-    int hi = (int)g_realtimeData->count;
-
-    while (lo < hi) {
-        int mid = (lo + hi) >> 1;
-        int cmp = strcmp(name, g_realtimeData->entries[mid].name);
-
-        if (cmp == 0)
-            return &g_realtimeData->entries[mid];
-        if (cmp < 0)
-            hi = mid;
-        else
-            lo = mid + 1;
-    }
-    return NULL;
+namespace {
+RealtimeFile g_realtimeData;
+GT2KRealTimeText *g_realtimeTables;
 }
 
 // FUNC 0x00245588 realtime_load
-//   Once: reads text/realtime.dat (unpacked, from vol_device_object), turns
-//   its offsets into pointers and applies the current language.  Caller:
-//   game_init.
+//   Once: open the offset-based text archive and apply the current language.
 void realtime_load(void)
 {
-    RealTimeData *data;
-    u32 i;
-    int lang;
-
-    if (g_realtimeData != NULL)
+    if (g_realtimeData.loaded())
         return;
-    /* PC: built from text/realtime.sqlite3 when converted (game/app/pc_param_db.h) */
-    data = (RealTimeData *)pc_realtime_db_file();
-    if (data == NULL)
-        data = (RealTimeData *)file_read_blocking("text/realtime.dat", NULL, 0, 1,
-                                                  &vol_device_object);
-    g_realtimeData = data;
-    realtime_reloc(data->texts, data);
-    for (i = 0; i < g_realtimeData->count; i++)
-        realtime_reloc(g_realtimeData->entries[i].name, data);
-    lang = g_00352FD8.value;
-    realtime_set_language(lang);
+    constexpr const char *path = "text/realtime.dat";
+    size_t size = 0;
+    void *data = pc_realtime_db_file(&size);
+    if (!data) {
+        const int bytes = file_read_payload_size(path, 1);
+        if (bytes > 0) {
+            size = static_cast<size_t>(bytes);
+            data = file_read_blocking(path, nullptr, 0, 1, &vol_device_object);
+        }
+    }
+    if (!g_realtimeData.open(data, size))
+        pclog::fatal("Could not read %s (invalid MLTX archive)", path);
+    // Translated strings borrow from the game's heap allocation for this run.
+    realtime_set_language(g_00352FD8.value);
 }
 
 // FUNC 0x00245628 realtime_set_language
-//   For every key of every table: the text of "<name>_<key>" in language
-//   lang's block, if it is in the index and not empty.  g_realtimeData is
-//   not NULL-checked (Country::set before realtime_load would crash).
+//   Apply nonempty translations from the selected language block.
 void realtime_set_language(int lang)
 {
     char key[0x400];
-    GT2KRealTimeText *table = g_realtimeTables;
-    const char *langTexts = g_realtimeData->texts + g_realtimeData->langSize * lang;
-    RealTimeEntry *entry;
-    int i;
-
-    for (; table != NULL; table = table->next) {
-        for (i = 0; i < table->count; i++) {
-            strcpy(key, table->name);
-            strcat(key, "_");
-            strcat(key, table->keys[i]);
-            entry = realtime_find(key);
-            if (entry != NULL && strlen(langTexts + entry->text) != 0)
-                table->texts[i] = langTexts + entry->text;
+    for (auto *table = g_realtimeTables; table; table = table->next) {
+        for (int i = 0; i < table->count; ++i) {
+            const int length = snprintf(key, sizeof(key), "%s_%s", table->name, table->keys[i]);
+            if (length < 0 || static_cast<size_t>(length) >= sizeof(key))
+                continue;
+            const char *translation = g_realtimeData.lookup(key, static_cast<size_t>(lang));
+            if (translation && *translation)
+                table->texts[i] = translation;
         }
     }
 }

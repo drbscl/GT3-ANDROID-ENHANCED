@@ -137,7 +137,7 @@ void *pc_common_db_file(int which)
     return NULL;
 }
 
-void *pc_realtime_db_file(void)
+void *pc_realtime_db_file(size_t *size)
 {
     static const char kPath[] = "text/realtime.sqlite3";
     std::string bytes, error;
@@ -153,6 +153,7 @@ void *pc_realtime_db_file(void)
     }
     printf("PC: texts from %s: %u bytes%s\n", kPath, (unsigned)image.size(), warnings.empty() ? "" : " (warnings below)");
     log_warnings("texts", warnings);
+    *size = image.size();
     return copy_out(image);
 }
 
