@@ -242,7 +242,7 @@ struct Rows {
         const int n = sqlite3_column_count(st);
         for (int i = 0; i < n; i++) {
             const char *c = sqlite3_column_name(st, i);
-            if (c != nullptr && _stricmp(c, name) == 0)
+            if (c != nullptr && sqlite3_stricmp(c, name) == 0)
                 return i;
         }
         return -1;

@@ -37,6 +37,7 @@
 
 #include "types.h"
 #include <stddef.h>
+#include <stdint.h>
 
 #include "runtime/newlib/G007_stdio.h"            /* memset, memcpy, memcmp, strcmp */
 #include "engine/pdistd/T532_heap.h"             /* free */
@@ -63,7 +64,7 @@
  * local to a block; an inline helper's fresh parameter per call is, and
  * gets tied).  The function's first relocation has no extension: CSE takes
  * the value straight from the load before any store. */
-#define GCF_REL(type, base, off, field) ((off) = (long)(int)(field), (type)((char *)(base) + (off)))
+#define GCF_REL(type, base, off, field) ((off) = (long)(intptr_t)(field), (type)((char *)(base) + (off)))
 
 /* The section types (GcfSectionRef::type); the others are skipped. */
 enum {
@@ -217,6 +218,9 @@ GcfNamed         *gcf_relocate_named_0D(GcfNamed *entry);         /* 0x0021E698 
 GcfNamedTable    *gcf_relocate_table_0D(GcfNamedTable *table);    /* 0x0021E6B0 T444 */
 GcfNamed         *gcf_relocate_named_04(GcfNamed *entry);         /* 0x0021E738 T445 */
 GcfNamedTable    *gcf_relocate_table_04(GcfNamedTable *table);    /* 0x0021E750 T445 */
+
+/* Native records in one allocation; the original file owns their strings. */
+GcfHeader *gcf_decode(const void *file, size_t size, void *(*alloc)(size_t));
 
 /* T435's data (only T435 uses it; defined there).  The regional car code
  * table and its guard are gcf_regional_car_code's local static. */

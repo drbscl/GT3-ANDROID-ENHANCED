@@ -1,9 +1,9 @@
 /* T435_product_config.h - ProductConfig, the product database
  * "gameconf/product.gcf" (translation unit T435, unit u099).
  *
- * The file is read whole, relocated in place (its offsets turned into
- * pointers by T436..T445, one translation unit per section type) and its
- * sections kept by type: car categories, course lists, attract demos, events,
+ * The file's offsets become native pointers (in place on 32-bit builds,
+ * decoded into separate records on 64-bit builds). Sections are kept by
+ * type: car categories, course lists, attract demos, events,
  * prize car sets, service prices, memory card demos.  One instance, built by
  * product_config_init (gp-0x4F40), read through product_config() by about 60
  * callers (they call the methods as F_0021Dxxxx(db, ...)).  ? name (u099).
@@ -96,7 +96,7 @@ public:
     int         cardDemoLevel(int i);                       /* 0x0021DD48 GameStatus::isLicenseSPassed() >= it */
 
     void             *buf;                  /* 0x00 the file (malloc'd) */
-    GcfHeader        *hdr;                  /* 0x04 = buf, relocated */
+    GcfHeader        *hdr;                  /* 0x04 the native section table */
     GcfGeneral       *general;              /* 0x08 type 0x0 */
     GcfCarSection    *cars;                 /* 0x0C type 0xE */
     GcfCourseSection *courses;              /* 0x10 type 0x8 */
@@ -105,7 +105,7 @@ public:
     GcfNamedTable    *table1C;              /* 0x1C type 0x6 (sorted) */
     GcfPrizeSection  *prizes;               /* 0x20 type 0xF (sorted) */
     GcfNamedTable    *services;             /* 0x24 type 0xA (sorted) */
-    GcfNamedTable    *cardDemos;            /* 0x28 type 0xD (not cleared by the constructor) */
+    GcfNamedTable    *cardDemos;            /* 0x28 type 0xD */
 };
 EGCS_SIZE(ProductConfig, 0x2C);
 

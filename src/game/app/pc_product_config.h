@@ -13,10 +13,12 @@
 #ifndef GAME_APP_PC_PRODUCT_CONFIG_H
 #define GAME_APP_PC_PRODUCT_CONFIG_H
 
+#include <stddef.h>
+
 /* The config of `gcfPath' from its database, in the .gcf's layout on the
  * game heap (ProductConfig frees it as the file's buffer); NULL when there
  * is none, or it cannot be read (said; the .gcf is read, and without one
- * the game stops with the reason). */
-void *pc_product_config_load(const char *gcfPath);
+ * the game stops with the reason). On success *size is the exact byte count. */
+void *pc_product_config_load(const char *gcfPath, size_t *size);
 
 #endif /* GAME_APP_PC_PRODUCT_CONFIG_H */

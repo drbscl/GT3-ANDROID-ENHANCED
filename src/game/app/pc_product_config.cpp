@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-void *pc_product_config_load(const char *gcfPath)
+void *pc_product_config_load(const char *gcfPath, size_t *size)
 {
     std::string base = gcfPath;
     if (base.size() > 4 && base.compare(base.size() - 4, 4, ".gcf") == 0)
@@ -53,5 +53,6 @@ void *pc_product_config_load(const char *gcfPath)
     if (buf == NULL)
         return NULL;
     std::memcpy(buf, img.data(), img.size());
+    *size = img.size();
     return buf;
 }

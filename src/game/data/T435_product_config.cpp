@@ -9,6 +9,7 @@
 #include "platform/language.h"                  /* PC: language::product_config (product_config_init) */
 #include "platform/settings.h"                  /* PC: [Debug] UnlockArcade (the merged course lists) */
 #include "game/app/pc_product_config.h"         /* PC: pc_product_config_load (the database) */
+#include "platform/log.h"
 #include <vector>                               /* PC: the merged course lists */
 
 /* The arcade modes' course list names (T010: ArcadeControl::getModeName). */
@@ -39,7 +40,9 @@ static void pc_merge_course_lists(GcfCourseSection *sec)
     for (int i = 1; i < n; i++)
         if (lists[i]->count > base->count)
             base = lists[i];
-    std::vector<GcfCourse *> all(base->courses, base->courses + base->count);
+    std::vector<GcfCourse *> all;
+    if (base->count)
+        all.assign(base->courses, base->courses + base->count);
     for (int i = 0; i < n; i++)
         for (int c = 0; c < lists[i]->count; c++) {
             GcfCourse *course = lists[i]->courses[c];
@@ -67,9 +70,16 @@ static void pc_merge_course_lists(GcfCourseSection *sec)
  * .sdata has it at 0x00352AB0 and the guard after it (0x00352AB4). */
 ProductConfig *g_00352AB0 = 0;              /* 0x00352AB0 gp-0x4F40 */
 
-/* Caller: product_config_init.  The constructor zeroes +0x00..+0x24 only:
- * cardDemos (+0x28) stays as operator new left it unless the file has a
- * type 0xD section.  Unknown section types are skipped. */
+template <class T>
+static T *native_section(void *data, T *(*relocate)(T *))
+{
+    auto *section = static_cast<T *>(data);
+    if constexpr (sizeof(void *) == 4)
+        return relocate(section);
+    return section;
+}
+
+/* Caller: product_config_init. Unknown section types are skipped. */
 // FUNC 0x0021CF48 ProductConfig::ProductConfig(const char *)
 ProductConfig::ProductConfig(const char *path)
 {
@@ -85,42 +95,58 @@ ProductConfig::ProductConfig(const char *path)
     table1C = 0;
     prizes = 0;
     services = 0;
+    cardDemos = 0;
     /* PC: the config's database when there (gameconf/<config>.sqlite3: built
      * into the .gcf's layout, game/app/pc_product_config.h), else the file */
-    buf = pc_product_config_load(path);
-    if (buf == 0)
+    size_t size = 0;
+    buf = pc_product_config_load(path, &size);
+    if (buf == 0) {
+#if UINTPTR_MAX > UINT32_MAX
+        const int bytes = file_read_payload_size(path, 1);
+        if (bytes <= 0)
+            pclog::fatal("Could not read product config: %s is empty", path);
+        size = static_cast<size_t>(bytes);
+#endif
         buf = file_read_blocking(path, 0, 0, 1, &vol_device_object);
+    }
+    if (!buf)
+        pclog::fatal("Could not read product config: %s", path);
+#if UINTPTR_MAX > UINT32_MAX
+    hdr = gcf_decode(buf, size, [](size_t bytes) { return malloc(bytes); });
+    if (!hdr)
+        pclog::fatal("Could not decode product config: %s", path);
+#else
     hdr = gcf_relocate_header((GcfHeader *)buf);
+#endif
     for (i = 0; i < hdr->count; i++) {
         void *data = hdr->sections[i].data;
-
         switch (hdr->sections[i].type) {
         case GCF_GENERAL:
-            general = gcf_relocate_general((GcfGeneral *)data);
+            general = native_section(data, gcf_relocate_general);
             break;
         case GCF_CARS:
-            cars = gcf_relocate_cars((GcfCarSection *)data);
+            cars = native_section(data, gcf_relocate_cars);
             break;
         case GCF_COURSES:
-            courses = gcf_relocate_courses((GcfCourseSection *)data);
+            courses = native_section(data, gcf_relocate_courses);
             break;
         case GCF_DEMOS:
-            demos = gcf_relocate_demos((GcfDemoSection *)data);
+            demos = native_section(data, gcf_relocate_demos);
             break;
         case GCF_EVENTS:
-            events = gcf_relocate_table_04((GcfNamedTable *)data);
+            events = native_section(data, gcf_relocate_table_04);
             break;
         case GCF_TABLE_06:
-            table1C = gcf_relocate_table_06((GcfNamedTable *)data);
+            table1C = native_section(data, gcf_relocate_table_06);
             break;
         case GCF_PRIZES:
-            prizes = gcf_relocate_prizes((GcfPrizeSection *)data);
+            prizes = native_section(data, gcf_relocate_prizes);
             break;
         case GCF_SERVICES:
-            services = gcf_relocate_table_0A((GcfNamedTable *)data);
+            services = native_section(data, gcf_relocate_table_0A);
             break;
         case GCF_CARD_DEMOS:
-            cardDemos = gcf_relocate_table_0D((GcfNamedTable *)data);
+            cardDemos = native_section(data, gcf_relocate_table_0D);
             break;
         }
     }
@@ -135,6 +161,9 @@ ProductConfig::ProductConfig(const char *path)
 ProductConfig::~ProductConfig()
 {
     /* implicit: operator delete (compiler-generated: bases, members, deleting form) */
+#if UINTPTR_MAX > UINT32_MAX
+    free(hdr);
+#endif
     free(buf);
 }
 
@@ -441,7 +470,7 @@ u32 ProductConfig::eventIndex(const char *name)
 
     if (found == 0)
         return (u32)-1;                         /* PC: was (NULL - list) / 4 */
-    return (u32)((char *)found - (char *)list) >> 2;
+    return static_cast<u32>(found - list);
 }
 
 /* The event's requirement (event_unlocked, T036: open when
@@ -489,7 +518,7 @@ u32 ProductConfig::index1C(const char *name)
 
     if (found == 0)
         return (u32)-1;                         /* PC */
-    return (u32)((char *)found - (char *)list) >> 2;
+    return static_cast<u32>(found - list);
 }
 
 /* Caller: prizeCarCode.  The car code to use in the current country
@@ -625,7 +654,7 @@ u32 ProductConfig::prizeSetIndex(const char *set)
 
     if (found == 0)
         return (u32)-1;                         /* PC */
-    return (u32)((char *)found - (char *)list) >> 2;
+    return static_cast<u32>(found - list);
 }
 
 /* Caller: car_get_prizes (no range check). */
