@@ -26,6 +26,8 @@
 #include "engine/pdistd/pdistd_internal.h"
 #include "engine/pdistd/T539_print_format.h"
 
+#include <stdint.h>
+
 /* "(null)", printed for a NULL %s argument, is a string literal (.sdata
  * 0x003531B8, addressed with lui/addiu). */
 
@@ -93,7 +95,8 @@ enum {
     LEN_INT      = 0,  /* none: lw of the slot (32-bit)          */
     LEN_SHORT    = 1,  /* 'h' : lh of the slot                   */
     LEN_LONG     = 2,  /* 'l' : ld of the slot (EE long = 64-bit) */
-    LEN_LONGLONG = 3   /* 'L' or 'll': ld of the slot            */
+    LEN_LONGLONG = 3,  /* 'L' or 'll': ld of the slot            */
+    LEN_POINTER  = 4,
 };
 
 /* integer radix selector ($a1) */
@@ -319,9 +322,9 @@ int PrintFormat(PrintFormatTargetBase *target, const char *format, va_list args)
             base = BASE_OCT;
             goto integer;
 
-        case 'p':                               /* 0x0026B5D8: %format == %#x of an int */
+        case 'p':
             c = 'x';
-            lenmod = LEN_INT;
+            lenmod = LEN_POINTER;
             flags |= FL_ALT;
             /* fall through */
         case 'X':
@@ -355,9 +358,9 @@ int PrintFormat(PrintFormatTargetBase *target, const char *format, va_list args)
             } else if (lenmod == LEN_SHORT) {
                 sval = (s16)va_arg(args, int);  /* lh */
                 uval = sval & 0xFFFF;
-            } else {                            /* unreachable (lenmod is 0..3) */
-                sval = 0;
-                uval = 0;
+            } else {
+                uval = reinterpret_cast<uintptr_t>(va_arg(args, void *));
+                sval = (s64)uval;
             }
 
             if (sign < 0) {                     /* %d %i %t */

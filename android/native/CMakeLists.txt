@@ -73,6 +73,18 @@ if(ANDROID)
     )
     target_link_libraries(gt3_android_heap PUBLIC gt3_android_kernel)
 
+    add_library(gt3_android_format STATIC
+        ../../src/engine/pdistd/T530a_printf_tables.cpp
+        ../../src/engine/pdistd/T533_printf.cpp
+        ../../src/engine/pdistd/T534_sprintf.cpp
+        ../../src/engine/pdistd/T535_vsprintf.cpp
+        ../../src/engine/pdistd/T539_print_format.cpp
+        ../../src/engine/pdi/pdistd_misc.cpp
+    )
+    target_compile_definitions(gt3_android_format PRIVATE GT3_PC=1)
+    target_compile_options(gt3_android_format PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
+    target_link_libraries(gt3_android_format PRIVATE gt3_android_kernel)
+
     option(GT3_ANDROID_TEST_KERNEL "Build the existing EE scheduler test for adb shell" OFF)
     if(GT3_ANDROID_TEST_KERNEL)
         add_executable(schedtest ../../tools/schedtest/main.cpp)
