@@ -17,6 +17,7 @@
 #include "game/data/T516_country.h"              /* Country, g_00352FD8 */
 #include "engine/pdistd/T534_sprintf.h"              /* sprintf */
 #include "game/menu/framework/menu_links_internal.h"
+#include <stdint.h>
 
 namespace gt2k_menu {
 
@@ -39,13 +40,26 @@ LinkManager::LinkManager()
 // FUNC 0x001C7240 gt2k_menu::LinkManager::load
 int LinkManager::load(const char *file)
 {
+#if UINTPTR_MAX > UINT32_MAX
+    const int bytes = file_read_payload_size(file, 1);
+    if (bytes <= 0)
+        return 0;
+    void *raw = file_read_blocking(file, 0, 0, 1, &vol_device_object);
+    if (raw == nullptr)
+        return 0;
+    LinkFile *loaded = decode_link_file(raw, static_cast<size_t>(bytes), [](size_t size) { return malloc(size); });
+    free(raw);
+#else
     LinkFile *loaded = (LinkFile *)file_read_blocking(file, 0, 0, 1, &vol_device_object);
+#endif
     if (loaded == 0)
         return 0;
     strncpy(path, file, sizeof(path) - 1);  /* PC: bounded (was strcpy) */
     path[sizeof(path) - 1] = 0;
-    data = loaded;
+#if UINTPTR_MAX <= UINT32_MAX
     relocate_link_file(loaded, loaded);
+#endif
+    data = loaded;
     return 1;
 }
 

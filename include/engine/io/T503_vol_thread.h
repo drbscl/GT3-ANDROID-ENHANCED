@@ -58,6 +58,8 @@ void *file_read_blocking_fit(const char *path, void *buf, int capacity, int unpa
  * ISIZE) rounded up to 64.  Waits for a missing file as the reads do.  For
  * callers that size their own buffers. */
 int   file_read_size(const char *path, int unpack, VolDevice *dev);
+/* Unrounded size of the file's payload, for bounds-checked asset decoders. */
+int   file_read_payload_size(const char *path, int unpack);
 /* A sound bank (.ins "INST" / .es "ENGN") on the caller's thread: the header
  * into buf (NULL: memalign(64, size, or the header size if size is 0)), the
  * samples straight to SPU address spuAddr.  buf.

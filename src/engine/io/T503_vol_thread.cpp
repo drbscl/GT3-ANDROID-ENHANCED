@@ -375,6 +375,11 @@ static int vol_file_bytes(const char *path, int unpack)
     return (unpack && (loc.flags & FILE_LOC_PACKED)) ? (int)loc.size : (int)loc.packedSize;
 }
 
+int file_read_payload_size(const char *path, int unpack)
+{
+    return vol_file_bytes(path, unpack);
+}
+
 /* PC (no original): see T503_vol_thread.h. */
 int file_read_size(const char *path, int unpack, VolDevice *dev)
 {

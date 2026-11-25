@@ -92,6 +92,10 @@ void relocate_button(void *base, ButtonData *b);    /* 0x001C7A20 the sub list, 
 void relocate_link_page(void *base, LinkPage *p);   /* 0x001C7AA8 */
 void relocate_link_file(void *base, LinkFile *f);   /* 0x001C7B30 (LinkManager::load) */
 
+/* Expands a 32-bit disk record graph into one native allocation, or NULL
+ * for invalid data or allocation failure. `alloc` must align for pointers. */
+LinkFile *decode_link_file(const void *file, size_t size, void *(*alloc)(size_t));
+
 /* ======================================================================== */
 /* T243 - the layout file (.pmb); relocate_archive is declared in T229      */
 /* ======================================================================== */
