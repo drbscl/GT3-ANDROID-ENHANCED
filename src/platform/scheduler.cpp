@@ -15,13 +15,17 @@
  * go when such a thread is switched out and taken back when it resumes
  * (on the EE the interrupt enable is part of each thread's context). */
 #include "platform/scheduler.h"
-#include "platform/crash.h"                 /* log_stack (log_threads) */
 #include "platform/log.h"
 
+#ifdef _WIN32
+#include "platform/crash.h"                 /* log_stack (log_threads) */
 #include <windows.h>
 #include <process.h>
 #include <timeapi.h>
 #include <float.h>
+#else
+#include "scheduler_platform.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>                         /* getenv, atof (PC 2026-11-19: GT3PC_VBLANK_PHASE_MS) */
 #include <string.h>
@@ -72,7 +76,9 @@ struct Thread {
     int  generation = 0;          /* bumped at each start / termination */
     int  diCount = 0;             /* DI depth of the thread */
     double delayUntil = 0;
+#ifdef _WIN32
     HANDLE native = nullptr;      /* its last native thread (log_threads) */
+#endif
     std::condition_variable cv;
 };
 
@@ -127,7 +133,8 @@ Thread g_threads[kMaxThreads];
 Sema g_semas[kMaxSemas];
 std::deque<int> g_ready[kPriorities];
 int  g_running = 0;
-bool g_needResched = false;
+/* Written under g_mtx; read at the unlocked fast path of preempt_point. */
+std::atomic<bool> g_needResched{false};
 
 IntrLock g_intr;
 std::mutex g_hmtx;                          /* handlers and alarms */
@@ -136,9 +143,11 @@ bool g_intcEnabled[16];
 int  g_nextHandlerId = 1;
 std::vector<Alarm> g_alarms;
 int  g_nextAlarmId = 1;
+#ifdef _WIN32
 HANDLE g_timerWake = nullptr;               /* nudges the timer thread */
 
 LARGE_INTEGER g_qpcFreq, g_qpcStart;
+#endif
 std::atomic<uint64_t> g_vblanks{0};
 std::atomic<double> g_vblankTime{0.0};     /* now_seconds() of the last vblank */
 /* PC (2026-11-19): the display's vblank grid the vblanks follow
@@ -245,7 +254,11 @@ void wait_for_cpu(std::unique_lock<std::mutex> &lk, Thread *t, int gen)
     t->cv.wait(lk, [&] { return t->generation != gen || g_running == t->id; });
     if (t->generation != gen) {
         lk.unlock();
+#ifdef _WIN32
         _endthreadex(0);
+#else
+        sched_android::exit_thread();
+#endif
     }
 }
 
@@ -296,8 +309,18 @@ Sema *sema_of(int sid)
     return &g_semas[sid];
 }
 
+void wake_timer()
+{
+#ifdef _WIN32
+    SetEvent(g_timerWake);
+#else
+    sched_android::wake_timer();
+#endif
+}
+
 /* ---- native threads ------------------------------------------------------ */
 
+#ifdef _WIN32
 /* The EE's FPU rounds toward zero and has no denormals: game threads run
  * with the same rounding and flushing (x87 and SSE control words), which
  * keeps the physics and replays closest to the PS2's results.  Native
@@ -308,17 +331,26 @@ void set_game_fpu_mode()
     unsigned int cw;
     _controlfp_s(&cw, _RC_CHOP | _DN_FLUSH, _MCW_RC | _MCW_DN);
 }
+#endif
 
 struct StartBox {
     Thread *t;
     int gen;
 };
 
+#ifdef _WIN32
 unsigned __stdcall native_entry(void *p)
+#else
+void *native_entry(void *p)
+#endif
 {
     StartBox box = *(StartBox *)p;
     delete (StartBox *)p;
+#ifdef _WIN32
     set_game_fpu_mode();
+#else
+    sched_android::set_game_fpu_mode();
+#endif
     Thread *t = box.t;
     tl_self = t;
     tl_gen = box.gen;
@@ -339,12 +371,18 @@ void spawn_native(Thread &t)
 {
     StartBox *box = new StartBox{&t, t.generation};
     unsigned stack = t.stackSize > kMinStack ? (unsigned)t.stackSize : (unsigned)kMinStack;
+#ifdef _WIN32
     uintptr_t h = _beginthreadex(nullptr, stack, native_entry, box, 0, nullptr);
     if (h == 0)
         pclog::fatal("could not create a game thread (errno %d)", errno);
     if (t.native)
         CloseHandle(t.native);
     t.native = (HANDLE)h;
+#else
+    int error = sched_android::start_thread(native_entry, box, stack);
+    if (error)
+        pclog::fatal("could not create a game thread (errno %d)", error);
+#endif
 }
 
 /* ---- interrupts ---------------------------------------------------------- */
@@ -465,16 +503,21 @@ double next_vblank(double last)
     return g;
 }
 
-/* The interrupt source.  Sleeps with a high-resolution waitable timer
- * until the next event (or until g_timerWake is set by a new alarm /
- * delay), so vblanks are within a fraction of a millisecond. */
+/* The interrupt source sleeps until the next deadline or a newly scheduled
+ * alarm/delay nudges it to recompute its deadlines. */
+#ifdef _WIN32
 unsigned __stdcall timer_thread(void *)
+#else
+void *timer_thread(void *)
+#endif
 {
+#ifdef _WIN32
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                                           TIMER_ALL_ACCESS);
     if (!timer)
         timer = CreateWaitableTimerW(nullptr, FALSE, nullptr);
+#endif
     double nextStart = now_seconds() + kVblankPeriod;
     double nextEnd = 1e30;
     for (;;) {
@@ -486,12 +529,16 @@ unsigned __stdcall timer_thread(void *)
         double a = next_alarm_time();
         if (a < next) next = a;
         if (next > now) {
+#ifdef _WIN32
             LARGE_INTEGER due;
             due.QuadPart = -(LONGLONG)((next - now) * 1e7);
             if (due.QuadPart > -1) due.QuadPart = -1;
             SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
             HANDLE hs[2] = {timer, g_timerWake};
             WaitForMultipleObjects(2, hs, FALSE, INFINITE);
+#else
+            sched_android::wait_until(next);
+#endif
             now = now_seconds();
         }
         if (now >= nextStart) {
@@ -519,9 +566,13 @@ unsigned __stdcall timer_thread(void *)
 
 double now_seconds()
 {
+#ifdef _WIN32
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
     return (double)(t.QuadPart - g_qpcStart.QuadPart) / (double)g_qpcFreq.QuadPart;
+#else
+    return sched_android::now_seconds();
+#endif
 }
 
 uint64_t vblank_count()
@@ -578,9 +629,13 @@ uint64_t vblanks_at(double t, double *time)
 
 void init()
 {
+#ifdef _WIN32
     QueryPerformanceFrequency(&g_qpcFreq);
     QueryPerformanceCounter(&g_qpcStart);
     timeBeginPeriod(1);
+#else
+    sched_android::epoch = sched_android::Clock::now();
+#endif
     {
         /* PC (2026-11-19): the vblanks' offset after the display's, fixed
          * (set_vblank_phase) */
@@ -589,11 +644,17 @@ void init()
         if (e != nullptr)
             g_phase = std::max(0.0, atof(e) * 0.001);
     }
+#ifdef _WIN32
     g_timerWake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     uintptr_t h = _beginthreadex(nullptr, 256 * 1024, timer_thread, nullptr, 0, nullptr);
     if (h == 0)
         pclog::fatal("could not start the timer thread");
     CloseHandle((HANDLE)h);
+#else
+    int error = sched_android::start_thread(timer_thread, nullptr, 256 * 1024);
+    if (error)
+        pclog::fatal("could not start the timer thread (errno %d)", error);
+#endif
 }
 
 void start_main_thread(void (*entry)(void *), void *arg, int priority, int stackSize)
@@ -674,7 +735,11 @@ void exit_thread(bool deleteIt)
     Thread *self = tl_self;
     if (!self) {
         lk.unlock();
+#ifdef _WIN32
         _endthreadex(0);
+#else
+        sched_android::exit_thread();
+#endif
     }
     if (self->diCount > 0) {
         self->diCount = 0;
@@ -687,7 +752,11 @@ void exit_thread(bool deleteIt)
     if (g_running == self->id)
         dispatch(pop_best());
     lk.unlock();
+#ifdef _WIN32
     _endthreadex(0);
+#else
+    sched_android::exit_thread();
+#endif
 }
 
 int terminate_thread(int tid)
@@ -932,7 +1001,11 @@ void wait_until(double t)
     while ((now = now_seconds()) < t - 0.0008)
         delay_thread((int)((t - 0.0008 - now) * 1e6) + 1);
     while (now_seconds() < t)
+#ifdef _WIN32
         YieldProcessor();
+#else
+        sched_android::spin_pause();
+#endif
 }
 
 int delay_thread(int usec)
@@ -944,7 +1017,7 @@ int delay_thread(int usec)
     self->status = ST_WAIT;
     self->waitType = WAIT_DELAY;
     self->delayUntil = now_seconds() + usec * 1e-6;
-    SetEvent(g_timerWake);
+    wake_timer();
     reschedule(lk);
     return 0;
 }
@@ -1129,7 +1202,7 @@ int set_alarm(uint16_t hsyncs, void (*cb)(int, uint16_t, void *), void *arg)
         id = g_nextAlarmId++;
         g_alarms.push_back(Alarm{id, now_seconds() + hsyncs / kHsyncRate, hsyncs, cb, arg});
     }
-    SetEvent(g_timerWake);
+    wake_timer();
     return id;
 }
 
@@ -1160,7 +1233,9 @@ void log_threads(const char *why)
         int semaCount, semaWaiters;
         double delayLeft;
         void (*entry)(void *);
+#ifdef _WIN32
         HANDLE native;
+#endif
     };
     static Snap snaps[kMaxThreads];
     int n = 0, running;
@@ -1189,10 +1264,12 @@ void log_threads(const char *why)
             }
             s.delayLeft = (t.delayUntil - now) * 1000.0;
             s.entry = t.entry;
+#ifdef _WIN32
             s.native = nullptr;
             if (t.native)
                 DuplicateHandle(GetCurrentProcess(), t.native, GetCurrentProcess(), &s.native, 0, FALSE,
                                 DUPLICATE_SAME_ACCESS);
+#endif
         }
     }
 
@@ -1233,14 +1310,20 @@ void log_threads(const char *why)
                 strncat(state, ", suspended", sizeof(state) - strlen(state) - 1);
             break;
         }
+#ifdef _WIN32
         crash::describe_address((const void *)s.entry, entry, sizeof(entry));
+#else
+        snprintf(entry, sizeof(entry), "%p", reinterpret_cast<const void *>(s.entry));
+#endif
         pclog::write("sched: thread %d, priority %d (%d at start)%s: %s; %s", s.id, s.prio, s.initPrio,
                      s.diCount > 0 ? ", interrupts off" : "", state, entry);
+#ifdef _WIN32
         if (s.native) {
             if (GetThreadId(s.native) != GetCurrentThreadId())
                 crash::log_stack(s.native, "sched:     ");
             CloseHandle(s.native);
         }
+#endif
     }
 }
 

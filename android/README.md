@@ -20,7 +20,22 @@ The APK includes the launcher JNI library for `arm64-v8a` and `armeabi-v7a`. Thi
 Keep the Windows entry point, launcher, renderer and build tree in place. Android owns its UI, JNI and platform implementations here; both platforms compile the same game, engine and disc-format sources where portable. Merge upstream source changes into their existing paths rather than keeping an Android copy of `src/game` or `src/engine`. The descriptor branch in `src/launcher/iso9660.*` and `src/platform/disc_image.*` is the shared storage interface; the Windows path and CHD reader remain the desktop route.
 
 1. **Prove the runtime ABI.** The current game relocates disk data into native pointer fields in place. The ARM64 NDK rejects even the game entry translation unit on asserted structure sizes. ARMv7 preserves the pointer width and compiled that unit, but is only viable on a 32-bit-capable Android device; the API 35 ARM64 emulator used here reports no 32-bit ABI. Do not remove layout assertions or publish the launcher ABI as a game ABI. For ARM64, separate 32-bit serialized records from runtime pointers, starting with menu layouts, models and other formats that perform in-place relocation. Compare decoded data against the Windows build before moving to gameplay.
-2. **Bring up a native game session.** Reuse the game boot and tick loop with Android adapters for the scheduler, files/saves, audio, surface lifetime and presentation. Preserve the scheduler's one-active-game-thread semantics. The GS command recording can be reused, but the current execution and presentation code makes direct D3D11 calls. Put the Android graphics backend behind shared GS draw/resource contracts; validate sprites, depth, destination alpha, model rendering and video before chasing frame rate. Feed release metadata, region and settings to boot before enabling Play.
+2. **Bring up a native game session.** The shared EE scheduler already builds against Android's pthreads and monotonic clock. Reuse the game boot and tick loop with Android adapters for files/saves, audio, surface lifetime and presentation. The GS command recording can be reused, but the current execution and presentation code makes direct D3D11 calls. Put the Android graphics backend behind shared GS draw/resource contracts; validate sprites, depth, destination alpha, model rendering and video before chasing frame rate. Feed release metadata, region and settings to boot before enabling Play.
 3. **Integrate input at the existing pad read boundary.** Touch and physical controls should supply the same PS2 pad state, preserving the game's short-tap behavior. In Auto mode, a mapped physical button or stick/trigger movement beyond its dead zone hides the overlay; connection and idle drift do not. A screen touch or disconnect restores touch mode. Clear latched input on a source switch, focus loss, surface teardown and touch cancellation. Verify this in a menu and while steering and accelerating simultaneously in a race.
 
 A release smoke test needs a user-supplied disc: open the launcher, pick the image, start the game, enter a race, exercise both input sources, and confirm a memory-card save survives a full app restart. Synthetic ISO fixtures verify storage and error handling, not gameplay.
+
+## Verify the Android scheduler
+
+The existing EE scheduler suite runs independently of the launcher. It checks priority switches, FIFO order, semaphores, interrupt masking, vblank dispatch and delays.
+
+```sh
+cmake -S android/native -B build/android-kernel -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/28.2.13676358/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=24 -DANDROID_STL=c++_static \
+  -DGT3_ANDROID_TEST_KERNEL=ON
+cmake --build build/android-kernel --target schedtest
+adb push build/android-kernel/schedtest /data/local/tmp/gt3-schedtest
+adb shell chmod 755 /data/local/tmp/gt3-schedtest
+adb shell /data/local/tmp/gt3-schedtest
+```

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(gt3_android_disc LANGUAGES CXX)
+project(gt3_android_native LANGUAGES CXX)
 
 # This target contains the disc backend, not the Windows game executable.
 add_library(gt3_android_disc STATIC
@@ -14,4 +14,22 @@ target_include_directories(gt3_android_disc PUBLIC ../../src)
 target_compile_definitions(gt3_android_disc PRIVATE _FILE_OFFSET_BITS=64)
 if(ANDROID)
     target_link_libraries(gt3_android_disc PRIVATE log)
+
+    add_library(gt3_android_kernel STATIC
+        ../../src/platform/scheduler.cpp
+        ../../src/platform/ee_kernel.cpp
+        log.cpp
+    )
+    target_compile_features(gt3_android_kernel PUBLIC cxx_std_17)
+    target_include_directories(gt3_android_kernel
+        PUBLIC ../../include ../../src
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    target_link_libraries(gt3_android_kernel PRIVATE log)
+
+    option(GT3_ANDROID_TEST_KERNEL "Build the existing EE scheduler test for adb shell" OFF)
+    if(GT3_ANDROID_TEST_KERNEL)
+        add_executable(schedtest ../../tools/schedtest/main.cpp)
+        target_link_libraries(schedtest PRIVATE gt3_android_kernel)
+    endif()
 endif()

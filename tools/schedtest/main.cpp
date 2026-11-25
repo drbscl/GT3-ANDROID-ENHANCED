@@ -20,6 +20,7 @@
 #include <thread>
 #include <stdio.h>
 #include <atomic>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -280,5 +281,14 @@ int main()
     sched::start_main_thread(game_main, nullptr, 1, 1 << 20);
     for (int i = 0; i < 200 && !g_done; i++)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (!g_done) {
+        std::fprintf(stderr, "FAIL: scheduler test timed out\n");
+        std::_Exit(1);
+    }
+#ifdef __ANDROID__
+    // The timer and EE threads belong to the process and are still alive.
+    std::fflush(stdout);
+    std::_Exit(g_failures ? 1 : 0);
+#endif
     return g_failures ? 1 : 0;
 }
