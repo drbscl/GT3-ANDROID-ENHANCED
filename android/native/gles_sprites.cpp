@@ -14,15 +14,18 @@ layout(location = 1) in uvec2 lastXY;
 layout(location = 2) in vec4 lastRGBA;
 layout(location = 3) in uvec2 firstUV;
 layout(location = 4) in uvec2 lastUV;
+layout(location = 5) in uint lastZ;
 uniform vec4 gsTransform;
 uniform vec2 gsPixelCenter;
+uniform vec2 gsDepth;
 flat out vec4 color;
 out vec2 texel;
 void main() {
     uvec2 xy = uvec2((gl_VertexID & 1) == 0 ? firstXY.x : lastXY.x,
                      (gl_VertexID & 2) == 0 ? firstXY.y : lastXY.y);
     vec2 windowPx = (vec2(xy) - gsTransform.xy) * (1.0 / 16.0) + gsPixelCenter;
-    gl_Position = vec4(windowPx * gsTransform.zw + vec2(-1.0, 1.0), 0.0, 1.0);
+    float z = min(float(lastZ) * gsDepth.x, gsDepth.y);
+    gl_Position = vec4(windowPx * gsTransform.zw + vec2(-1.0, 1.0), 2.0 * z - 1.0, 1.0);
     color = lastRGBA;
     uvec2 uv = uvec2((gl_VertexID & 1) == 0 ? firstUV.x : lastUV.x,
                      (gl_VertexID & 2) == 0 ? firstUV.y : lastUV.y);
@@ -163,7 +166,9 @@ bool GlesSprites::init()
     glVertexAttribIPointer(3, 2, GL_UNSIGNED_SHORT, stride, reinterpret_cast<const void *>(offsetof(GsVertex, u)));
     glVertexAttribIPointer(4, 2, GL_UNSIGNED_SHORT, stride,
                            reinterpret_cast<const void *>(sizeof(GsVertex) + offsetof(GsVertex, u)));
-    for (GLuint i = 0; i < 5; ++i) {
+    glVertexAttribIPointer(5, 1, GL_UNSIGNED_INT, stride,
+                           reinterpret_cast<const void *>(sizeof(GsVertex) + offsetof(GsVertex, z)));
+    for (GLuint i = 0; i < 6; ++i) {
         glEnableVertexAttribArray(i);
         glVertexAttribDivisor(i, 1);
     }
@@ -181,6 +186,7 @@ bool GlesSprites::init()
     textureMode_ = glGetUniformLocation(program, "tfx");
     clampU_ = glGetUniformLocation(program, "wrapU");
     clampV_ = glGetUniformLocation(program, "wrapV");
+    depthScale_ = glGetUniformLocation(program, "gsDepth");
     program_ = program;
     return true;
 }
@@ -192,6 +198,7 @@ void GlesSprites::draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, co
     glUniform4f(transform_, static_cast<float>(view.offsetX), static_cast<float>(view.offsetY),
                 2.0f / view.gsWidth, -2.0f / view.gsHeight);
     glUniform2f(pixelCenter_, 0.5f * view.gsWidth / view.pixelWidth, 0.5f * view.gsHeight / view.pixelHeight);
+    glUniform2f(depthScale_, pgl::prim::depthOf(1, view.zPsm), pgl::prim::depthOf(UINT32_MAX, view.zPsm));
     if (texture) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, texture->id); // sampler's default unit is zero

@@ -18,6 +18,7 @@ public:
         unsigned offsetX, offsetY;
         float gsWidth, gsHeight;    // GS dimensions of the GL viewport
         int pixelWidth, pixelHeight;
+        uint8_t zPsm = 1;          // low nibble of GS ZBUF.PSM (default Z24)
     };
     struct Texture {
         GLuint id;                // RGBA8 base-level image, full TEX0 dimensions
@@ -36,4 +37,5 @@ private:
     GLuint buffer_ = 0;
     GLint transform_ = -1;
     GLint pixelCenter_ = -1, textureMode_ = -1, clampU_ = -1, clampV_ = -1;
+    GLint depthScale_ = -1;
 };

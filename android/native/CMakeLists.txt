@@ -42,7 +42,7 @@ if(ANDROID)
     )
     target_link_libraries(gt3_android_kernel PRIVATE log)
 
-    add_library(gt3_android_gpu STATIC egl_context.cpp gles_sprites.cpp gs_texture.cpp)
+    add_library(gt3_android_gpu STATIC egl_context.cpp gles_sprites.cpp gs_texture.cpp gles_render_target.cpp)
     target_compile_features(gt3_android_gpu PUBLIC cxx_std_17)
     target_include_directories(gt3_android_gpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ../../src)
     target_link_libraries(gt3_android_gpu PUBLIC gt3_android_gs PRIVATE gt3_android_kernel EGL GLESv3 android)
