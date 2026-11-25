@@ -149,6 +149,9 @@ if(ANDROID)
     target_link_libraries(gt3_android_volume PRIVATE gt3_android_disc gt3_android_mc_manager
         gt3_android_worker gt3_android_heap gt3_android_format gt3_android_iop_sound)
 
+    add_library(gt3_android_fonts STATIC ../../src/engine/text/kanji_file.cpp)
+    target_link_libraries(gt3_android_fonts PRIVATE gt3_android_kernel)
+
     option(GT3_ANDROID_TEST_KERNEL "Build the existing EE scheduler test for adb shell" OFF)
     if(GT3_ANDROID_TEST_KERNEL)
         add_executable(schedtest ../../tools/schedtest/main.cpp)

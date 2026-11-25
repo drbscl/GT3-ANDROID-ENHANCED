@@ -17,6 +17,16 @@
 #include "game/data/car_database_internal.h"                               /* hash_string, FONT_PARAM_* */
 #include "engine/text/T496_font.h"
 #include "engine/pgl/native/pgl_vfont.h"            /* PC: vector fonts (ROADMAP 36) */
+#include "engine/text/kanji_file.h"
+
+static void release_kanji_file(KanjiFontFile *file)
+{
+#if UINTPTR_MAX > UINT32_MAX
+    kanji_file_release(file, [](void *p) { free(p); });
+#else
+    free(file);
+#endif
+}
 
 /* FontDict's inline constructor (free list = 0, then FontDict::init), the
  * eight file slots zeroed (from the last), then the fields: no kanji file,
@@ -56,7 +66,7 @@ Font::~Font()
 
     for (slot = 0; slot < FONT_FILES; slot++)   /* PC: FONT_FILES (8) */
         releaseFile(slot);
-    free(kanjiFile);
+    release_kanji_file(kanjiFile);
     /* then the dictionary's destructor FontDict::~FontDict (flags 2), and
      * operator delete if flags & 1 */
 }
@@ -127,14 +137,27 @@ void Font::releaseFile(int slot)
 // FUNC 0x0023CA70 Font::loadKanjiFont
 int Font::loadKanjiFont(const char *path)
 {
+#if UINTPTR_MAX > UINT32_MAX
+    const int size = file_read_payload_size(path, 1);
+    if (size <= 0)
+        return -1;
+    void *bytes = file_read_blocking(path, nullptr, 0, 1, &vol_device_object);
+    KanjiFontFile *file = kanji_file_decode(bytes, static_cast<size_t>(size), [](size_t n) { return malloc(n); });
+    if (!file) {
+        free(bytes);
+        return -1;
+    }
+#else
     KanjiFontFile *file =
         (KanjiFontFile *)file_read_blocking(path, 0, 0, 1, &vol_device_object);
 
     if (file == 0)
         return -1;
+    file = kanjifile_relocate(file);
+#endif
     if (kanjiFile != 0)
         releaseKanjiFont(0);
-    kanjiFile = kanjifile_relocate(file);
+    kanjiFile = file;
     kanjiFont = file->fonts[0];
     kanjiCluts = file->cluts;
     pgl_vfont_kanji_loaded(path);           /* PC: its vector font, if any */
@@ -145,7 +168,7 @@ int Font::loadKanjiFont(const char *path)
 // FUNC 0x0023CAF8 Font::releaseKanjiFont
 void Font::releaseKanjiFont(int unused)
 {
-    free(kanjiFile);
+    release_kanji_file(kanjiFile);
     kanjiFile = 0;
     kanjiFont = 0;
     kanjiCluts = 0;
