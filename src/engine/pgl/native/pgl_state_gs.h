@@ -41,6 +41,14 @@ enum : int {
     GEN_TEXA, GEN_TEXCLUT, GEN_TEXFLUSH, GEN_COUNT
 };
 
+// Addresses of the shadow registers (context 2 uses the next address).
+inline constexpr uint8_t kContextRegisterAddresses[REG_COUNT] = {
+    0x4C, 0x18, 0x4A, 0x4E, 0x40, 0x42, 0x47, 0x08, 0x16, 0x14, 0x06, 0x34, 0x36
+};
+inline constexpr uint8_t kGeneralRegisterAddresses[GEN_COUNT] = {
+    0x46, 0x44, 0x45, 0x3D, 0x49, 0x1A, 0x22, 0x3B, 0x1C, 0x3F
+};
+
 /* A copy of the shadows (64-bit register images). */
 struct Regs {
     uint64_t reg[REG_COUNT];

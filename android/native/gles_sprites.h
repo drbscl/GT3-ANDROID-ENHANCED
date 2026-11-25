@@ -3,6 +3,7 @@
 #include <GLES3/gl3.h>
 #include "engine/pgl/native/gs_tex_format.h"
 #include "engine/pgl/native/pgl_state_prim.h"
+#include "engine/pgl/native/pgl_state_gs.h"
 
 // Flat-colour or FST (fixed UV) GS sprite pairs. The caller owns blend,
 // depth, scissor and the framebuffer, and keeps this object's context current.
@@ -28,8 +29,14 @@ public:
         bool fullColor;           // PRIM_FULL_COLOR
         bool linear;              // caller's base-level filter choice
     };
+    struct Alpha {
+        pgl::gs::AlphaGate gate = pgl::gs::AlphaGate::None;
+        pgl::gs::Compare compare = pgl::gs::Compare::Always;
+        uint8_t reference = 0;
+        bool forceHighBit = false;
+    };
     void draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, const View &view,
-              const Texture *texture = nullptr);
+              const Texture *texture = nullptr, const Alpha *alpha = nullptr);
 
 private:
     GLuint program_ = 0;
@@ -37,5 +44,5 @@ private:
     GLuint buffer_ = 0;
     GLint transform_ = -1;
     GLint pixelCenter_ = -1, textureMode_ = -1, clampU_ = -1, clampV_ = -1;
-    GLint depthScale_ = -1;
+    GLint depthScale_ = -1, alphaTest_ = -1;
 };

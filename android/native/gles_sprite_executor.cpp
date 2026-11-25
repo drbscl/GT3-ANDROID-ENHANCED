@@ -1,0 +1,321 @@
+#include "gles_sprite_executor.h"
+
+#include "platform/log.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+namespace gs = pgl::gs;
+namespace prim = pgl::prim;
+
+constexpr GLenum kCompare[] = {GL_NEVER, GL_ALWAYS, GL_LESS, GL_LEQUAL, GL_EQUAL,
+                              GL_GEQUAL, GL_GREATER, GL_NOTEQUAL};
+constexpr GLenum kFixedFactor[] = {GL_ZERO, GL_ONE, GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA,
+                                   GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA, GL_DST_COLOR};
+constexpr GLenum kBlendOp[] = {GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT};
+static_assert(sizeof(kCompare) / sizeof(*kCompare) == static_cast<unsigned>(gs::Compare::NotEqual) + 1);
+
+bool blend(const gs::Blend &b)
+{
+    if (b.ad != gs::AdMode::None || !b.exact)
+        return false;
+    if (!b.enable) {
+        glDisable(GL_BLEND);
+        return true;
+    }
+    // FIX forms expressible by the ordinary blend unit, without changing
+    // the alpha value written to the target.
+    if (b.c != gs::CSource::Fix || b.fix > 128 || b.premul != gs::ColorPremul::None)
+        return false;
+    glEnable(GL_BLEND);
+    glBlendColor(0, 0, 0, b.fix * (1.0f / 128.0f));
+    glBlendEquationSeparate(kBlendOp[static_cast<unsigned>(b.op)], GL_FUNC_ADD);
+    glBlendFuncSeparate(kFixedFactor[static_cast<unsigned>(b.src)], kFixedFactor[static_cast<unsigned>(b.dst)],
+                        GL_ONE, GL_ZERO);
+    return true;
+}
+}
+
+bool GlesSpriteExecutor::submit(const pglr::CmdList &list)
+{
+    if (!sprites_.init())
+        return false;
+    for (size_t i = 0; i < list.size(); ++i) {
+        const auto type = list.type(i);
+        if (!command(type, list.payload(i))) {
+            pclog::write("GLES: unsupported or invalid GS command %u at index %zu", unsigned(type), i);
+            return false;
+        }
+    }
+    return glGetError() == GL_NO_ERROR;
+}
+
+bool GlesSpriteExecutor::command(pglr::CmdType type, const void *payload)
+{
+    switch (type) {
+    case pglr::CMD_TARGET: return define_target(*static_cast<const pglr::CmdTarget *>(payload));
+    case pglr::CMD_REGS:
+        flush(*static_cast<const pglr::CmdRegs *>(payload));
+        return true;
+    case pglr::CMD_AD: {
+        const auto &write = *static_cast<const pglr::CmdAd *>(payload);
+        return write_ad(write.addr, write.value);
+    }
+    case pglr::CMD_UPLOAD: return upload(*static_cast<const pglr::CmdUpload *>(payload));
+    case pglr::CMD_PRIM: return draw(*static_cast<const pglr::CmdPrim *>(payload));
+    default: return false;
+    }
+}
+
+bool GlesSpriteExecutor::define_target(const pglr::CmdTarget &cmd)
+{
+    if (cmd.w < 0) {
+        targets_.erase(cmd.base);
+        return true;
+    }
+    if (!cmd.w || cmd.h <= 0)
+        return false;
+    const bool detail = cmd.dx > 0.0f;
+    if (!detail && cmd.psm > gs::PSMCT24)
+        return false;
+
+    auto &frame = targets_[cmd.base];
+    if (frame.width != cmd.w || frame.height != cmd.h) {
+        frame.dx = frame.dy = 1.0f;
+        frame.declared = false;
+        frame.needsClear = true;
+    }
+    frame.width = cmd.w;
+    frame.height = cmd.h;
+    if (detail) {
+        const float dx = std::clamp(cmd.dx, 1.0f, 16.0f);
+        const float dy = std::clamp(cmd.dy, 1.0f, 16.0f);
+        frame.needsClear |= frame.dx != dx || frame.dy != dy;
+        frame.dx = dx;
+        frame.dy = dy;
+    } else {
+        frame.needsClear |= frame.psm != cmd.psm;
+        frame.psm = cmd.psm;
+        frame.declared = true;
+    }
+    return true;
+}
+
+bool GlesSpriteExecutor::prepare(Frame &frame)
+{
+    if (!frame.needsClear)
+        return true;
+    const float width = frame.width * frame.dx;
+    const float height = frame.height * frame.dy;
+    if (!(width >= 1.0f && width <= 8192.0f && height >= 1.0f && height <= 8192.0f))
+        return false;
+    if (!frame.target.resize(static_cast<GLsizei>(std::round(width)), static_cast<GLsizei>(std::round(height))))
+        return false;
+    frame.target.bind();
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthMask(GL_TRUE);
+    glClearColor(0, 0, 0, 0);
+    glClearDepthf(0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    frame.needsClear = false;
+    return true;
+}
+
+void GlesSpriteExecutor::set_register(unsigned context, unsigned index, uint64_t value)
+{
+    auto &r = contexts_[context];
+    r.reg[index] = value;
+    if (index == gs::REG_TEX2) {
+        constexpr uint64_t mask = (0x3Full << 20) | (~0ull << 37);
+        value = (r.reg[gs::REG_TEX0] & ~mask) | (value & mask);
+        r.reg[gs::REG_TEX0] = value;
+    } else if (index != gs::REG_TEX0) {
+        return;
+    }
+    const auto tex = gstex::Tex0::decode(value);
+    if (!tex.cld || tex.cld > 5 || !gstex::psm_indexed(tex.psm))
+        return;
+    if (tex.cld >= 2) {
+        int &last = clutBase_[(tex.cld - 2) & 1];
+        if (tex.cld >= 4 && last == static_cast<int>(tex.cbp))
+            return;
+        last = tex.cbp;
+    }
+    const auto info = gstex::TexClut::decode(r.gen[gs::GEN_TEXCLUT]);
+    clut_.load(vram_, tex, &info);
+    ++paletteGeneration_;
+}
+
+bool GlesSpriteExecutor::write_ad(uint32_t address, uint64_t value)
+{
+    address &= 0xFF;
+    for (unsigned i = 0; i < gs::REG_COUNT; ++i) {
+        const unsigned base = gs::kContextRegisterAddresses[i];
+        if (address == base || address == base + 1) {
+            set_register(address - base, i, value);
+            return true;
+        }
+    }
+    for (unsigned i = 0; i < gs::GEN_COUNT; ++i) {
+        if (address == gs::kGeneralRegisterAddresses[i]) {
+            contexts_[0].gen[i] = contexts_[1].gen[i] = value;
+            return true;
+        }
+    }
+    return false;
+}
+
+void GlesSpriteExecutor::flush(const pglr::CmdRegs &regs)
+{
+    // Same order as the desktop executor: contexts first, then general.
+    uint32_t mask = static_cast<uint32_t>(regs.mask);
+    while (mask) {
+        const unsigned bit = pglr::command_bit_index(mask);
+        const unsigned reg = bit & 15;
+        if (reg < gs::REG_COUNT)
+            set_register(bit >> 4, reg, regs.reg[reg]);
+        mask &= mask - 1;
+    }
+    mask = static_cast<uint32_t>(regs.mask >> 32);
+    while (mask) {
+        const unsigned i = pglr::command_bit_index(mask);
+        if (i < gs::GEN_COUNT)
+            contexts_[0].gen[i] = contexts_[1].gen[i] = regs.gen[i];
+        mask &= mask - 1;
+    }
+}
+
+bool GlesSpriteExecutor::upload(const pglr::CmdUpload &cmd)
+{
+    if (!cmd.data || cmd.w <= 0 || cmd.h <= 0 || cmd.dx < 0 || cmd.dy < 0 || !gstex::psm_valid(cmd.dpsm) ||
+        cmd.w > 4096 || cmd.h > 4096 || cmd.dx > 2047 || cmd.dy > 2047)
+        return false;
+    if (!vram_.blockCount())
+        vram_.reset(0, gstex::GS_MEM_BLOCKS);
+    const gstex::Transfer transfer{cmd.dbp, cmd.dbw, cmd.dpsm, uint32_t(cmd.dx), uint32_t(cmd.dy),
+                                   uint32_t(cmd.w), uint32_t(cmd.h)};
+    if (vram_.upload(transfer, cmd.data, gstex::image_bytes(cmd.dpsm, transfer.w, transfer.h)) !=
+        size_t(transfer.w) * transfer.h)
+        return false;
+    ++uploadGeneration_;
+    return true;
+}
+
+GLuint GlesSpriteExecutor::texture(const gstex::Tex0 &format, uint64_t texa)
+{
+    if (!vram_.written(format.tbp0) || targets_.count(format.tbp0))
+        return 0;
+    constexpr uint64_t kSamplingOnly = (7ull << 34) | (7ull << 61);
+    const uint64_t packed = format.encode() & ~kSamplingOnly;
+    auto &tex = texture_;
+    const auto palette = gstex::psm_indexed(format.psm) ? paletteGeneration_ : 0;
+    if (tex.format != packed || tex.alpha != texa || tex.upload != uploadGeneration_ || tex.palette != palette) {
+        if (!tex.res.upload(vram_, format, &clut_, gstex::Texa::decode(texa), staging_))
+            return 0;
+        tex.format = packed;
+        tex.alpha = texa;
+        tex.upload = uploadGeneration_;
+        tex.palette = palette;
+    }
+    return tex.res.id();
+}
+
+bool GlesSpriteExecutor::draw(const pglr::CmdPrim &cmd)
+{
+    if (cmd.n == 0)
+        return true;
+    if (cmd.n < 0 || (cmd.n & 1) || cmd.flags)
+        return false;
+    const auto &r = contexts_[(cmd.prim & prim::PRIM_CTXT) != 0];
+    const auto state = gs::translate(r, cmd.prim);
+    if (state.prim.type != gs::PrimType::Sprite || state.date || state.fog || state.scanmask || state.inexact)
+        return false;
+    const auto reg = gs::decodeFrame(r.reg[gs::REG_FRAME]);
+    const auto frameBlock = reg.fbp * gstex::GS_PAGE_BLOCKS;
+    auto it = targets_.find(frameBlock);
+    if (it == targets_.end())
+        return false;
+    Frame &frame = it->second;
+    if (!frame.declared || reg.psm != frame.psm)
+        return false;
+    const auto *vertices = reinterpret_cast<const prim::GsVertex *>(&cmd + 1);
+    for (int i = 0; i < cmd.n; i += 2)
+        if (vertices[i].kick || !vertices[i + 1].kick)
+            return false;
+    if (state.depthTest) {
+        const int z = gs::decodeZbuf(r.reg[gs::REG_ZBUF]).zbp;
+        if (frame.zBuffer != -1 && frame.zBuffer != z)
+            return false;
+        if (frame.zBuffer == -1) {
+            for (const auto &entry : targets_)
+                if (entry.first != frameBlock && entry.second.zBuffer == z)
+                    return false;
+            frame.zBuffer = z;
+        }
+    }
+
+    GlesSprites::Texture input{};
+    const GlesSprites::Texture *sampling = nullptr;
+    if (state.prim.tme) {
+        const auto format = gstex::Tex0::decode(r.reg[gs::REG_TEX0]);
+        const auto filter = gstex::Tex1::decode(r.reg[gs::REG_TEX1]);
+        if (!state.prim.fst || filter.mxl || filter.mmin > 1 || filter.mmin != filter.mmag)
+            return false;
+        const GLuint id = texture(format, r.gen[gs::GEN_TEXA]);
+        if (!id)
+            return false;
+        input = {id, gstex::Clamp::decode(r.reg[gs::REG_CLAMP]), format.tfx, format.tcc != 0,
+                 (cmd.prim & prim::PRIM_FULL_COLOR) != 0, filter.mmag != 0};
+        sampling = &input;
+    }
+    if (!blend(state.blend) || !prepare(frame))
+        return false;
+    frame.target.bind();
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_STENCIL_TEST);
+    glEnable(GL_SCISSOR_TEST);
+    const auto bounds = state.scissor;
+    const auto scaleX = [&frame](int x) { return std::clamp(x, 0, frame.width) * frame.target.width() / frame.width; };
+    const auto scaleY = [&frame](int y) { return std::clamp(y, 0, frame.height) * frame.target.height() / frame.height; };
+    const int left = scaleX(bounds.x0), right = scaleX(bounds.x1 + 1);
+    const int top = scaleY(bounds.y0), bottom = scaleY(bounds.y1 + 1);
+    glScissor(left, frame.target.height() - bottom, std::max(0, right - left), std::max(0, bottom - top));
+    if (state.depthTest) {
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(kCompare[static_cast<unsigned>(state.depthFunc)]);
+    } else {
+        glDisable(GL_DEPTH_TEST);
+    }
+    const GlesSprites::View view{state.offset.ofx, state.offset.ofy, float(frame.width), float(frame.height),
+                                 frame.target.width(), frame.target.height(), state.zpsm};
+    const auto drawPass = [&](const gs::Pass &pass, const prim::GsVertex *pairs, GLsizei count) {
+        glDepthMask(pass.depthWrite);
+        glColorMask((pass.writeMask & gs::WRITE_R) != 0, (pass.writeMask & gs::WRITE_G) != 0,
+                    (pass.writeMask & gs::WRITE_B) != 0, (pass.writeMask & gs::WRITE_A) != 0);
+        const GlesSprites::Alpha alpha{pass.gate, state.alphaFunc, state.aref, state.fba};
+        sprites_.draw(pairs, count, view, sampling, &alpha);
+    };
+    if (state.passCount == 1) {
+        drawPass(state.pass[0], vertices, cmd.n / 2);
+    } else if (state.passCount == 2) {
+        // Preserve GS draw order when pass and fail sprites overlap.
+        for (int i = 0; i < cmd.n; i += 2) {
+            drawPass(state.pass[0], vertices + i, 1);
+            drawPass(state.pass[1], vertices + i, 1);
+        }
+    }
+    return true;
+}
+
+bool GlesSpriteExecutor::blit(uint32_t frameBlock, GLuint destination, GlesRenderTarget::Rect source,
+                              GlesRenderTarget::Rect output, GLenum filter) const
+{
+    const auto it = targets_.find(frameBlock);
+    if (it == targets_.end() || it->second.needsClear || destination == it->second.target.framebuffer())
+        return false;
+    glDisable(GL_SCISSOR_TEST);
+    it->second.target.blit(destination, source, output, filter);
+    return glGetError() == GL_NO_ERROR;
+}

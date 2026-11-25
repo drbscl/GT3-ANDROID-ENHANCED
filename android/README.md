@@ -31,7 +31,7 @@ Android's read-only `host:data` drive turns the indexed ISO into the RoFS direct
 The first localized text archive loaded by `game_init`, `text/realtime.dat`, is read directly through its fixed-width offsets on both ABIs. The reader does not rewrite the asset or allocate a second copy.
 On ARM64, the `product.gcf` loader also expands fixed-width section offsets into native records. It shares the disc's string bytes instead of copying them; ARMv7 keeps the existing in-place loader.
 
-GS command records, state translation, VU math and texture decoding compile for both Android ABIs without D3D headers. Android has a GLES 3 context that survives native-window replacement, a draw path for flat and base-level textured GS sprites, and offscreen colour/depth targets that can be presented to the window. The game is not wired to this backend yet: frame execution, GS target tracking and model drawing still need an Android implementation.
+The GLES 3 backend consumes the shared GS command lists for flat and fixed-UV sprites, including texture uploads, alpha tests, depth tests and scissor. It tracks offscreen colour targets and can blit them to an Android window; its EGL context survives window replacement. The game is not wired to this backend yet. Unsupported state and commands fail submission rather than silently dropping draws; GIF packets, models, general GS blending and target feedback are not implemented.
 
 A release smoke test needs a user-supplied disc: open the launcher, pick the image, start the game, enter a race, exercise both input sources, and confirm a memory-card save survives a full app restart. Synthetic ISO fixtures verify storage and error handling, not gameplay.
 

@@ -78,9 +78,8 @@ enum : uint32_t {
 };
 
 /* GsContext.reg[] / gen[] order -> GS addresses (context 2: + 1) */
-const uint8_t kCtxAddr[gs::REG_COUNT] = {0x4C, 0x18, 0x4A, 0x4E, 0x40, 0x42, 0x47, 0x08, 0x16, 0x14, 0x06,
-                                          0x34, 0x36};
-const uint8_t kGenAddr[gs::GEN_COUNT] = {0x46, 0x44, 0x45, 0x3D, 0x49, 0x1A, 0x22, 0x3B, 0x1C, 0x3F};
+constexpr const auto &kCtxAddr = gs::kContextRegisterAddresses;
+constexpr const auto &kGenAddr = gs::kGeneralRegisterAddresses;
 
 int8_t g_addrReg[0x80];     /* address -> reg[] index (-1) */
 int8_t g_addrCtx[0x80];     /* address -> context 0 / 1 */

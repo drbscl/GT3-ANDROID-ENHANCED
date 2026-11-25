@@ -45,6 +45,7 @@ in vec2 texel;
 uniform highp sampler2D tex;
 uniform ivec4 tfx; // function, use alpha, full vertex colour, linear
 uniform ivec3 wrapU, wrapV; // mode, minimum/mask, maximum/fix
+uniform ivec4 alphaTest; // gate, comparison, reference, force alpha high bit
 layout(location = 0) out vec4 rgba;
 
 int wrap(int coord, int size, ivec3 mode) {
@@ -69,21 +70,37 @@ vec4 sampleGS() {
                mix(readTexel(xy + ivec2(0, 1), size), readTexel(xy + 1, size), weight.x), weight.y);
 }
 
+bool testAlpha(int a, int reference, int op) {
+    if (op == 0) return false;
+    if (op == 1) return true;
+    if (op == 2) return a < reference;
+    if (op == 3) return a <= reference;
+    if (op == 4) return a == reference;
+    if (op == 5) return a >= reference;
+    if (op == 6) return a > reference;
+    return a != reference;
+}
+
 void main() {
-    if (tfx.x < 0) {
-        rgba = color;
-        return;
-    }
-    vec4 t = floor(sampleGS() * 255.0 + 0.5);
     vec4 c = floor(color * 255.0 + 0.5);
-    vec3 rgb = tfx.x == 1 ? t.rgb : tfx.z != 0 ? floor(t.rgb * c.rgb / 255.0 + 0.5)
-                                                    : floor(t.rgb * c.rgb / 128.0);
-    if (tfx.x >= 2)
-        rgb += c.a;
-    float alpha = c.a;
-    if (tfx.y != 0)
-        alpha = tfx.x == 0 ? floor(t.a * c.a / 128.0) : tfx.x == 2 ? t.a + c.a : t.a;
-    rgba = min(vec4(rgb, alpha), 255.0) * (1.0 / 255.0);
+    if (tfx.x >= 0) {
+        vec4 t = floor(sampleGS() * 255.0 + 0.5);
+        vec3 rgb = tfx.x == 1 ? t.rgb : tfx.z != 0 ? floor(t.rgb * c.rgb / 255.0 + 0.5)
+                                                        : floor(t.rgb * c.rgb / 128.0);
+        if (tfx.x >= 2)
+            rgb += c.a;
+        float alpha = c.a;
+        if (tfx.y != 0)
+            alpha = tfx.x == 0 ? floor(t.a * c.a / 128.0) : tfx.x == 2 ? t.a + c.a : t.a;
+        c = min(vec4(rgb, alpha), 255.0);
+    }
+    if (alphaTest.x != 0) {
+        bool passed = testAlpha(int(c.a), alphaTest.z, alphaTest.y);
+        if (passed != (alphaTest.x == 1)) discard;
+    }
+    if (alphaTest.w != 0)
+        c.a = float(int(c.a) | 128);
+    rgba = c * (1.0 / 255.0);
 }
 )";
 
@@ -187,18 +204,28 @@ bool GlesSprites::init()
     clampU_ = glGetUniformLocation(program, "wrapU");
     clampV_ = glGetUniformLocation(program, "wrapV");
     depthScale_ = glGetUniformLocation(program, "gsDepth");
+    alphaTest_ = glGetUniformLocation(program, "alphaTest");
     program_ = program;
     return true;
 }
 
 void GlesSprites::draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, const View &view,
-                       const Texture *texture)
+                       const Texture *texture, const Alpha *alpha)
 {
     glUseProgram(program_);
     glUniform4f(transform_, static_cast<float>(view.offsetX), static_cast<float>(view.offsetY),
                 2.0f / view.gsWidth, -2.0f / view.gsHeight);
-    glUniform2f(pixelCenter_, 0.5f * view.gsWidth / view.pixelWidth, 0.5f * view.gsHeight / view.pixelHeight);
+    // GLES's lower-left origin reverses the horizontal-edge tie from D3D.
+    // Bias the y edge in by one GLES subpixel so integer GS rows start at
+    // their leading edge and end before the next sprite's first sample.
+    glUniform2f(pixelCenter_, 0.5f * view.gsWidth / view.pixelWidth,
+                (0.5f - 1.0f / 16.0f) * view.gsHeight / view.pixelHeight);
     glUniform2f(depthScale_, pgl::prim::depthOf(1, view.zPsm), pgl::prim::depthOf(UINT32_MAX, view.zPsm));
+    if (alpha)
+        glUniform4i(alphaTest_, static_cast<int>(alpha->gate), static_cast<int>(alpha->compare),
+                    alpha->reference, alpha->forceHighBit);
+    else
+        glUniform4i(alphaTest_, 0, 0, 0, 0);
     if (texture) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, texture->id); // sampler's default unit is zero
