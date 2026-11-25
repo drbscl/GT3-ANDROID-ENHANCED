@@ -49,6 +49,7 @@
 #include <vector>
 
 #include "engine/pgl/native/gs_tex_format.h"
+#include "engine/pgl/native/pgl_gif.h"
 #include "platform/frame_monitor.h"
 #include "platform/input_map.h"
 #include "platform/log.h"
@@ -4470,57 +4471,10 @@ void packed(uint32_t reg, const uint8_t *qw)
 
 void exec_gif(const CmdGif &c)
 {
-    const uint8_t *p = static_cast<const uint8_t *>(c.data);
-    uint32_t left = c.qwc;
-    if (p == nullptr)
-        return;
-    while (left > 0) {
-        uint64_t lo, hi;
-        memcpy(&lo, p, 8);
-        memcpy(&hi, p + 8, 8);
-        p += 16;
-        left--;
-        const uint32_t nloop = (uint32_t)(lo & 0x7FFF);
-        const bool pre = ((lo >> 46) & 1) != 0;
-        const uint32_t primField = (uint32_t)((lo >> 47) & 0x7FF);
-        const uint32_t flg = (uint32_t)((lo >> 58) & 3);
-        uint32_t nreg = (uint32_t)((lo >> 60) & 0xF);
-        if (nreg == 0)
-            nreg = 16;
-        if (flg == 0) {
-            if (pre)
-                write_reg(A_PRIM, primField);
-            for (uint32_t l = 0; l < nloop; l++) {
-                for (uint32_t r = 0; r < nreg; r++) {
-                    if (left == 0)
-                        return;
-                    packed((uint32_t)((hi >> (4 * r)) & 0xF), p);
-                    p += 16;
-                    left--;
-                }
-            }
-        } else if (flg == 1) {
-            const uint32_t total = nloop * nreg;
-            const uint32_t qwords = (total + 1) / 2;
-            if (qwords > left)
-                return;
-            for (uint32_t i = 0; i < total; i++) {
-                const uint32_t reg = (uint32_t)((hi >> (4 * (i % nreg))) & 0xF);
-                uint64_t v;
-                memcpy(&v, p + 8 * i, 8);
-                if (reg == 0xE || reg == 0xF)
-                    continue;
-                write_reg(reg, v);
-            }
-            p += 16 * qwords;
-            left -= qwords;
-        } else {
-            const uint32_t q = std::min(nloop, left);
-            image_data(p, (size_t)q * 16);
-            p += 16 * q;
-            left -= q;
-        }
-    }
+    walk_gif(c.data, c.qwc,
+             [](uint32_t addr, uint64_t v) { write_reg(addr, v); return true; },
+             [](uint32_t reg, const uint8_t *qw) { packed(reg, qw); return true; },
+             [](const uint8_t *p, size_t bytes) { image_data(p, bytes); return true; });
 }
 
 void exec_regs(const CmdRegs &c)

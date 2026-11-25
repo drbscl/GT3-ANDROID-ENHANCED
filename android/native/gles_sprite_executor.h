@@ -1,6 +1,7 @@
 #pragma once
 
 #include <unordered_map>
+#include <vector>
 
 #include "engine/pgl/native/pgl_commands.h"
 #include "gles_render_target.h"
@@ -9,7 +10,7 @@
 
 // Executes GS sprite command lists on a current GLES context. Returns false
 // on an unsupported command/state; the caller must not present that frame.
-// It does not yet implement model/GIF execution, target feedback, shared depth
+// It does not yet implement models, target feedback, shared depth
 // buffers or general GS blending. GS state persists between submissions.
 class GlesSpriteExecutor {
 public:
@@ -38,6 +39,13 @@ private:
     bool define_target(const pglr::CmdTarget &target);
     static bool prepare(Frame &frame);
     bool draw(const pglr::CmdPrim &prim);
+    bool draw(uint32_t bits, const pgl::prim::GsVertex *vertices, int count);
+    bool gif(const pglr::CmdGif &cmd);
+    bool gif_write(unsigned reg, uint64_t value);
+    bool gif_packed(unsigned reg, const uint8_t *word);
+    bool gif_vertex(uint16_t x, uint16_t y, uint32_t z, bool kick);
+    bool flush_gif();
+    bool transfer_image(const uint8_t *bytes, size_t length);
     bool write_ad(uint32_t address, uint64_t value);
     void set_register(unsigned context, unsigned reg, uint64_t value);
     void flush(const pglr::CmdRegs &regs);
@@ -45,6 +53,15 @@ private:
     GLuint texture(const gstex::Tex0 &format, uint64_t texa);
 
     pgl::gs::Regs contexts_[2]{};
+    pgl::prim::GsVertex gifVertex_{};
+    pgl::prim::GsVertex gifFirst_{};
+    std::vector<pgl::prim::GsVertex> gifSprites_;
+    uint32_t gifPrim_ = 0;
+    bool gifHalfPair_ = false;
+    uint64_t bitbltbuf_ = 0, trxpos_ = 0, trxreg_ = 0;
+    pglr::CmdUpload transfer_{};
+    size_t transferBytes_ = 0;
+    std::vector<uint8_t> transferData_;
     int clutBase_[2] = {-1, -1};
     std::unordered_map<uint32_t, Frame> targets_;
     Texture texture_;

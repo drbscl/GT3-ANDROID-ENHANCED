@@ -64,6 +64,7 @@ bool GlesSpriteExecutor::command(pglr::CmdType type, const void *payload)
     }
     case pglr::CMD_UPLOAD: return upload(*static_cast<const pglr::CmdUpload *>(payload));
     case pglr::CMD_PRIM: return draw(*static_cast<const pglr::CmdPrim *>(payload));
+    case pglr::CMD_GIF: return gif(*static_cast<const pglr::CmdGif *>(payload));
     default: return false;
     }
 }
@@ -228,8 +229,17 @@ bool GlesSpriteExecutor::draw(const pglr::CmdPrim &cmd)
         return true;
     if (cmd.n < 0 || (cmd.n & 1) || cmd.flags)
         return false;
-    const auto &r = contexts_[(cmd.prim & prim::PRIM_CTXT) != 0];
-    const auto state = gs::translate(r, cmd.prim);
+    const auto *vertices = reinterpret_cast<const prim::GsVertex *>(&cmd + 1);
+    for (int i = 0; i < cmd.n; i += 2)
+        if (vertices[i].kick || !vertices[i + 1].kick)
+            return false;
+    return draw(cmd.prim, vertices, cmd.n);
+}
+
+bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int count)
+{
+    const auto &r = contexts_[(bits & prim::PRIM_CTXT) != 0];
+    const auto state = gs::translate(r, bits);
     if (state.prim.type != gs::PrimType::Sprite || state.date || state.fog || state.scanmask || state.inexact)
         return false;
     const auto reg = gs::decodeFrame(r.reg[gs::REG_FRAME]);
@@ -240,10 +250,6 @@ bool GlesSpriteExecutor::draw(const pglr::CmdPrim &cmd)
     Frame &frame = it->second;
     if (!frame.declared || reg.psm != frame.psm)
         return false;
-    const auto *vertices = reinterpret_cast<const prim::GsVertex *>(&cmd + 1);
-    for (int i = 0; i < cmd.n; i += 2)
-        if (vertices[i].kick || !vertices[i + 1].kick)
-            return false;
     if (state.depthTest) {
         const int z = gs::decodeZbuf(r.reg[gs::REG_ZBUF]).zbp;
         if (frame.zBuffer != -1 && frame.zBuffer != z)
@@ -267,7 +273,7 @@ bool GlesSpriteExecutor::draw(const pglr::CmdPrim &cmd)
         if (!id)
             return false;
         input = {id, gstex::Clamp::decode(r.reg[gs::REG_CLAMP]), format.tfx, format.tcc != 0,
-                 (cmd.prim & prim::PRIM_FULL_COLOR) != 0, filter.mmag != 0};
+                 (bits & prim::PRIM_FULL_COLOR) != 0, filter.mmag != 0};
         sampling = &input;
     }
     if (!blend(state.blend) || !prepare(frame))
@@ -298,10 +304,10 @@ bool GlesSpriteExecutor::draw(const pglr::CmdPrim &cmd)
         sprites_.draw(pairs, count, view, sampling, &alpha);
     };
     if (state.passCount == 1) {
-        drawPass(state.pass[0], vertices, cmd.n / 2);
+        drawPass(state.pass[0], vertices, count / 2);
     } else if (state.passCount == 2) {
         // Preserve GS draw order when pass and fail sprites overlap.
-        for (int i = 0; i < cmd.n; i += 2) {
+        for (int i = 0; i < count; i += 2) {
             drawPass(state.pass[0], vertices + i, 1);
             drawPass(state.pass[1], vertices + i, 1);
         }

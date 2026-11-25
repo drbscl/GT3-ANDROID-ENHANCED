@@ -49,6 +49,7 @@ if(ANDROID)
         egl_context.cpp
         gles_render_target.cpp
         gles_sprite_executor.cpp
+        gles_sprite_gif.cpp
         gles_sprites.cpp
         gs_texture.cpp
     )
