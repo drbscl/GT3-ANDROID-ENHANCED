@@ -17,6 +17,7 @@
 #include "game/data/car_database_internal.h"                               /* hash_string, FONT_PARAM_* */
 #include "engine/text/T496_font.h"
 #include "engine/pgl/native/pgl_vfont.h"            /* PC: vector fonts (ROADMAP 36) */
+#include "engine/text/bitmap_font_file.h"
 #include "engine/text/kanji_file.h"
 
 static void release_kanji_file(KanjiFontFile *file)
@@ -89,10 +90,23 @@ int Font::loadFile(const char *path)
             break;
     if (slot == FONT_FILES)
         return -2;
+#if UINTPTR_MAX > UINT32_MAX
+    const int size = file_read_payload_size(path, 1);
+    if (size <= 0)
+        return -1;
+    void *bytes = file_read_blocking(path, nullptr, 0, 1, &vol_device_object);
+    file = bitmap_font_decode(bytes, static_cast<size_t>(size), [](size_t n) { return malloc(n); });
+    if (!file) {
+        free(bytes);
+        return -1;
+    }
+#else
     file = (FontSet *)file_read_blocking(path, 0, 0, 1, &vol_device_object);
     if (file == 0)
         return -1;
-    files[slot] = fontset_relocate(file);
+    file = fontset_relocate(file);
+#endif
+    files[slot] = file;
     pgl_vfont_set_loaded(path, file);       /* PC: the faces' vector fonts, if any */
     for (i = 0; i < file->count; i++) {
         PglFont *font = file->fonts[i];
@@ -125,7 +139,11 @@ void Font::releaseFile(int slot)
                     dict.remove(found->name);
             }
             pgl_vfont_set_released(file);   /* PC */
+#if UINTPTR_MAX > UINT32_MAX
+            bitmap_font_release(file, [](void *p) { free(p); });
+#else
             free(file);
+#endif
         }
         files[slot] = 0;
     }
