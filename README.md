@@ -16,8 +16,13 @@ configure the settings, and play.
 
 ## Android
 
-The [Android app](android/README.md) builds separately from Windows and launches
-the native game from a user-selected GT3 ISO.
+Use the [latest Android release](https://github.com/drbscl/GT3-ANDROID-ENHANCED/releases). Choose **ARM64 (`arm64-v8a`)** for most phones, tablets, and handhelds. Choose **ARMv7 (`armeabi-v7a`)** only if your device runs 32-bit ARM Android apps. Use the signed release APK, not a debug build. Android 7.0 or later is required. This is a preview: the PAL ISO ran on ARM64 in the emulator, but racing was slow there; ARMv7 was built but not play-tested.
+
+1. Download and install the APK for your device. If Android asks, allow installs from the app you opened it with.
+2. Open **GT3 Android Enhanced**, tap **Choose ISO**, and select your own local Gran Turismo 3 ISO. No game files are bundled.
+3. Choose a game language or enable **Skip intro movie** if you want, then tap **Play**. Using a physical controller hides the touch controls; touching the screen brings them back.
+
+For updates through [Obtainium](https://obtainium.imranr.dev/), add `https://github.com/drbscl/GT3-ANDROID-ENHANCED` as a GitHub source and enable **Include pre-releases** for the preview. See the [Android guide](android/README.md) for APK filtering and build instructions.
 
 
 
