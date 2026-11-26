@@ -24,20 +24,6 @@ Use the [latest Android release](https://github.com/drbscl/GT3-ANDROID-ENHANCED/
 
 For updates through [Obtainium](https://obtainium.imranr.dev/), add `https://github.com/drbscl/GT3-ANDROID-ENHANCED` as a GitHub source and enable **Include pre-releases** for the preview. See the [Android guide](android/README.md) for APK filtering and build instructions.
 
-## AI usage
-
-The Android port used OpenAI's **GPT-6.2 Sol** (`gpt-6.2-sol`) through omp. The main agent and its subagents helped implement the Android launcher and touch/controller support, debug native game boot in the Android emulator, and automate APK builds and releases. This disclosure covers the Android fork's development, not the original GT3 decompilation or upstream PC port. The app does not use an AI model at runtime.
-
-The omp session for this work logged the following usage, including all 14 subagents and excluding the turn that generated the cost report:
-
-| Scope | Model calls | API-equivalent cost (USD) |
-|---|---:|---:|
-| Main agent | 1,693 | $52.71 |
-| 14 subagents | 487 | $10.49 |
-| **Total** | **2,180** | **$63.20** |
-
-The session logged 6,182,474 uncached input tokens, 433,640,192 cached input tokens, and 747,137 output tokens. The estimate uses the rates recorded by omp: $2.00, $0.10, and $10.00 per million tokens, respectively. It is not an OpenAI invoice or a Codex credit deduction.
-
 # Perfect 1:1 parity with the PlayStation 2 original, only better:
 
 <p align="center">
@@ -429,3 +415,18 @@ Adding or renaming source files needs nothing extra: the next build.cmd updates 
 - Wrong folder open: File > Open Folder on the repo root itself.
 - Results look stale or incomplete: Ctrl+Shift+P, then C/C++: Reset IntelliSense Database, then let it re-index.
 - A .vscode\c_cpp_properties.json exists (VS Code sometimes offers to create one): its settings win over the shipped one. Delete it, or add "compileCommands": "${workspaceFolder}/build/compile_commands.json" to it.
+
+# AI usage
+
+The Android port used OpenAI's **GPT-6.2 Sol** (`gpt-6.2-sol`) through omp. The main agent and its subagents helped implement the Android launcher and touch/controller support, debug native game boot in the Android emulator, and automate APK builds and releases. This disclosure covers the Android fork's development, not the original GT3 decompilation or upstream PC port. The app does not use an AI model at runtime.
+
+The omp session for this work logged the following usage, including all 14 subagents and excluding the turn that generated the cost report:
+
+| Scope | Model calls | API-equivalent cost (USD) |
+|---|---:|---:|
+| Main agent | 1,693 | $52.71 |
+| 14 subagents | 487 | $10.49 |
+| **Total** | **2,180** | **$63.20** |
+
+The session logged 6,182,474 uncached input tokens, 433,640,192 cached input tokens, and 747,137 output tokens. The estimate uses the rates recorded by omp: $2.00, $0.10, and $10.00 per million tokens, respectively. It is not an OpenAI invoice or a Codex credit deduction.
+
