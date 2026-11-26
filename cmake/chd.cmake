@@ -7,7 +7,15 @@
 # against its SHA-256; only the sources, the headers, the deps, the licence
 # and the read-me are extracted.  Built as one static library from the
 # library's own single-file build (unity.c), with its own (standard) options.
-# Every one's licence text goes beside the executables (cmake/licences.cmake).
+# Licence texts are copied beside the Windows executables, and packaged in
+# Android's assets using this file in script mode.
+if(CMAKE_SCRIPT_MODE_FILE)
+    cmake_minimum_required(VERSION 3.25)
+    if(NOT DEFINED GT3PC_ROOT OR NOT DEFINED GT3PC_CHD_LICENCE_OUT)
+        message(FATAL_ERROR "set GT3PC_ROOT and GT3PC_CHD_LICENCE_OUT to generate CHD licence assets")
+    endif()
+endif()
+
 set(GT3PC_CHD_COMMIT 47d794151b2b64f6aba60304e6480f4f5a2bc24b)
 set(GT3PC_CHD_SHA256 19B1C8D0BEB4874E88A0E674A132BF3F9C0F1A8D08C70BED624627CAD91A65CA)
 set(GT3PC_CHD_DIR ${GT3PC_ROOT}/third_party/libchdr-${GT3PC_CHD_COMMIT})
@@ -18,6 +26,14 @@ set(GT3PC_CHD_ZSTD_VERSION 1.5.7)
 set(GT3PC_CHD_LZMA_DIR ${GT3PC_CHD_DIR}/deps/lzma-${GT3PC_CHD_LZMA_VERSION})
 set(GT3PC_CHD_MINIZ_DIR ${GT3PC_CHD_DIR}/deps/miniz-${GT3PC_CHD_MINIZ_VERSION})
 set(GT3PC_CHD_ZSTD_DIR ${GT3PC_CHD_DIR}/deps/zstd-${GT3PC_CHD_ZSTD_VERSION})
+
+# Android can configure several ABIs at once, and the licence asset task
+# needs the same downloaded tree. Wait for the writer before checking again.
+if(NOT EXISTS ${GT3PC_CHD_DIR}/unity.c OR NOT EXISTS ${GT3PC_CHD_ZSTD_DIR}/LICENSE)
+    file(MAKE_DIRECTORY ${GT3PC_ROOT}/third_party)
+    set(chd_download_lock ${GT3PC_ROOT}/third_party/.libchdr-${GT3PC_CHD_COMMIT}.lock)
+    file(LOCK ${chd_download_lock} GUARD PROCESS TIMEOUT 300)
+endif()
 
 if(NOT EXISTS ${GT3PC_CHD_DIR}/unity.c)
     set(zip ${CMAKE_BINARY_DIR}/libchdr-${GT3PC_CHD_COMMIT}.zip)
@@ -57,24 +73,48 @@ if(NOT EXISTS ${GT3PC_CHD_ZSTD_LICENSE})
     file(REMOVE ${tmp})
 endif()
 
+if(DEFINED chd_download_lock)
+    file(LOCK ${chd_download_lock} RELEASE)
+    unset(chd_download_lock)
+endif()
+
+if(CMAKE_SCRIPT_MODE_FILE)
+    set(CHD_ONLY ON)
+    set(OUT ${GT3PC_CHD_LICENCE_OUT})
+    set(CHD_DIR ${GT3PC_CHD_DIR})
+    set(CHD_COMMIT ${GT3PC_CHD_COMMIT})
+    set(LZMA_DIR ${GT3PC_CHD_LZMA_DIR})
+    set(LZMA_VERSION ${GT3PC_CHD_LZMA_VERSION})
+    set(MINIZ_DIR ${GT3PC_CHD_MINIZ_DIR})
+    set(MINIZ_VERSION ${GT3PC_CHD_MINIZ_VERSION})
+    set(ZSTD_LICENSE ${GT3PC_CHD_ZSTD_LICENSE})
+    set(ZSTD_VERSION ${GT3PC_CHD_ZSTD_VERSION})
+    include(${CMAKE_CURRENT_LIST_DIR}/licences_copy.cmake)
+    return()
+endif()
+
 if(NOT TARGET gt3_chd)
     # (unity.c leaves the laserdisc codec out, which libchdr_chd.c's codec
     # table names all the same: built beside it)
     set(GT3PC_CHD_SOURCES ${GT3PC_CHD_DIR}/unity.c ${GT3PC_CHD_DIR}/src/libchdr_codec_avhuff.c)
-    add_library(gt3_chd STATIC ${GT3PC_CHD_SOURCES} ${GT3PC_ROOT}/src/launcher/chd_alloc.c)
-    # The library's memory from the Windows process heap, not the C library's
-    # malloc family: in gt3pc.exe that is the game's own heap, whose calloc
-    # does not zero (src/launcher/chd_alloc.h, put in front of the library's
-    # sources).
-    set_source_files_properties(${GT3PC_CHD_SOURCES} PROPERTIES
-                                COMPILE_OPTIONS "/FI${GT3PC_ROOT}/src/launcher/chd_alloc.h")
+    add_library(gt3_chd STATIC ${GT3PC_CHD_SOURCES})
+    if(WIN32)
+        # In gt3pc.exe the C library's calloc is the game's own, which does not
+        # zero memory. Force the Windows process heap wrappers instead.
+        target_sources(gt3_chd PRIVATE ${GT3PC_ROOT}/src/launcher/chd_alloc.c)
+        set_source_files_properties(${GT3PC_CHD_SOURCES} PROPERTIES
+                                    COMPILE_OPTIONS "/FI${GT3PC_ROOT}/src/launcher/chd_alloc.h")
+        target_compile_definitions(gt3_chd PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_compile_options(gt3_chd PRIVATE /W0)
+    else()
+        target_compile_definitions(gt3_chd PRIVATE _FILE_OFFSET_BITS=64)
+    endif()
     target_include_directories(gt3_chd PUBLIC ${GT3PC_CHD_DIR}/include)
     target_include_directories(gt3_chd PRIVATE ${GT3PC_CHD_DIR} ${GT3PC_CHD_DIR}/src
                                ${GT3PC_CHD_LZMA_DIR}/include ${GT3PC_CHD_MINIZ_DIR} ${GT3PC_CHD_ZSTD_DIR})
     # (the library's defaults, stated: whole CD sectors and their subcode as
     # chdman packed them, each decoded hunk checked against its CRC, the
     # hunk map whole in memory)
-    target_compile_definitions(gt3_chd PRIVATE _CRT_SECURE_NO_WARNINGS WANT_RAW_DATA_SECTOR=1 WANT_SUBCODE=1
+    target_compile_definitions(gt3_chd PRIVATE WANT_RAW_DATA_SECTOR=1 WANT_SUBCODE=1
                                VERIFY_BLOCK_CRC=1 LOWRAM_TARGET=0)
-    target_compile_options(gt3_chd PRIVATE /W0)
 endif()

@@ -21,6 +21,7 @@
 #include <ctype.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <list>
 #include <mutex>
 #include <unordered_map>
@@ -42,6 +43,7 @@ std::vector<File> g_files;
 std::unordered_map<std::string, size_t> g_byName;      /* the lower-case rel -> g_files */
 #ifndef _WIN32
 Release g_release;
+std::string g_scope;
 #endif
 
 struct Kept {
@@ -113,7 +115,8 @@ void reset_mount(const std::string &name)
     g_keptBytes = 0;
 }
 
-bool index_image(const std::string &volume, const std::string &language, std::string *error)
+bool index_image(const std::string &volume, const std::string &language, std::string *error,
+                 uint32_t *toc_crc = nullptr)
 {
     std::wstring err;
     const std::string name = volume.empty() ? std::string("GT3.VOL") : volume;
@@ -132,7 +135,7 @@ bool index_image(const std::string &volume, const std::string &language, std::st
         std::wstring e;
         return g_image.read(g_volume, offset, buf, size, &e);
     };
-    if (!volume::list_files(reader, g_volume.size, &files, &err)) {
+    if (!volume::list_files(reader, g_volume.size, &files, &err, toc_crc)) {
         *error = name + ": " + narrow_utf8(err);
         g_image.close();
         return false;
@@ -189,6 +192,7 @@ bool mount_fd(int fd, const std::string &name, const std::string &volume, const 
 {
     reset_mount(name);
     g_release = {};
+    g_scope.clear();
     std::wstring err;
     if (!g_image.open_fd(fd, &err)) {
         *error = narrow_utf8(err);
@@ -203,8 +207,19 @@ bool mount_fd(int fd, const std::string &name, const std::string &volume, const 
         disc.version = disc_release::version_of(disc.boot);
     }
     const auto sourceLanguage = language.empty() ? disc_release::default_language(disc.version) : language;
-    if (!index_image(volume, sourceLanguage, error))
+    uint32_t tocCrc = 0;
+    if (!index_image(volume, sourceLanguage, error, &tocCrc))
         return false;
+    g_scope = disc.boot.empty() ? "data" : disc.boot;
+    for (char &c : g_scope) {
+        if (c >= 'a' && c <= 'z')
+            c -= 'a' - 'A';
+        else if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_'))
+            c = '_';
+    }
+    char suffix[10];
+    std::snprintf(suffix, sizeof(suffix), "_%08X", static_cast<unsigned>(tocCrc));
+    g_scope += suffix;
     g_release = std::move(disc);
     return true;
 }
@@ -212,6 +227,11 @@ bool mount_fd(int fd, const std::string &name, const std::string &volume, const 
 const Release &release()
 {
     return g_release;
+}
+
+const std::string &scope()
+{
+    return g_scope;
 }
 
 uint64_t volume_size()

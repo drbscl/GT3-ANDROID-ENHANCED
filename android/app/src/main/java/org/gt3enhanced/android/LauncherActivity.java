@@ -3,11 +3,11 @@ package org.gt3enhanced.android;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.AssetManager;
-import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
@@ -16,7 +16,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
-import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -33,13 +32,16 @@ import android.widget.TextView;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.Locale;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
 public final class LauncherActivity extends Activity {
     private static final int PICK_ISO = 1;
-    private static final String ISO_URI = "iso_uri";
+    private static final String PENDING_DISC = "pending_disc";
+    private static final String PENDING_PICK = "pending_pick";
+    private static final String PICKER_REPLACING = "picker_replacing";
+    private static final String PENDING_REPLACEMENT = "pending_replacement";
+    private static final String SETTINGS_OPEN = "settings_open";
     private static final String GAME_LANGUAGE = "game_language";
     private static final String SKIP_INTRO = "skip_intro";
     private static final int AUTO_LANGUAGE = -1;
@@ -62,42 +64,92 @@ public final class LauncherActivity extends Activity {
     private static native void setSkipIntro(boolean skip);
 
     private SharedPreferences preferences;
+    private DiscLibrary discLibrary;
+    private Button libraryButton;
     private Button choose;
     private Button languageButton;
     private CheckBox skipIntro;
+    private Button settingsButton;
+    private LauncherSettings settingsDialog;
     private Button play;
     private Uri verifiedDisc;
+    private SoundtrackManager.Disc soundtrackDisc;
     private int availableLanguages;
     private int discLanguage;
     private TextView discName;
     private TextView status;
+    private TextView playTime;
     private Uri pending;
+    private boolean pendingPicked;
+    private Uri pendingReplacement;
+    private Uri pickerReplacing;
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        loadSettings(base.getFilesDir().getAbsolutePath(), base.getAssets(),
+                LauncherInterfaceLocale.systemLanguageTag());
+        super.attachBaseContext(LauncherInterfaceLocale.wrap(base));
+    }
 
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
         preferences = getSharedPreferences("launcher", MODE_PRIVATE);
-        loadSettings(getFilesDir().getAbsolutePath(), getAssets(), Locale.getDefault().toLanguageTag());
+        discLibrary = new DiscLibrary(this);
         setGameLanguage(preferences.getInt(GAME_LANGUAGE, AUTO_LANGUAGE));
         setSkipIntro(preferences.getBoolean(SKIP_INTRO, false));
         setContentView(createLauncher());
-        String saved = state == null ? null : state.getString(ISO_URI);
-        if (saved == null) {
-            saved = preferences.getString(ISO_URI, null);
-        }
+        pickerReplacing = savedUri(state, PICKER_REPLACING);
+        Uri saved = savedUri(state, PENDING_DISC);
         if (saved != null) {
-            checkDisc(Uri.parse(saved));
+            checkDisc(saved, state.getBoolean(PENDING_PICK), savedUri(state, PENDING_REPLACEMENT));
+        } else if ((saved = discLibrary.mostRecent()) != null) {
+            checkDisc(saved);
         } else {
             status.setText(R.string.no_iso);
         }
+        if (state != null && state.getBoolean(SETTINGS_OPEN)) {
+            showSettings();
+        }
+    }
+
+    private static Uri savedUri(Bundle state, String key) {
+        String value = state == null ? null : state.getString(key);
+        return value == null ? null : Uri.parse(value);
     }
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         if (pending != null) {
-            outState.putString(ISO_URI, pending.toString());
+            outState.putString(PENDING_DISC, pending.toString());
+            outState.putBoolean(PENDING_PICK, pendingPicked);
+            if (pendingReplacement != null) outState.putString(PENDING_REPLACEMENT, pendingReplacement.toString());
+        }
+        if (pickerReplacing != null) outState.putString(PICKER_REPLACING, pickerReplacing.toString());
+        if (settingsDialog != null && settingsDialog.isShowing()) {
+            outState.putBoolean(SETTINGS_OPEN, true);
         }
         super.onSaveInstanceState(outState);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        long seconds = 0;
+        try {
+            seconds = Math.max(0, Long.parseLong(LauncherProfile.read("Stats", "PlayTime", "0")));
+        } catch (NumberFormatException ignored) {
+            // An invalid stats entry does not prevent launching a disc.
+        }
+        playTime.setText(getString(R.string.play_time_hours, seconds / 3600.0));
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (settingsDialog != null) {
+            settingsDialog.dismiss();
+        }
+        super.onDestroy();
     }
 
     private View createLauncher() {
@@ -166,8 +218,12 @@ public final class LauncherActivity extends Activity {
         status.setPadding(0, dp(8), 0, dp(8));
         card.addView(status);
         choose = launcherButton(R.string.choose_iso);
-        choose.setOnClickListener(v -> pickIso());
+        choose.setOnClickListener(v -> pickIso(null));
         card.addView(choose, new LinearLayout.LayoutParams(-1, -2));
+        libraryButton = launcherButton(R.string.disc_library_title);
+        libraryButton.setOnClickListener(v ->
+                discLibrary.show(this, verifiedDisc, this::checkDisc, this::pickIso, this::discRemoved));
+        card.addView(libraryButton, new LinearLayout.LayoutParams(-1, -2));
         languageButton = launcherButton(R.string.game_language);
         languageButton.setEnabled(false);
         languageButton.setOnClickListener(v -> pickLanguage());
@@ -183,6 +239,9 @@ public final class LauncherActivity extends Activity {
             setSkipIntro(checked);
         });
         card.addView(skipIntro, new LinearLayout.LayoutParams(-1, -2));
+        settingsButton = launcherButton(R.string.launcher_settings);
+        settingsButton.setOnClickListener(v -> showSettings());
+        card.addView(settingsButton, new LinearLayout.LayoutParams(-1, -2));
 
         if (BuildConfig.PACKAGE_GAME) {
             play = launcherButton(R.string.play);
@@ -199,12 +258,28 @@ public final class LauncherActivity extends Activity {
             availability.setPadding(0, dp(compact ? 6 : 12), 0, 0);
             content.addView(availability);
         }
+        playTime = text(0, 15, MUTED, false);
+        playTime.setPadding(0, dp(8), 0, 0);
+        card.addView(playTime);
         return root;
     }
 
-    private Button launcherButton(int label) {
+    private void showSettings() {
+        settingsDialog = new LauncherSettings(this);
+        LauncherGameOptions.addTo(settingsDialog);
+        settingsDialog.addCategory(R.string.controller_settings_title, ControllerSettingsPage::build);
+        SoundtrackManager.addTo(settingsDialog, () -> soundtrackDisc);
+        SaveCards.install(settingsDialog);
+        ModManager.addTo(settingsDialog, () -> verifiedDisc);
+        TexturePackSettings.addTo(settingsDialog, this);
+        LauncherDiagnostics.addTo(settingsDialog, this);
+        settingsDialog.setOnDismissListener(dialog -> settingsDialog = null);
+        settingsDialog.show();
+    }
+
+    Button launcherButton(int label) {
         Button button = new Button(this);
-        button.setText(label);
+        if (label != 0) button.setText(label);
         button.setTextColor(Color.WHITE);
         button.setMinHeight(dp(56));
         button.setFocusable(true);
@@ -283,11 +358,12 @@ public final class LauncherActivity extends Activity {
         return view;
     }
 
-    private int dp(int value) {
+    int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private void pickIso() {
+    private void pickIso(Uri replacing) {
+        pickerReplacing = replacing;
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .setType("*/*")  // ISO MIME types differ between document providers.
                 .addCategory(Intent.CATEGORY_OPENABLE)
@@ -295,6 +371,7 @@ public final class LauncherActivity extends Activity {
         try {
             startActivityForResult(pick, PICK_ISO);
         } catch (ActivityNotFoundException e) {
+            pickerReplacing = null;
             status.setText(R.string.picker_unavailable);
         }
     }
@@ -302,24 +379,27 @@ public final class LauncherActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != PICK_ISO || resultCode != RESULT_OK || data == null || data.getData() == null) {
-            return;
+        if (requestCode != PICK_ISO) return;
+        Uri replaced = pickerReplacing;
+        pickerReplacing = null;
+        if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+            checkDisc(data.getData(), true, replaced);
         }
-        Uri uri = data.getData();
-        try {
-            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        } catch (SecurityException e) {
-            status.setText(R.string.document_unavailable);
-            return;
-        }
-        checkDisc(uri);
     }
 
     private void checkDisc(Uri uri) {
+        checkDisc(uri, false, null);
+    }
+
+    private void checkDisc(Uri uri, boolean picked, Uri replaced) {
         pending = uri;
+        pendingPicked = picked;
+        pendingReplacement = replaced;
         verifiedDisc = null;
+        soundtrackDisc = null;
         if (play != null) play.setEnabled(false);
         choose.setEnabled(false);
+        libraryButton.setEnabled(false);
         languageButton.setEnabled(false);
         languageButton.setText(R.string.game_language);
         discName.setVisibility(View.GONE);
@@ -328,13 +408,15 @@ public final class LauncherActivity extends Activity {
             String name = null;
             String result;
             int[] info = null;
+            SoundtrackManager.Disc music = null;
             try {
-                name = displayName(uri);
+                name = discLibrary.displayName(uri);
                 try (ParcelFileDescriptor descriptor = getContentResolver().openFileDescriptor(uri, "r")) {
                     if (descriptor == null) {
                         throw new IOException(getString(R.string.document_unavailable));
                     }
                     info = indexDisc(descriptor.getFd());
+                    music = SoundtrackManager.snapshotMountedDisc();
                     result = getString(R.string.disc_ready, info[0]);
                 }
             } catch (IOException e) {
@@ -347,54 +429,53 @@ public final class LauncherActivity extends Activity {
             String label = name;
             String message = result;
             int[] disc = info;
-            runOnUiThread(() -> finishDiscCheck(uri, label, message, disc));
+            SoundtrackManager.Disc soundtrack = music;
+            runOnUiThread(() -> finishDiscCheck(uri, label, message, disc, soundtrack));
         });
     }
 
-    private String displayName(Uri uri) {
-        try (Cursor cursor = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME},
-                null, null, null)) {
-            return cursor != null && cursor.moveToFirst() ? cursor.getString(0) : null;
-        }
-    }
-
-    private void finishDiscCheck(Uri uri, String name, String message, int[] disc) {
+    private void finishDiscCheck(Uri uri, String name, String message, int[] disc, SoundtrackManager.Disc music) {
         if (isDestroyed()) {
             return;
         }
         pending = null;
+        boolean persisted = disc == null || (pendingPicked
+                ? discLibrary.recordPicked(uri, name, disc[2], pendingReplacement)
+                : discLibrary.recordVerified(uri, name, disc[2]));
+        pendingPicked = false;
+        pendingReplacement = null;
         if (name != null && !name.isEmpty()) {
             discName.setText(name);
             discName.setVisibility(View.VISIBLE);
         }
-        status.setText(message);
+        status.setText(persisted ? message : getString(R.string.disc_library_save_error));
         choose.setEnabled(true);
+        libraryButton.setEnabled(true);
         if (getCurrentFocus() == null && !choose.isInTouchMode()) {
             choose.requestFocus();
         }
-        String previous = preferences.getString(ISO_URI, null);
-        if (disc != null) {
+        if (disc != null && persisted) {
             verifiedDisc = uri;
+            soundtrackDisc = music;
             if (play != null) play.setEnabled(true);
             availableLanguages = disc[1];
             discLanguage = disc[2];
             updateLanguageButton(disc[3]);
             languageButton.setEnabled(true);
-            preferences.edit().putString(ISO_URI, uri.toString()).apply();
-            if (previous != null && !previous.equals(uri.toString())) {
-                releaseReadPermission(Uri.parse(previous));
-            }
-        } else if (!uri.toString().equals(previous)) {
-            releaseReadPermission(uri);
+        } else if (disc == null) {
+            discLibrary.markUnavailable(uri);
         }
     }
 
-    private void releaseReadPermission(Uri uri) {
-        try {
-            getContentResolver().releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        } catch (SecurityException ignored) {
-            // The provider may have revoked the grant while the document was selected.
-        }
+    private void discRemoved(Uri uri) {
+        if (!uri.equals(verifiedDisc)) return;
+        verifiedDisc = null;
+        soundtrackDisc = null;
+        discName.setVisibility(View.GONE);
+        status.setText(R.string.no_iso);
+        if (play != null) play.setEnabled(false);
+        languageButton.setEnabled(false);
+        languageButton.setText(R.string.game_language);
     }
 
     @Override
@@ -402,8 +483,8 @@ public final class LauncherActivity extends Activity {
         if (event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_A) {
             View focused = getCurrentFocus();
             View action = focused == null ? choose : focused;
-            if ((action == choose || action == languageButton || action == skipIntro || action == play)
-                    && action.isEnabled()) {
+            if ((action == choose || action == libraryButton || action == languageButton || action == skipIntro
+                    || action == settingsButton || action == play) && action.isEnabled()) {
                 if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
                     action.performClick();
                 }

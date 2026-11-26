@@ -1,0 +1,41 @@
+<resources>
+    <string name="soundtrack_manager">Song manager</string>
+    <string name="soundtrack_no_disc">Select an available game disc to manage its music.</string>
+    <string name="soundtrack_startup">Changes apply the next time you start this disc.</string>
+    <string name="soundtrack_race">Race songs</string>
+    <string name="soundtrack_events">Event music</string>
+    <string name="soundtrack_add_files">Add WAV or MP3 files</string>
+    <string name="soundtrack_add_folder">Add songs from a folder</string>
+    <string name="soundtrack_assign_file">Import a WAV or MP3 file</string>
+    <string name="soundtrack_choose_existing">Choose an existing song</string>
+    <string name="soundtrack_import_note">Imported audio is copied into private storage for this disc. Removing a song from the playlist does not delete the original or the copy.</string>
+    <string name="soundtrack_original">Original</string>
+    <string name="soundtrack_order_note">Moving a song sets the order for straight playback. The game can still shuffle the playlist.</string>
+    <string name="soundtrack_restore_race">Restore the original race playlist</string>
+    <string name="soundtrack_silence">Silence</string>
+    <string name="soundtrack_clear_race">Clear the race playlist</string>
+    <string name="soundtrack_title">Title</string>
+    <string name="soundtrack_artist">Artist</string>
+    <string name="soundtrack_event_saved">Event music updated.</string>
+    <string name="soundtrack_edit_tags">Edit title and artist</string>
+    <string name="soundtrack_up">Move earlier</string>
+    <string name="soundtrack_down">Move later</string>
+    <string name="soundtrack_remove">Remove from race playlist</string>
+    <string name="soundtrack_removed">This song is no longer on the race playlist.</string>
+    <string name="soundtrack_disc_file">%1$s · on the disc</string>
+    <string name="soundtrack_missing_file">%1$s · unavailable</string>
+    <string name="soundtrack_slot_extra">%1$s (+%2$d more)</string>
+    <string name="soundtrack_importing">Reading and importing songs…</string>
+    <string name="soundtrack_import_failed">Could not import any playable WAV or MP3 files.</string>
+    <string name="soundtrack_import_partial">Imported %1$d; could not import %2$d. Check the files and available storage.</string>
+    <string name="soundtrack_no_new_songs">No new songs to add.</string>
+    <plurals name="soundtrack_imported">
+        <item quantity="one">Added %d song.</item>
+        <item quantity="other">Added %d songs.</item>
+    </plurals>
+    <string name="soundtrack_save_failed">The soundtrack could not be saved.</string>
+    <string name="soundtrack_read_failed">The saved soundtrack could not be read.</string>
+    <string name="soundtrack_no_tracks">No songs in this playlist.</string>
+    <string name="soundtrack_no_existing">No available songs.</string>
+    <string name="soundtrack_untitled">Untitled</string>
+</resources>

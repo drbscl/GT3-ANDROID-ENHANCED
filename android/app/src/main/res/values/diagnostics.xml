@@ -1,0 +1,8 @@
+<resources>
+    <string name="diagnostics_title">Diagnostics</string>
+    <string name="diagnostics_export">Export game log</string>
+    <string name="diagnostics_no_log">Start the game once to make a game log.</string>
+    <string name="diagnostics_frame_monitor">With a keyboard attached, F3 toggles the in-game frame monitor.</string>
+    <string name="diagnostics_exported">Game log exported.</string>
+    <string name="diagnostics_export_failed">The game log could not be exported.</string>
+</resources>

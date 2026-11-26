@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -9,35 +10,56 @@
 #include "gles_render_target.h"
 #include "gles_sprites.h"
 #include "gs_texture.h"
+#include "texture_replacements.h"
 
 // Executes GS command lists on a current GLES context. Returns false on an
 // unsupported command/state; the caller must not present that frame.
 class GlesSpriteExecutor {
 public:
     using Sublists = std::unordered_map<const void *, pglr::CmdList>;
-    // Android's CMD_TEX_SOURCE payload, followed by transferCount CmdUploads.
+    // Android Tex1 payload: transferCount CmdUploads followed by the optional CLUT block mask.
     struct TexSource {
         uint64_t tex0;
+        uintptr_t identity;
         uint32_t firstBlock, blocks, transferCount;
+        bool masked;
+        const pglr::CmdUpload *uploads() const
+        {
+            return reinterpret_cast<const pglr::CmdUpload *>(this + 1);
+        }
+        const android_textures::PaletteBlocks *palette() const
+        {
+            return masked ? reinterpret_cast<const android_textures::PaletteBlocks *>(uploads() + transferCount)
+                          : nullptr;
+        }
     };
-    bool submit(const pglr::CmdList &list, const Sublists *sublists = nullptr);
+    bool submit(const pglr::CmdList &list, const Sublists *sublists, int pictureW, int pictureH, int renderScale);
     bool upload(const pglr::CmdUpload &image);
+    bool upload_tex1(const TexSource &source);
     void model_written(const void *model);
     void model_loaded(const void *model);
     void modelset_loaded(const void *const *packets, int count);
-    bool blit(uint32_t frameBlock, GLuint destination, GlesRenderTarget::Rect source,
-              GlesRenderTarget::Rect output, GLenum filter) const;
     bool blit_display(uint32_t frameBlock, uint32_t psm, int x, int y, int w, int h,
-                      GlesRenderTarget::Rect output) const;
+                      GlesRenderTarget::Rect output, GlesRenderTarget::Rect &source);
 
 private:
+    struct Extent { int width = 0, height = 0; };
     struct Frame {
         int width = 0, height = 0; // GS dimensions, before native scaling
         float dx = 1.0f, dy = 1.0f;
+        uint64_t scaleGeneration = 0;
         uint32_t psm = 0;
         bool declared = false;
         bool needsClear = true;
+        bool sizeDirty = true;
+        bool gsResolution = false; // This buffer holds discrete GS pixels, not a picture.
+        bool envNative = false;
         GlesRenderTarget target{false};
+    };
+    struct EnvTarget {
+        uint64_t lastRead = 0;
+        int width = 0, height = 0;
+        uint32_t psm = 0;
     };
     struct Depth {
         GlesRenderTarget target{GlesRenderTarget::Format::Depth};
@@ -49,6 +71,9 @@ private:
         uint64_t format = 0, alpha = 0;
         uint64_t upload = 0;
         uint64_t palette = 0;
+        bool observed = false;
+        gstex::Rect region{};
+        std::optional<uint64_t> hash;
     };
     struct ModelPart {
         const void *data = nullptr;
@@ -75,7 +100,16 @@ private:
     bool flare_query(const PglrFlareQuery &query);
     bool gpu_section(int id);
     bool snapshot(Frame &frame);
-    static bool prepare(Frame &frame);
+    void set_picture_scale(int pictureW, int pictureH, int renderScale);
+    Extent bounded_size(double width, double height) const;
+    Extent native_size(const Frame &frame) const;
+    bool prepare(Frame &frame);
+    void use_gs_resolution(Frame &frame);
+    void note_environment_source(uint32_t block, const Frame &frame);
+    void set_environment_size(uint32_t block, Frame &frame);
+    Frame *color_source(const gstex::Tex0 &format);
+    bool resize_target(GlesRenderTarget &target, int width, int height, bool preserveColor = false);
+    void recycle(GlesRenderTarget &target);
     Depth *depth(uint32_t block, uint32_t psm, int width, int height, int nativeW, int nativeH);
     bool copy_depth(Frame &frame, uint32_t block, const pgl::gs::DrawState &state, const pgl::gs::Regs &regs,
                     const pgl::prim::GsVertex *vertices, int count);
@@ -105,7 +139,10 @@ private:
     void set_register(unsigned context, unsigned reg, uint64_t value);
     void flush(const pglr::CmdRegs &regs);
     bool texture_source(const TexSource &source);
-    GLuint texture(const gstex::Tex0 &format, uint64_t texa, uint64_t texclut);
+    void texture(GlesSprites::Texture &binding, const gstex::Tex0 &format, uint64_t texa, uint64_t texclut);
+    void replacement(GlesSprites::Texture &binding, Texture &texture, const gstex::TexSpace &space,
+                     const gstex::Tex0 &format, const gstex::ClutBuffer &clut, const gstex::Texa &alpha,
+                     const android_textures::PaletteBlocks *mask, bool isolated);
     bool uses_source(uint64_t tex0) const;
 
     pgl::gs::Regs contexts_[2]{};
@@ -121,18 +158,29 @@ private:
     int clutBase_[2] = {-1, -1};
     std::unordered_map<uint32_t, Frame> targets_;
     std::unordered_map<uint32_t, Depth> depths_;
+    // Classification survives retirement of the per-frame GS buffer.
+    std::array<EnvTarget, gstex::GS_MEM_BLOCKS / gstex::GS_PAGE_BLOCKS> envTargets_{};
     Texture texture_;
     gstex::TexSpace vram_;
     gstex::TexSpace sourceVram_;
-    GlesGsTexture sourceTexture_;
+    Texture sourceTexture_;
+    android_textures::PaletteBlocks sourcePalette_;
+    android_textures::Replacements replacements_;
+    const Texture *stagedTexture_ = nullptr;
     uint64_t sourceKey_ = 0, sourceAlpha_ = 0, sourceClut_ = 0;
-    bool sourceActive_ = false, sourceReady_ = false;
-    gstex::ClutBuffer clut_;
+    bool sourceActive_ = false, sourceReady_ = false, sourceMasked_ = false;
+    gstex::ClutBuffer clut_, sourceClutBuffer_;
     GlesTextureStaging staging_;
     GlesSprites sprites_;
     GlesRenderTarget readbackTarget_{false};
     GlesRenderTarget feedback_{false};
     GlesRenderTarget depthFeedback_{GlesRenderTarget::Format::Depth};
+    struct Spare {
+        GlesRenderTarget target;
+        uint64_t age = 0;
+    };
+    std::array<Spare, 8> spares_;
+    uint64_t spareBytes_ = 0, spareAge_ = 0;
     std::vector<uint32_t> framePixels_;
     std::vector<uint8_t> planePixels_;
     GlesRenderTarget halfSnapshot_{false};
@@ -142,6 +190,12 @@ private:
     std::unordered_map<const void *, Model> models_;
     gt3vif::Mesh transientModel_;
     uint64_t submission_ = 0;
+    Extent picture_{640, 448}, internal_{};
+    Extent maxTarget_{}, loggedScene_{};
+    int renderScale_ = 0, section_ = -1;
+    int reflectionLimit_ = 0, anisotropy_ = 1;
+    bool originalEnvironment_ = false;
+    uint64_t scaleGeneration_ = 0;
     float designX_ = 1.0f, designY_ = 1.0f;
     float lineWidth_ = 1.0f;
     uint64_t uploadGeneration_ = 1;

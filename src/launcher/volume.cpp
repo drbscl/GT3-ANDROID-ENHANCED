@@ -2,6 +2,7 @@
 #include "volume.h"
 
 #include "disc_diagnostics.h"
+#include "inflate.h"
 
 #include <string.h>
 #ifndef _WIN32
@@ -81,7 +82,8 @@ bool walk(const Toc &toc, uint32_t rec, const std::string &prefix, int depth, st
 
 } // namespace
 
-bool list_files(const Reader &read, uint64_t volume_size, std::vector<File> *files, std::wstring *error)
+bool list_files(const Reader &read, uint64_t volume_size, std::vector<File> *files, std::wstring *error,
+                uint32_t *toc_crc)
 {
     files->clear();
     uint8_t hdr[0x40];
@@ -110,6 +112,7 @@ bool list_files(const Reader &read, uint64_t volume_size, std::vector<File> *fil
         *error = tr(L"the volume's table of contents could not be read");
         return false;
     }
+    const uint32_t crc = toc_crc ? inflate::crc32(0, toc.data.data(), toc.data.size()) : 0;
     if (inv)
         for (uint64_t i = headerSize; i < tocSize; i++)
             toc.data[(size_t)i] ^= 0xFF;
@@ -122,6 +125,8 @@ bool list_files(const Reader &read, uint64_t volume_size, std::vector<File> *fil
             *error = tr(L"a file of the volume lies past its end");
             return false;
         }
+    if (toc_crc)
+        *toc_crc = crc;
     return true;
 }
 

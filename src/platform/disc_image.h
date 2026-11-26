@@ -64,6 +64,8 @@ struct Release {
     disc_release::Version version = disc_release::Version::data_only;
 };
 const Release &release(); // cleared on a failed mount; valid until next mount
+/* Stable boot filename + raw RoFS TOC checksum, independent of container and URI. */
+const std::string &scope(); // empty without a successfully mounted image
 /* Raw GT3.VOL bytes for sector-based game readers. Size is zero and reads
  * fail without a successful mount. Offset zero is the start of the volume. */
 uint64_t volume_size();

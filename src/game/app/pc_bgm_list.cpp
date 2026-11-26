@@ -5,6 +5,9 @@
 #include "engine/io/T503_vol_thread.h"          /* vol_device_object */
 #include "engine/sound/native/bgm_files.h"
 #include "platform/host_file.h"
+#ifdef __ANDROID__
+#include "soundtrack_android.h"
+#endif
 
 #include <cstring>
 #include <string>
@@ -34,7 +37,7 @@ int open_quiet(const std::string &path)
 /* A track's file: bgm/<name>, or where its full path says. */
 int open_track(const std::string &name)
 {
-    if (!bgm_system_path(name))
+    if (!pc_bgm_system_path(name.c_str()))
         return open_quiet("bgm/" + name);
     host_file_quiet(1);
     const int fd = host_file_open(name.c_str());
@@ -120,6 +123,10 @@ extern "C" int pc_bgm_other_format(char *path, int size)
 
 extern "C" int pc_bgm_system_path(const char *name)
 {
+#ifdef __ANDROID__
+    if (android_soundtrack::is_import(name))
+        return 1;
+#endif
     return bgm_system_path(name) ? 1 : 0;
 }
 
@@ -138,5 +145,5 @@ extern "C" int pc_bgm_file_size(const char *path, unsigned *size)
 
 extern "C" int pc_bgm_song_there(const char *name)
 {
-    return !bgm_system_path(name) || host_file_present(name) ? 1 : 0;
+    return !pc_bgm_system_path(name) || host_file_present(name) ? 1 : 0;
 }

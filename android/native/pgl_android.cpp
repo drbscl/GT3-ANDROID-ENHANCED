@@ -23,15 +23,25 @@
 namespace {
 using namespace pglr;
 
+struct Output {
+    int width, height;
+};
+struct Display {
+    uint32_t block = 0, psm = 0;
+    int x = 0, y = 0, width = 0, height = 0;
+};
+struct Presented {
+    GlesRenderTarget::Rect source;
+    Output picture, surface;
+    int scale;
+    bool race;
+};
 struct Render {
     Gt3EglContext egl;
     GlesSpriteExecutor executor;
     bool opened = false;
     int swapInterval = -1;
-};
-struct Display {
-    uint32_t block = 0, psm = 0;
-    int x = 0, y = 0, width = 0, height = 0;
+    Presented presented{};
 };
 
 std::mutex windowMutex;
@@ -39,20 +49,20 @@ std::mutex executorMutex;
 ANativeWindow *pendingWindow;
 bool windowChanged;
 std::unique_ptr<Render> render;
-struct Output {
-    int width, height;
-};
 Output output;
 std::atomic<float> refreshRate{60.0f};
-std::atomic<bool> syncToDisplay{true};
+std::atomic<bool> syncToDisplay{false};
 std::atomic<double> lastPresent, presentWait;
 double recordBegin;
 CmdList frame, ready;
+CmdList immediateTex1;
 GlesSpriteExecutor::Sublists sublists;
 CmdList *recording = &frame;
 std::vector<uint32_t> retired;
 Display display;
 float menuAspect, pictureAspect, readyAspect, displayedAspect;
+int displayedScale = 100;
+bool readyRace, displayedRace;
 bool enabled = true;
 bool readyValid, submitted, initialized;
 bool nextFlareReadback;
@@ -68,6 +78,46 @@ void upload_now(const CmdUpload &cmd)
 {
     if (!render || !render->executor.upload(cmd))
         pclog::write("GLES: invalid immediate GS upload to block 0x%x", cmd.dbp);
+}
+
+GlesSpriteExecutor::TexSource &snapshot_tex1(CmdList &list, CmdType type, const Tex1Image *image,
+                                           uint32_t base, uint64_t tex0, bool track)
+{
+    using Source = GlesSpriteExecutor::TexSource;
+    using Palette = android_textures::PaletteBlocks;
+    const unsigned count = image ? image->nXfer : 0;
+    const bool masked = image && track;
+    auto *source = new (list.add(type, sizeof(Source) + count * sizeof(CmdUpload) + (masked ? sizeof(Palette) : 0)))
+        Source{tex0, reinterpret_cast<uintptr_t>(image), base, image ? image->vramSize : 0u, count, masked};
+    auto *uploads = reinterpret_cast<CmdUpload *>(source + 1);
+    for (unsigned i = 0; i < count; ++i) {
+        const auto &x = image->xfer[i];
+        new (uploads + i) CmdUpload{x.dbp & 0x3fffu, x.dbw, x.dpsm, 0, 0, x.w, x.h, x.data};
+    }
+    if (masked) {
+        auto &palette = *new (uploads + count) Palette;
+        for (unsigned i = 0; i < image->nTex; ++i) {
+            const auto t = gstex::Tex0::decode(image->tex[i].tex0);
+            palette.add(t.psm, t.cpsm, t.cbp, t.csa);
+        }
+        if (const uintptr_t *table = image->ptrTable) {
+            const uintptr_t variations = *table++;
+            for (uintptr_t v = 0; v < variations; ++v) {
+                const auto *records = reinterpret_cast<const uint32_t *>(table[v]);
+                if (!records) continue;
+                unsigned n = *records++ & 0xffffu;
+                while (n--) {
+                    const uint32_t e = *records++;
+                    const unsigned i = e >> 23;
+                    if (i < image->nTex) {
+                        const auto t = gstex::Tex0::decode(image->tex[i].tex0);
+                        palette.add(t.psm, (e >> 19) & 15, image->vramBase + ((e >> 5) & 0x3fffu), e & 31);
+                    }
+                }
+            }
+        }
+    }
+    return *source;
 }
 
 void release_window(ANativeWindow *window)
@@ -104,18 +154,50 @@ bool render_current()
     return ok;
 }
 
+Output surface_output()
+{
+    EGLint width, height;
+    if (!render->egl.surface_size(width, height))
+        return {};
+    const std::lock_guard<std::mutex> lock(windowMutex);
+    if (!windowChanged)
+        output = {width, height};
+    return {width, height};
+}
+
+Output picture_size(Output surface, float aspect)
+{
+    if (surface.width <= 0 || surface.height <= 0)
+        return {};
+    const double a = aspect > 0.0f ? aspect : 4.0 / 3.0;
+    return {std::max(1, int(std::lround(std::min<double>(surface.width, surface.height * a)))),
+            std::max(1, int(std::lround(std::min<double>(surface.height, surface.width / a))))};
+}
+
+void record_present(const Presented &presented)
+{
+    const auto &old = render->presented;
+    const auto &s = presented.source;
+    if (s.left == old.source.left && s.bottom == old.source.bottom &&
+        s.right == old.source.right && s.top == old.source.top &&
+        presented.picture.width == old.picture.width && presented.picture.height == old.picture.height &&
+        presented.surface.width == old.surface.width && presented.surface.height == old.surface.height &&
+        presented.scale == old.scale && presented.race == old.race)
+        return;
+    render->presented = presented;
+    pclog::write("GLES: presented %s internal %dx%d at (%d,%d), picture %dx%d, surface %dx%d (RenderScale %d%%)",
+                 presented.race ? "race" : "menu", s.right - s.left, s.top - s.bottom, s.left, s.bottom,
+                 presented.picture.width, presented.picture.height, presented.surface.width,
+                 presented.surface.height, presented.scale);
+}
+
 void present()
 {
     if (!render || !render->egl.current() || !render_current())
         return;
-    EGLint width, height;
-    if (!render->egl.surface_size(width, height))
+    const Output surface = surface_output();
+    if (!surface.width)
         return;
-    {
-        std::lock_guard<std::mutex> lock(windowMutex);
-        if (!windowChanged)
-            output = {width, height};
-    }
     if (enabled && !submitted)
         return;
     const double outputBegin = sched::now_seconds();
@@ -124,21 +206,23 @@ void present()
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
+    const Output picture = picture_size(surface, displayedAspect);
+    GlesRenderTarget::Rect source{};
     if (enabled) {
-        const double aspect = displayedAspect > 0.0f ? displayedAspect : 4.0 / 3.0;
-        const int w = std::max(1, static_cast<int>(std::min<double>(width, height * aspect)));
-        const int h = std::max(1, static_cast<int>(std::min<double>(height, width / aspect)));
-        const int x = (width - w) / 2, y = (height - h) / 2;
+        const int x = (surface.width - picture.width) / 2, y = (surface.height - picture.height) / 2;
         if (!render->executor.blit_display(display.block, display.psm, display.x, display.y, display.width,
-                                           display.height, {x, y, x + w, y + h})) {
+                                           display.height, {x, y, x + picture.width, y + picture.height}, source)) {
             pclog::write("GLES: cannot present GS target 0x%x", display.block);
             submitted = false;
             return;
         }
     }
-    const int interval = syncToDisplay.load(std::memory_order_relaxed) ? 1 : 0;
-    if (interval != render->swapInterval && render->egl.set_swap_interval(interval))
+    // EGL intervals describe vblanks, not the desktop setting's queue depth.
+    const int interval = (settings::vsync() > 0 || syncToDisplay.load(std::memory_order_relaxed)) ? 1 : 0;
+    if (interval != render->swapInterval) {
         render->swapInterval = interval;
+        render->egl.set_swap_interval(interval);
+    }
     struct Swap {
         Gt3EglContext *egl;
         double end = 0;
@@ -152,6 +236,8 @@ void present()
     }, &swap);
     presentWait.store(presentWait.load(std::memory_order_relaxed) + swap.end - begin, std::memory_order_relaxed);
     if (swap.success) {
+        if (enabled)
+            record_present({source, picture, surface, displayedScale, displayedRace});
         lastPresent.store(swap.end, std::memory_order_relaxed);
         frame_monitor::add(frame_monitor::PART_OUTPUT, (begin - outputBegin) * 1000.0);
         frame_monitor::add(frame_monitor::PART_PRESENT, (swap.end - begin) * 1000.0);
@@ -208,6 +294,8 @@ void shutdown()
     lastPresent.store(0, std::memory_order_relaxed);
     presentWait.store(0, std::memory_order_relaxed);
     menuAspect = pictureAspect = readyAspect = displayedAspect = 0;
+    readyRace = displayedRace = false;
+    displayedScale = 100;
     display = {};
 }
 
@@ -280,7 +368,8 @@ void pglr_end_frame()
     retired.clear();
     std::swap(frame, ready);
     frame.clear();
-    readyAspect = pictureAspect > 0.0f ? pictureAspect : menuAspect;
+    readyRace = pictureAspect > 0.0f;
+    readyAspect = readyRace ? pictureAspect : menuAspect;
     readyValid = true;
     frame_monitor::add(frame_monitor::PART_RECORD, (sched::now_seconds() - recordBegin) * 1000.0);
 }
@@ -292,10 +381,18 @@ void pglr_kick()
     readyValid = false;
     const double begin = sched::now_seconds();
     const std::lock_guard<std::mutex> lock(executorMutex);
-    submitted = initialized && render_current() && render->executor.submit(ready, &sublists);
+    submitted = false;
+    if (initialized && render_current()) {
+        const Output picture = picture_size(surface_output(), readyAspect);
+        const int scale = settings::render_scale();
+        submitted = render->executor.submit(ready, &sublists, picture.width, picture.height, scale);
+        if (submitted) {
+            displayedAspect = readyAspect;
+            displayedScale = scale;
+            displayedRace = readyRace;
+        }
+    }
     frame_monitor::add(frame_monitor::PART_EXECUTE, (sched::now_seconds() - begin) * 1000.0);
-    if (submitted)
-        displayedAspect = readyAspect;
 }
 
 void pglr_sync()
@@ -455,6 +552,18 @@ void pglr_tex1_upload(const void *tex1Image, int immediate)
     if (!tex1Image)
         return;
     const auto &image = *static_cast<const Tex1Image *>(tex1Image);
+    if (android_textures::enabled()) {
+        if (immediate) {
+            const std::lock_guard<std::mutex> lock(executorMutex);
+            immediateTex1.clear();
+            const auto &source = snapshot_tex1(immediateTex1, CMD_TEX1_UPLOAD, &image, image.vramBase, 0, true);
+            if (!render || !render->executor.upload_tex1(source))
+                pclog::write("GLES: invalid immediate Tex1 upload to block 0x%x", image.vramBase);
+        } else {
+            snapshot_tex1(*recording, CMD_TEX1_UPLOAD, &image, image.vramBase, 0, true);
+        }
+        return;
+    }
     // tex1_set_vram_base already applied the base to each DBP. Copy the
     // register fields now: the game can relink this atlas before the kick.
     const auto transfers = [&](auto submit) {
@@ -474,15 +583,7 @@ void pglr_tex1_upload(const void *tex1Image, int immediate)
 void pglr_texture_source(const void *tex1Image, uint32_t vramBase, uint64_t tex0)
 {
     const auto *image = static_cast<const Tex1Image *>(tex1Image);
-    const unsigned count = image ? image->nXfer : 0;
-    using Source = GlesSpriteExecutor::TexSource;
-    auto *source = new (recording->add(CMD_TEX_SOURCE, sizeof(Source) + count * sizeof(CmdUpload)))
-        Source{tex0, vramBase, image ? image->vramSize : 0u, count};
-    auto *uploads = reinterpret_cast<CmdUpload *>(source + 1);
-    for (unsigned i = 0; i < count; ++i) {
-        const auto &x = image->xfer[i];
-        new (uploads + i) CmdUpload{x.dbp & 0x3fffu, x.dbw, x.dpsm, 0, 0, x.w, x.h, x.data};
-    }
+    snapshot_tex1(*recording, CMD_TEX_SOURCE, image, vramBase, tex0, android_textures::enabled());
 }
 
 void pglr_readback(uint32_t sbp, uint32_t sbw, uint32_t spsm, int sx, int sy, int w, int h,

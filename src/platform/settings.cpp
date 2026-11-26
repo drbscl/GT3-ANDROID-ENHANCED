@@ -119,9 +119,11 @@ const char *const kAaNames[kAntiAliasingCount] = {"off",   "fxaa",  "msaa2", "ms
                                                   "msaa8", "agss2", "agss4", "agss8"};     /* (PC 2026-11-15: AGSS) */
 
 const char kAudio[] = "Audio";
+#ifndef __ANDROID__
 const char *const kAudioNames[kAudioOutputCount] = {"auto", "ks", "wasapi"};
 std::atomic<int> g_audioOut{(int)AudioOutput::wasapi};     /* (PC 2026-11-15: the default; was automatic) */
-std::atomic<double> g_audioBuffer{2.0};
+#endif
+std::atomic<double> g_audioBuffer{kAudioBufferDefault};
 std::atomic<int> g_audioGen{0};
 
 double clamp_buffer(double ms)
@@ -660,7 +662,11 @@ void load()
             pclog::write("settings: replay depth of field %s", kReplayDofNames[dofv]);
     }
     {
-        char out[16] = "", buf[32] = "";
+        char buf[32] = "";
+        GetPrivateProfileStringA(kAudio, "Buffer", "", buf, sizeof(buf), ini_path().c_str());
+        g_audioBuffer = buf[0] ? clamp_buffer(atof(buf)) : kAudioBufferDefault;
+#ifndef __ANDROID__
+        char out[16] = "";
         /* PC (2026-11-15, user request: "Audio Output: Windows Wasapi is the
          * default"): no key, or a value not known, wasapi (was auto) */
         GetPrivateProfileStringA(kAudio, "Output", "wasapi", out, sizeof(out), ini_path().c_str());
@@ -669,9 +675,10 @@ void load()
             if (_stricmp(out, kAudioNames[i]) == 0)
                 v = i;
         g_audioOut = v;
-        GetPrivateProfileStringA(kAudio, "Buffer", "2", buf, sizeof(buf), ini_path().c_str());
-        g_audioBuffer = clamp_buffer(atof(buf));
         pclog::write("settings: audio output %s, buffer %.1f ms", kAudioNames[v], g_audioBuffer.load());
+#else
+        pclog::write("settings: audio buffer %.1f ms", g_audioBuffer.load());
+#endif
         for (int i = 0; i < kVolumeCount; i++) {
             GetPrivateProfileStringA(kAudio, kVolumeKeys[i], "", buf, sizeof(buf), ini_path().c_str());
             g_volume[i] = buf[0] != '\0' ? clamp_volume(atoi(buf)) : kVolumeDefaults[i];
@@ -1636,6 +1643,7 @@ void set_vsync(int frames)
     pclog::write(frames ? "settings: vsync, %d frame(s) queued at most" : "settings: vsync off", frames);
 }
 
+#ifndef __ANDROID__
 AudioOutput audio_output()
 {
     return (AudioOutput)g_audioOut.load(std::memory_order_relaxed);
@@ -1657,6 +1665,7 @@ const char *audio_output_name(AudioOutput out)
     const int v = (int)out;
     return v >= 0 && v < kAudioOutputCount ? kAudioNames[v] : "auto";
 }
+#endif
 
 double audio_buffer_ms()
 {

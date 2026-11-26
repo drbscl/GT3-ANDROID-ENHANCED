@@ -255,16 +255,10 @@ size_t GetPrivateProfileSectionA(const char *section, char *out, size_t capacity
     return used;
 }
 
-bool WritePrivateProfileStringA(const char *section, const char *key, const char *value, const char *path)
+namespace {
+
+bool set_key(const char *section, const char *key, const char *value)
 {
-    if (path[0] == '\0')
-        return false;
-    const std::lock_guard<std::mutex> lock(g_profile_mutex);
-    const ProfileLock fileLock(path);
-    if (!fileLock || !g_profile.refresh(path)) {
-        pclog::write("settings: cannot open %s for updating [%s] %s", path, section, key);
-        return false;
-    }
     auto &lines = g_profile.lines;
     const auto range = g_profile.section(section);
     size_t i = range.first;
@@ -275,7 +269,7 @@ bool WritePrivateProfileStringA(const char *section, const char *key, const char
     }
     if (!value) {
         if (i == range.end)
-            return true;
+            return false;
         lines.erase(lines.begin() + i);
     } else {
         std::string line = std::string(key) + '=' + value;
@@ -290,11 +284,41 @@ bool WritePrivateProfileStringA(const char *section, const char *key, const char
             lines.push_back(std::move(line));
         }
     }
-    if (save_profile(g_profile, path))
+    return true;
+}
+
+template <class Edit> bool update_profile(const char *section, const char *path, Edit edit)
+{
+    if (path[0] == '\0')
+        return false;
+    const std::lock_guard<std::mutex> lock(g_profile_mutex);
+    const ProfileLock fileLock(path);
+    if (!fileLock || !g_profile.refresh(path)) {
+        pclog::write("settings: cannot open %s for updating [%s]", path, section);
+        return false;
+    }
+    if (!edit() || save_profile(g_profile, path))
         return true;
     g_profile.path.clear();
-    pclog::write("settings: cannot save %s after updating [%s] %s", path, section, key);
+    pclog::write("settings: cannot save %s after updating [%s]", path, section);
     return false;
+}
+
+} // namespace
+
+bool WritePrivateProfileStringA(const char *section, const char *key, const char *value, const char *path)
+{
+    return update_profile(section, path, [&] { return set_key(section, key, value); });
+}
+
+bool write_profile_keys(const char *section, const ProfileEdit *edits, size_t count, const char *path)
+{
+    return update_profile(section, path, [&] {
+        bool changed = false;
+        for (size_t i = 0; i < count; ++i)
+            changed |= set_key(section, edits[i].key.c_str(), edits[i].value ? edits[i].value->c_str() : nullptr);
+        return changed;
+    });
 }
 } // namespace settings_ini
 

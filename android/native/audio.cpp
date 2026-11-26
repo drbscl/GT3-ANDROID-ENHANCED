@@ -3,6 +3,7 @@
 #include "engine/sound/native/sound_native.h"
 #include "platform/log.h"
 #include "platform/scheduler.h"
+#include "platform/settings.h"
 
 #include <SLES/OpenSLES.h>
 #include <SLES/OpenSLES_Android.h>
@@ -17,8 +18,15 @@ namespace audio {
 namespace {
 
 constexpr int kRate = 48000;
-constexpr int kFrames = 256;
+constexpr double kFramesPerMs = kRate / 1000.0;
+constexpr int kMaxFrames = static_cast<int>(settings::kAudioBufferMax * kFramesPerMs);
+constexpr int kChannels = 2;
 constexpr unsigned kBuffers = 2;
+
+SLuint32 buffer_bytes(int frames)
+{
+    return static_cast<SLuint32>(frames * kChannels * sizeof(int16_t));
+}
 
 struct Output {
     SLObjectItf engine = nullptr;
@@ -26,11 +34,13 @@ struct Output {
     SLObjectItf player = nullptr;
     SLPlayItf play = nullptr;
     SLAndroidSimpleBufferQueueItf queue = nullptr;
-    int16_t pcm[kBuffers][kFrames * 2]{};
-    float previousInput[2]{}, previousOutput[2]{};
+    int16_t pcm[kBuffers][kMaxFrames * kChannels]{};
+    float samples[kMaxFrames * kChannels];
+    float previousInput[kChannels]{}, previousOutput[kChannels]{};
     float gain = 1.0f;
     unsigned next = 0;
-    std::atomic<bool> playing{false};
+    std::atomic<int> activeFrames{0}; // frames per buffer, or zero when stopped
+    std::atomic<SLresult> enqueueError{SL_RESULT_SUCCESS};
     bool started = false;
 };
 Output output;
@@ -46,19 +56,20 @@ bool check(SLresult result, const char *operation)
 void buffer_ready(SLAndroidSimpleBufferQueueItf queue, void *cookie)
 {
     auto &s = *static_cast<Output *>(cookie);
-    if (!s.playing.load(std::memory_order_acquire))
+    const int frames = s.activeFrames.load(std::memory_order_acquire);
+    if (frames == 0)
         return;
-    auto &out = s.pcm[s.next];
+    auto *out = s.pcm[s.next];
     s.next = (s.next + 1) % kBuffers;
-    float samples[kFrames * 2];
-    snd_native_render(samples, kFrames, sched::now_seconds());
-    for (float &sample : samples)
-        sample *= 0.63f; // SPU2 analog level; file music retains its own level
-    snd_native_render_music(samples, kFrames);
-    for (int i = 0; i < kFrames; ++i) {
-        float lr[2];
-        for (int c = 0; c < 2; ++c) {
-            const float sample = samples[2 * i + c];
+    auto *samples = s.samples;
+    snd_native_render(samples, frames, sched::now_seconds());
+    for (auto *sample = samples, *end = samples + frames * kChannels; sample != end; ++sample)
+        *sample *= 0.63f; // SPU2 analog level; file music retains its own level
+    snd_native_render_music(samples, frames);
+    for (int i = 0; i < frames; ++i) {
+        float lr[kChannels];
+        for (int c = 0; c < kChannels; ++c) {
+            const float sample = samples[kChannels * i + c];
             lr[c] = sample - s.previousInput[c] + 0.9995f * s.previousOutput[c];
             s.previousInput[c] = sample;
             s.previousOutput[c] = lr[c];
@@ -66,14 +77,20 @@ void buffer_ready(SLAndroidSimpleBufferQueueItf queue, void *cookie)
         const float peak = std::max(std::abs(lr[0]), std::abs(lr[1]));
         const float ceiling = peak > 1.0f ? 1.0f / peak : 1.0f;
         s.gain = ceiling < s.gain ? ceiling : s.gain + (ceiling - s.gain) * 2.08e-4f;
-        for (int c = 0; c < 2; ++c)
-            out[2 * i + c] = static_cast<int16_t>(std::clamp(lr[c] * s.gain * 32768.0f, -32768.0f, 32767.0f));
+        for (int c = 0; c < kChannels; ++c)
+            out[kChannels * i + c] =
+                static_cast<int16_t>(std::clamp(lr[c] * s.gain * 32768.0f, -32768.0f, 32767.0f));
     }
-    if (s.playing.load(std::memory_order_acquire) && (*queue)->Enqueue(queue, out, sizeof(out)) != SL_RESULT_SUCCESS)
-        s.playing.store(false, std::memory_order_release);
+    if (s.activeFrames.load(std::memory_order_acquire) != 0) {
+        const SLresult result = (*queue)->Enqueue(queue, out, buffer_bytes(frames));
+        if (result != SL_RESULT_SUCCESS) {
+            s.enqueueError.store(result, std::memory_order_relaxed);
+            s.activeFrames.store(0, std::memory_order_release);
+        }
+    }
 }
 
-bool create(Output &s)
+bool create(Output &s, int frames)
 {
     SLEngineItf engine;
     if (!check(slCreateEngine(&s.engine, 0, nullptr, 0, nullptr, nullptr), "create engine") ||
@@ -84,7 +101,7 @@ bool create(Output &s)
         return false;
 
     SLDataLocator_AndroidSimpleBufferQueue buffers{SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE, kBuffers};
-    SLDataFormat_PCM format{SL_DATAFORMAT_PCM, 2, SL_SAMPLINGRATE_48, SL_PCMSAMPLEFORMAT_FIXED_16,
+    SLDataFormat_PCM format{SL_DATAFORMAT_PCM, kChannels, SL_SAMPLINGRATE_48, SL_PCMSAMPLEFORMAT_FIXED_16,
                             SL_PCMSAMPLEFORMAT_FIXED_16, SL_SPEAKER_FRONT_LEFT | SL_SPEAKER_FRONT_RIGHT,
                             SL_BYTEORDER_LITTLEENDIAN};
     SLDataSource source{&buffers, &format};
@@ -98,9 +115,12 @@ bool create(Output &s)
         !check((*s.player)->GetInterface(s.player, ids[0], &s.queue), "get buffer queue") ||
         !check((*s.queue)->RegisterCallback(s.queue, buffer_ready, &s), "register buffer callback"))
         return false;
-    for (auto &buffer : s.pcm)
-        if (!check((*s.queue)->Enqueue(s.queue, buffer, sizeof(buffer)), "prime buffer queue"))
+    const auto bytes = buffer_bytes(frames);
+    for (auto &buffer : s.pcm) {
+        std::memset(buffer, 0, bytes);
+        if (!check((*s.queue)->Enqueue(s.queue, buffer, bytes), "prime buffer queue"))
             return false;
+    }
     return true;
 }
 
@@ -117,26 +137,31 @@ void init()
     s.gain = 1.0f;
     std::memset(s.previousInput, 0, sizeof(s.previousInput));
     std::memset(s.previousOutput, 0, sizeof(s.previousOutput));
-    std::memset(s.pcm, 0, sizeof(s.pcm));
-    if (!create(s)) {
+    const int frames = static_cast<int>(std::lround(settings::audio_buffer_ms() * kFramesPerMs));
+    if (!create(s, frames)) {
         shutdown();
         return;
     }
     snd_native_set_scheduled(1, sched::now_seconds);
-    snd_native_set_output_latency(kFrames * kBuffers);
-    s.playing.store(true, std::memory_order_release);
-    if (!check((*s.play)->SetPlayState(s.play, SL_PLAYSTATE_PLAYING), "start playback"))
+    snd_native_set_output_latency(frames * kBuffers);
+    s.activeFrames.store(frames, std::memory_order_release);
+    if (!check((*s.play)->SetPlayState(s.play, SL_PLAYSTATE_PLAYING), "start playback")) {
         shutdown();
+        return;
+    }
+    pclog::write("OpenSL ES: %u x %d frames at %d Hz (%.1f ms queued)",
+                 kBuffers, frames, kRate, frames * kBuffers / kFramesPerMs);
 }
 
 void shutdown()
 {
     auto &s = output;
-    s.playing.store(false, std::memory_order_release);
+    s.activeFrames.store(0, std::memory_order_release);
     if (s.play)
         (*s.play)->SetPlayState(s.play, SL_PLAYSTATE_STOPPED);
     if (s.player)
         (*s.player)->Destroy(s.player); // joins outstanding callbacks before the mixer is reset
+    check(s.enqueueError.exchange(SL_RESULT_SUCCESS, std::memory_order_relaxed), "enqueue buffer");
     if (s.mix)
         (*s.mix)->Destroy(s.mix);
     if (s.engine)
@@ -152,13 +177,14 @@ void shutdown()
 
 void describe(char *out, size_t n)
 {
-    if (!output.playing.load(std::memory_order_acquire)) {
+    const int frames = output.activeFrames.load(std::memory_order_acquire);
+    if (frames == 0) {
         std::snprintf(out, n, "NONE");
         return;
     }
     SndNativeScheduleInfo info{};
     snd_native_schedule_info(&info);
-    std::snprintf(out, n, "OPENSL ES %.1f + %.1f MS", 1000.0 * kFrames * kBuffers / kRate, info.delayMs);
+    std::snprintf(out, n, "OPENSL ES %.1f + %.1f MS", frames * kBuffers / kFramesPerMs, info.delayMs);
 }
 
 } // namespace audio

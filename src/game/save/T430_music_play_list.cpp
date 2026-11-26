@@ -20,6 +20,9 @@
 #include "game/app/pc_bgm_list.h"           /* PC: pc_bgm_song_there */
 #include <chrono>                           /* PC: nextThere */
 #include <vector>                           /* PC: MusicRebuild */
+#ifdef __ANDROID__
+#include "soundtrack_android.h"
+#endif
 
 /* PC: a song's code: nameToCode of its name as the disc's .ads.  The
  * launcher converts the .ads to .wav (docs/sound.md 2.4); a .wav keeps the
@@ -169,6 +172,9 @@ struct MusicRebuild {
     std::vector<u8>  used;
     u32              placed;
     int              changed;
+#ifdef __ANDROID__
+    bool             useProfileOrder;
+#endif
 };
 
 static void music_rebuild_begin(MusicRebuild *r, MusicPlayList *list)
@@ -182,6 +188,9 @@ static void music_rebuild_begin(MusicRebuild *r, MusicPlayList *list)
         r->songs[i] = song_code(songs.tracks[i].name);
     r->placed = 0;
     r->changed = 0;
+#ifdef __ANDROID__
+    r->useProfileOrder = android_soundtrack::uses_race_order() && list->random == 0;
+#endif
 }
 
 /* 1 if the saved entry (code, played, enabled, order) was placed. */
@@ -189,7 +198,16 @@ static int music_rebuild_entry(MusicRebuild *r, u64 code, s8 played, s8 enabled,
 {
     for (u32 i = 0; i < r->songs.size(); i++) {
         if (r->songs[i] == code && !r->used[i]) {
-            MusicEntry *e = r->list->entryAt(r->placed++);
+            u32 position = r->placed++;
+#ifdef __ANDROID__
+            // A launcher move explicitly replaces the saved straight order.
+            // The entry's enabled state and its code still come from the save.
+            if (r->useProfileOrder) {
+                r->changed |= position != i;
+                position = i;
+            }
+#endif
+            MusicEntry *e = r->list->entryAt(position);
             r->used[i] = 1;
             e->code = code;
             e->played = played;
@@ -208,7 +226,12 @@ static void music_rebuild_end(MusicRebuild *r)
 
     for (u32 i = 0; i < r->songs.size(); i++) {
         if (!r->used[i]) {
-            MusicEntry *e = list->entryAt(r->placed++);
+            u32 position = r->placed++;
+#ifdef __ANDROID__
+            if (r->useProfileOrder)
+                position = i;
+#endif
+            MusicEntry *e = list->entryAt(position);
             e->code = r->songs[i];
             e->played = 0;
             e->enabled = 1;

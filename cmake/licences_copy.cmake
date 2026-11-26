@@ -13,8 +13,12 @@
 # was changed, and its notice has to be looked at again.
 cmake_minimum_required(VERSION 3.25)
 
-foreach(v OUT SDL3_DIR SDL3_VERSION SQLITE_DIR SQLITE_VERSION CHD_DIR CHD_COMMIT LZMA_DIR LZMA_VERSION
-          MINIZ_DIR MINIZ_VERSION ZSTD_LICENSE ZSTD_VERSION)
+set(required OUT CHD_DIR CHD_COMMIT LZMA_DIR LZMA_VERSION
+    MINIZ_DIR MINIZ_VERSION ZSTD_LICENSE ZSTD_VERSION)
+if(NOT CHD_ONLY)
+    list(APPEND required SDL3_DIR SDL3_VERSION SQLITE_DIR SQLITE_VERSION)
+endif()
+foreach(v IN LISTS required)
     if("${${v}}" STREQUAL "")
         message(FATAL_ERROR "licences_copy.cmake: ${v} is not given")
     endif()
@@ -66,7 +70,12 @@ endfunction()
 
 # SDL (zlib licence), libchdr (BSD 3-Clause), the LZMA SDK (public domain),
 # zstd (its BSD licence; cmake/chd.cmake downloads the file): their own files.
-licence_file(SDL3.txt ${SDL3_DIR}/LICENSE.txt)
+if(NOT CHD_ONLY)
+    licence_file(SDL3.txt ${SDL3_DIR}/LICENSE.txt)
+else()
+    licence_notice(libchdr_mame.txt ${CHD_DIR}/src/libchdr_chd.c
+        "Copyright Aaron Giles" TRUE "****" "    ")
+endif()
 licence_file(libchdr.txt ${CHD_DIR}/LICENSE.txt)
 licence_file(LZMA_SDK.txt ${LZMA_DIR}/LICENSE)
 licence_file(zstd.txt ${ZSTD_LICENSE})
@@ -85,34 +94,48 @@ licence_notice(dr_flac.txt ${CHD_DIR}/include/dr_libs/dr_flac.h
     "This software is available as a choice of the following licenses." TRUE
     "*/" "")
 
-# SQLite (public domain, nothing to reproduce): the statement its files open
-# with, the head of sqlite3.h's first comment down to the line of asterisks,
-# each line after "** ".
-licence_notice(SQLite.txt ${SQLITE_DIR}/sqlite3.h
-    "/*" FALSE
-    "\n***"
-    "\\*\\* ?")
+if(NOT CHD_ONLY)
+    # SQLite (public domain, nothing to reproduce): the statement its files open
+    # with, the head of sqlite3.h's first comment down to the line of asterisks.
+    licence_notice(SQLite.txt ${SQLITE_DIR}/sqlite3.h
+        "/*" FALSE
+        "\n***"
+        "\\*\\* ?")
+endif()
 
 # The folder's index.
-string(CONCAT readme
-    "Third-party software\n"
-    "====================\n"
-    "\n"
-    "gt3pc.exe and gt3launcher.exe are built with the software below, and\n"
-    "SDL3.dll is SDL itself.  Each one's licence text is a file of this folder,\n"
-    "taken from that software's own files when the programs were built.\n"
-    "\n"
-    "\n"
-    "SDL ${SDL3_VERSION} (SDL3.dll) - SDL3.txt\n"
-    "    The game controllers, the wheels and their force feedback.\n"
-    "    zlib licence.\n"
-    "    https://www.libsdl.org\n"
-    "\n"
-    "SQLite ${SQLITE_VERSION} - SQLite.txt\n"
-    "    The tables of the game configs, the car databases and the texts.\n"
-    "    Public domain.\n"
-    "    https://www.sqlite.org/copyright.html\n"
-    "\n"
+if(CHD_ONLY)
+    string(CONCAT readme
+        "Third-party software\n"
+        "====================\n"
+        "\n"
+        "GT3 Enhanced on Android includes the libraries below. Their licence\n"
+        "texts are copied from the pinned sources into this folder.\n"
+        "libchdr_mame.txt contains the BSD licence of the MAME-derived code.\n"
+        "\n")
+else()
+    string(CONCAT readme
+        "Third-party software\n"
+        "====================\n"
+        "\n"
+        "gt3pc.exe and gt3launcher.exe are built with the software below, and\n"
+        "SDL3.dll is SDL itself.  Each one's licence text is a file of this folder,\n"
+        "taken from that software's own files when the programs were built.\n"
+        "\n"
+        "\n"
+        "SDL ${SDL3_VERSION} (SDL3.dll) - SDL3.txt\n"
+        "    The game controllers, the wheels and their force feedback.\n"
+        "    zlib licence.\n"
+        "    https://www.libsdl.org\n"
+        "\n"
+        "SQLite ${SQLITE_VERSION} - SQLite.txt\n"
+        "    The tables of the game configs, the car databases and the texts.\n"
+        "    Public domain.\n"
+        "    https://www.sqlite.org/copyright.html\n"
+        "\n")
+endif()
+
+string(CONCAT chd_readme
     "libchdr, commit ${CHD_COMMIT} - libchdr.txt\n"
     "    Disc images stored as CHD files.\n"
     "    BSD 3-Clause licence.  Those of its source files that come from MAME\n"
@@ -137,4 +160,4 @@ string(CONCAT readme
     "dr_flac - dr_flac.txt\n"
     "    Public domain or MIT No Attribution, as one prefers.\n"
     "    https://github.com/mackron/dr_libs\n")
-file(WRITE ${OUT}/README.txt "${readme}")
+file(WRITE ${OUT}/README.txt "${readme}${chd_readme}")

@@ -1,17 +1,26 @@
 /* chd_image.cpp - a disc image stored as a CHD (chd_image.h), read with
  * libchdr. */
 #include "chd_image.h"
-#include "util.h"
-#include "platform/ui_text.h"
+#include "disc_diagnostics.h"
 
 #include <libchdr/chd.h>
 
+#ifdef _WIN32
+#include "util.h"
 #include <windows.h>
+#else
+#include <algorithm>
+#include <cerrno>
+#include <limits>
+#include <unistd.h>
+#endif
 
 #include <string.h>
 
 #include <mutex>
 #include <vector>
+
+using disc_diagnostics::tr;
 
 namespace chd_image {
 namespace {
@@ -22,16 +31,21 @@ constexpr uint32_t kCdFrame = 2448;             /* a CD frame: the 2352-byte sec
  * a DVD's are 4096 bytes by chdman's default, a CD's 19,584). */
 constexpr uint32_t kKeepBytes = 2u << 20;
 /* libchdr's own read-ahead of the packed file (chd_set_cache_budget): one
- * ReadFile for many hunks read in a row. */
+ * positional read for many hunks read in a row. */
 constexpr size_t kReadAhead = 1u << 20;
 
-/* The file as libchdr reads it: a Win32 handle (a path of any length and
- * characters, offsets past 4 GB) and where its next read is. */
+/* The file as libchdr reads it, including a private read cursor. */
 struct File {
+#ifdef _WIN32
     HANDLE h = INVALID_HANDLE_VALUE;
+#else
+    int fd = -1;                               /* borrowed from iso9660::Image */
+    uint64_t size = 0;
+#endif
     uint64_t pos = 0;
 };
 
+#ifdef _WIN32
 uint64_t file_size(void *p)
 {
     LARGE_INTEGER sz;
@@ -61,13 +75,45 @@ size_t file_read(void *buf, size_t size, size_t count, void *p)
     }
     return (size_t)(done / size);
 }
+#else
+static_assert(sizeof(off_t) >= 8, "CHD reads require 64-bit file offsets");
+
+uint64_t file_size(void *p)
+{
+    return static_cast<File *>(p)->size;
+}
+
+size_t file_read(void *buf, size_t size, size_t count, void *p)
+{
+    auto *f = static_cast<File *>(p);
+    if (size == 0 || count > std::numeric_limits<size_t>::max() / size || f->pos >= f->size)
+        return 0;
+    const size_t total = static_cast<size_t>(std::min<uint64_t>(size * count, f->size - f->pos));
+    auto *out = static_cast<uint8_t *>(buf);
+    size_t done = 0;
+    while (done < total) {
+        const size_t want = std::min(total - done, static_cast<size_t>(std::numeric_limits<ssize_t>::max()));
+        const ssize_t got = pread(f->fd, out + done, want, static_cast<off_t>(f->pos));
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got <= 0)
+            break;
+        f->pos += got;
+        done += static_cast<size_t>(got);
+    }
+    return done / size;
+}
+#endif
 
 int file_close(void *p)
 {
+#ifdef _WIN32
     File *f = (File *)p;
     if (f->h != INVALID_HANDLE_VALUE)
         CloseHandle(f->h);
-    delete f;
+#else
+    (void)p;                                    /* Image owns the descriptor */
+#endif
     return 0;
 }
 
@@ -85,8 +131,13 @@ int file_seek(void *p, int64_t offset, int whence)
     } else if (whence != SEEK_SET) {
         return -1;
     }
+#ifdef _WIN32
     if (base + offset < 0)
         return -1;
+#else
+    if (offset < -base || offset > std::numeric_limits<int64_t>::max() - base)
+        return -1;
+#endif
     f->pos = (uint64_t)(base + offset);
     return 0;
 }
@@ -109,7 +160,15 @@ std::wstring chd_error_text(chd_error err)
 {
     if (err == CHDERR_REQUIRES_PARENT)
         return tr(L"this CHD file needs a parent CHD file, which is not supported");
+#ifdef _WIN32
     return trf(L"the CHD file could not be read (%s)", util::widen(chd_error_string(err)).c_str());
+#else
+    std::wstring message = L"the CHD file could not be read (";
+    for (const char *detail = chd_error_string(err); *detail; ++detail)
+        message += *detail;
+    message += L')';
+    return message;
+#endif
 }
 
 } // namespace
@@ -120,6 +179,7 @@ bool is_chd(const void *head, size_t size)
 }
 
 struct Reader::Impl {
+    File file;
     chd_file *chd = nullptr;
     const chd_header *header = nullptr;
     uint32_t hunkBytes = 0;
@@ -201,36 +261,53 @@ void Reader::close()
     if (impl_ == nullptr)
         return;
     if (impl_->chd != nullptr)
-        chd_close(impl_->chd);                  /* (closes the file too: file_close) */
+        chd_close(impl_->chd);
     delete impl_;
     impl_ = nullptr;
 }
 
+#ifdef _WIN32
 bool Reader::open(const std::wstring &path, std::wstring *error)
 {
     close();
-    File *file = new File;
-    file->h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                          FILE_ATTRIBUTE_NORMAL | FILE_FLAG_RANDOM_ACCESS, nullptr);
-    if (file->h == INVALID_HANDLE_VALUE) {
+    Impl *im = new Impl;
+    im->file.h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_RANDOM_ACCESS, nullptr);
+    if (im->file.h == INVALID_HANDLE_VALUE) {
         if (error)
             *error = trf(L"the file could not be opened (%s)", util::system_error_text(GetLastError()).c_str());
-        delete file;
+        delete im;
         return false;
     }
+    impl_ = im;
+    return open_file(error);
+}
+#else
+bool Reader::open_fd(int fd, uint64_t size, std::wstring *error)
+{
+    close();
+    impl_ = new Impl;
+    impl_->file = {fd, size};
+    return open_file(error);
+}
+#endif
+
+bool Reader::open_file(std::wstring *error)
+{
+    Impl *im = impl_;
     chd_file *chd = nullptr;
-    /* (the file is libchdr's from here: closed by it, opened or not) */
-    const chd_error err = chd_open_core_file_callbacks(&kFile, file, CHD_OPEN_READ, nullptr, &chd);
+    /* libchdr calls file_close at every exit from open except success,
+     * when it closes through chd_close. The callback context stays ours. */
+    const chd_error err = chd_open_core_file_callbacks(&kFile, &im->file, CHD_OPEN_READ, nullptr, &chd);
     if (err != CHDERR_NONE || chd == nullptr) {
         if (error)
             *error = chd_error_text(err != CHDERR_NONE ? err : CHDERR_INVALID_FILE);
+        close();
         return false;
     }
-    Impl *im = new Impl;
     im->chd = chd;
     im->header = chd_get_header(chd);
     im->hunkBytes = im->header->hunkbytes;
-    impl_ = im;
     const wchar_t *not_disc = N_(L"this CHD file holds no disc image (no ISO 9660 file system)");
     if (im->hunkBytes == 0 || im->header->totalhunks == 0) {
         if (error)

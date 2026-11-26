@@ -1,10 +1,14 @@
 cmake_minimum_required(VERSION 3.25)
-project(gt3_android_native LANGUAGES CXX)
+project(gt3_android_native LANGUAGES C CXX)
+
+get_filename_component(GT3PC_ROOT ../.. ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+include(${GT3PC_ROOT}/cmake/chd.cmake)
 
 # This target contains the disc backend, not the Windows game executable.
 add_library(gt3_android_disc STATIC
     ../../src/platform/disc_image.cpp
     ../../src/launcher/iso9660.cpp
+    ../../src/launcher/chd_image.cpp
     ../../src/launcher/volume.cpp
     ../../src/launcher/inflate.cpp
 )
@@ -12,6 +16,7 @@ target_compile_features(gt3_android_disc PUBLIC cxx_std_17)
 target_include_directories(gt3_android_disc PUBLIC ../../src)
 # NDK armv7 needs the large-file variants of stat and pread.
 target_compile_definitions(gt3_android_disc PRIVATE _FILE_OFFSET_BITS=64)
+target_link_libraries(gt3_android_disc PRIVATE gt3_chd)
 if(ANDROID)
     target_sources(gt3_android_disc PRIVATE disc.cpp host_disc.cpp)
     target_link_libraries(gt3_android_disc PRIVATE log)
@@ -50,6 +55,7 @@ if(ANDROID)
     target_compile_features(gt3_android_settings PRIVATE cxx_std_17)
     target_include_directories(gt3_android_settings PRIVATE ../../src)
     target_link_libraries(gt3_android_settings PRIVATE gt3_android_kernel android)
+    target_link_libraries(gt3_android_disc PRIVATE gt3_android_settings)
 
     add_library(gt3_android_language STATIC ../../src/platform/language.cpp)
     target_link_libraries(gt3_android_language PUBLIC gt3_android_disc PRIVATE gt3_android_settings gt3_android_kernel)
@@ -71,11 +77,13 @@ if(ANDROID)
         ../../src/platform/frame_monitor.cpp
         gles_sprites.cpp
         gs_texture.cpp
+        texture_pack_image.cpp
+        texture_replacements.cpp
     )
     target_compile_features(gt3_android_gpu PUBLIC cxx_std_17)
     target_include_directories(gt3_android_gpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ../../include ../../src)
     target_link_libraries(gt3_android_gpu PUBLIC gt3_android_gs PRIVATE
-        gt3_android_vif gt3_android_kernel gt3_android_settings EGL GLESv3 android)
+        gt3_android_vif gt3_android_kernel gt3_android_settings EGL GLESv3 android z)
 
     file(GLOB GT3_ANDROID_PGL CONFIGURE_DEPENDS ../../src/engine/pgl/pgl_*.cpp)
     add_library(gt3_android_pgl STATIC ${GT3_ANDROID_PGL})
@@ -111,6 +119,12 @@ if(ANDROID)
     target_link_libraries(gt3_android_format PRIVATE gt3_android_kernel)
 
     add_subdirectory(../../src/engine/sound/native ${CMAKE_CURRENT_BINARY_DIR}/sound_native)
+    add_library(gt3_android_soundtrack STATIC soundtrack_android.cpp soundtrack_mp3.cpp)
+    target_compile_features(gt3_android_soundtrack PUBLIC cxx_std_17)
+    target_compile_definitions(gt3_android_soundtrack PRIVATE _FILE_OFFSET_BITS=64)
+    target_include_directories(gt3_android_soundtrack PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(gt3_android_soundtrack PUBLIC gt3_sound_native PRIVATE mediandk)
+
     add_library(gt3_android_iop_sound STATIC
         ../../src/engine/sound/sound_driver.cpp
         ../../src/engine/sound/sound_seq.cpp
@@ -119,10 +133,12 @@ if(ANDROID)
     )
     target_compile_definitions(gt3_android_iop_sound PRIVATE GT3_PC=1)
     target_compile_options(gt3_android_iop_sound PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
-    target_link_libraries(gt3_android_iop_sound PUBLIC gt3_sound_native PRIVATE gt3_android_settings gt3_android_kernel)
+    target_link_libraries(gt3_android_iop_sound PUBLIC gt3_sound_native
+        PRIVATE gt3_android_settings gt3_android_kernel gt3_android_soundtrack)
 
     add_library(gt3_android_audio STATIC audio.cpp)
-    target_link_libraries(gt3_android_audio PUBLIC gt3_sound_native PRIVATE gt3_android_kernel OpenSLES)
+    target_link_libraries(gt3_android_audio PUBLIC gt3_sound_native
+        PRIVATE gt3_android_kernel gt3_android_settings OpenSLES)
 
     add_library(gt3_android_memcard STATIC memcard.cpp)
     target_link_libraries(gt3_android_memcard PRIVATE gt3_android_kernel)

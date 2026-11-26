@@ -65,8 +65,9 @@ in vec2 texel;
 in vec2 fogHide;
 uniform vec4 fogColor;
 uniform highp sampler2D tex;
-uniform ivec4 tfx; // function, use alpha, full vertex colour, linear
+uniform ivec4 tfx; // function, use alpha, full vertex colour, mag/min filter bits then anisotropic limit
 uniform ivec4 targetShape; // actual GS width/height, TEX0 width/height
+uniform ivec4 replacementRegion;
 uniform ivec4 targetFormat; // PSM, TEXA TA0, TA1, AEM
 uniform ivec3 wrapU, wrapV; // mode, minimum/mask, maximum/fix
 uniform ivec4 alphaTest; // gate, comparison, reference, force alpha high bit
@@ -87,13 +88,29 @@ int wrap(int coord, int size, ivec3 mode) {
     return ((coord & mode.y) | mode.z) & (size - 1);
 }
 
-vec4 readTexel(ivec2 uv, ivec2 logicalSize, ivec2 nativeSize) {
-    ivec2 p = ivec2(wrap(uv.x, logicalSize.x, wrapU), wrap(uv.y, logicalSize.y, wrapV));
-    if (targetShape.x == 0)
+// Address a native tap without moving it to the center of a GS texel. GS
+// wrap/clamp and padded TEX0 regions still apply in their logical units.
+int targetAxis(int p, int logicalSize, int gsSize, int nativeSize, float scale, ivec3 mode) {
+    float gs = (float(p) + 0.5) / scale;
+    int cell = int(floor(gs));
+    int mapped = wrap(cell, logicalSize, mode);
+    if (mapped >= gsSize) return -1;
+    if (mapped == cell) return clamp(p, 0, nativeSize - 1);
+    if (mode.x == 1 || mode.x == 2) {
+        int upper = cell > mapped ? 1 : 0;
+        return clamp(int(ceil(float(mapped + upper) * scale - 0.5)) - upper, 0, nativeSize - 1);
+    }
+    return clamp(int((float(mapped) + fract(gs)) * scale), 0, nativeSize - 1);
+}
+
+vec4 readTexel(ivec2 uv, ivec2 logicalSize, ivec2 nativeSize, vec2 scale) {
+    if (targetShape.x == 0) {
+        ivec2 p = ivec2(wrap(uv.x, logicalSize.x, wrapU), wrap(uv.y, logicalSize.y, wrapV));
         return texelFetch(tex, p, 0);
-    if (any(greaterThanEqual(p, targetShape.xy)))
-        return vec4(0);
-    p = ivec2((vec2(p) + 0.5) * vec2(nativeSize) / vec2(targetShape.xy));
+    }
+    ivec2 p = ivec2(targetAxis(uv.x, logicalSize.x, targetShape.x, nativeSize.x, scale.x, wrapU),
+                    targetAxis(uv.y, logicalSize.y, targetShape.y, nativeSize.y, scale.y, wrapV));
+    if (any(lessThan(p, ivec2(0)))) return vec4(0);
     p.y = nativeSize.y - 1 - p.y;
     vec4 c = texelFetch(tex, p, 0);
     if (targetFormat.x >= 48) {
@@ -123,22 +140,80 @@ vec4 readTexel(ivec2 uv, ivec2 logicalSize, ivec2 nativeSize) {
     return c;
 }
 
-vec4 sampleGS() {
-    ivec2 nativeSize = textureSize(tex, 0);
-    ivec2 logicalSize = targetShape.x != 0 ? targetShape.zw : nativeSize;
-    int samplingFilter = tfx.w & 1;
-    if (samplingFilter != (tfx.w >> 1)) {
-        vec2 dx = dFdx(texel), dy = dFdy(texel);
-        if (max(dot(dx, dx), dot(dy, dy)) > 1.0)
-            samplingFilter = tfx.w >> 1;
-    }
+vec4 sampleColor(vec2 pixel, int samplingFilter, ivec2 logicalSize, ivec2 nativeSize, vec2 scale) {
     if (samplingFilter == 0)
-        return readTexel(ivec2(floor(texel)), logicalSize, nativeSize);
-    vec2 uv = texel - 0.5;
+        return readTexel(ivec2(floor(pixel)), logicalSize, nativeSize, scale);
+    vec2 uv = pixel - 0.5;
     ivec2 xy = ivec2(floor(uv));
     vec2 weight = fract(uv);
-    return mix(mix(readTexel(xy, logicalSize, nativeSize), readTexel(xy + ivec2(1, 0), logicalSize, nativeSize), weight.x),
-               mix(readTexel(xy + ivec2(0, 1), logicalSize, nativeSize), readTexel(xy + 1, logicalSize, nativeSize), weight.x), weight.y);
+    return mix(mix(readTexel(xy, logicalSize, nativeSize, scale),
+                   readTexel(xy + ivec2(1, 0), logicalSize, nativeSize, scale), weight.x),
+               mix(readTexel(xy + ivec2(0, 1), logicalSize, nativeSize, scale),
+                   readTexel(xy + 1, logicalSize, nativeSize, scale), weight.x), weight.y);
+}
+
+int footprintTaps(float lx, float ly, int limit) {
+    float minorLength = max(1.0, min(lx, ly));
+    return int(min(float(limit), ceil(max(lx, ly) / minorLength)));
+}
+
+vec4 sampleGS() {
+    int anisotropy = tfx.w >> 2;
+    int mag = tfx.w & 1, minification = (tfx.w >> 1) & 1;
+    ivec2 nativeSize = textureSize(tex, 0);
+    if (targetShape.x < 0) {
+        vec2 region = vec2(replacementRegion.zw);
+        vec2 uv = (texel - vec2(replacementRegion.xy)) / region;
+        vec2 dx = dFdx(texel) / region, dy = dFdy(texel) / region;
+        vec4 centre = textureGrad(tex, uv, dx, dy);
+        if (tfx.y != 0)
+            centre.a = textureLod(tex, uv, 0.0).a * (128.0 / 255.0);
+        if (anisotropy > 1) {
+            float lx = length(dx * vec2(nativeSize)), ly = length(dy * vec2(nativeSize));
+            int taps = footprintTaps(lx, ly, anisotropy);
+            if (taps > 1) {
+                vec2 stepUV = (lx >= ly ? dx : dy) / float(taps);
+                vec2 crossUV = lx >= ly ? dy : dx;
+                vec2 first = uv + stepUV * (0.5 - 0.5 * float(taps));
+                vec4 sum = vec4(0);
+                for (int i = 0; i < taps; ++i) {
+                    vec4 tap = textureGrad(tex, first + float(i) * stepUV, stepUV, crossUV);
+                    float weight = tfx.y != 0 ? tap.a : 1.0;
+                    sum += vec4(tap.rgb * weight, weight);
+                }
+                if (sum.a > 0.0) centre.rgb = sum.rgb / sum.a;
+            }
+        }
+        return centre;
+    }
+    ivec2 logicalSize = targetShape.x != 0 ? targetShape.zw : nativeSize;
+    vec2 scale = targetShape.x != 0 ? vec2(nativeSize) / vec2(targetShape.xy) : vec2(1);
+    vec2 pixel = texel * scale;
+    vec2 dx = vec2(0), dy = vec2(0);
+    if (mag != minification || (anisotropy > 1 && minification != 0)) {
+        dx = dFdx(pixel);
+        dy = dFdy(pixel);
+    }
+    float lx = dot(dx, dx), ly = dot(dy, dy);
+    int filtering = max(lx, ly) > 1.0 ? minification : mag;
+    vec4 centre = sampleColor(pixel, filtering, logicalSize, nativeSize, scale);
+    if (anisotropy <= 1 || filtering == 0 || max(lx, ly) <= 1.0)
+        return centre;
+    int taps = footprintTaps(sqrt(lx), sqrt(ly), anisotropy);
+    if (taps <= 1)
+        return centre;
+    // Preserve the center alpha for GS tests/blends, and don't let fully
+    // transparent taps contribute color to their visible neighbors.
+    vec2 stepPx = (lx >= ly ? dx : dy) / float(taps);
+    vec2 first = pixel + stepPx * (0.5 - 0.5 * float(taps));
+    vec4 sum = vec4(0);
+    for (int i = 0; i < taps; ++i) {
+        vec4 tap = sampleColor(first + float(i) * stepPx, 1, logicalSize, nativeSize, scale);
+        float weight = tfx.y != 0 ? tap.a : 1.0;
+        sum += vec4(tap.rgb * weight, weight);
+    }
+    if (sum.a > 0.0) centre.rgb = sum.rgb / sum.a;
+    return centre;
 }
 
 bool testAlpha(int a, int reference, int op) {
@@ -221,9 +296,10 @@ uniform highp sampler2D image;
 uniform highp sampler2D curve;
 uniform int mode;
 uniform vec2 outputSize;
+uniform ivec2 outputOrigin;
 uniform vec3 channel[3];
 uniform ivec4 box;
-uniform ivec4 flare; // GS width, GS height of painted target, half-height field, Cs
+uniform ivec4 flare; // source width/height, then field/Cs for occlusion or tap counts for a copy
 uniform vec4 wx[16], wy[16];
 out vec4 rgba;
 
@@ -316,7 +392,24 @@ void main() {
     ivec2 size = textureSize(image, 0);
     if (mode == 0) rgba = corrected(size);
     else if (mode == 1) rgba = fxaa(size);
-    else rgba = occlusion(size);
+    else if (mode == 2) rgba = occlusion(size);
+    else {
+        vec2 footprint = vec2(box.zw) / (outputSize * vec2(flare.xy));
+        vec2 origin = vec2(box.xy) / vec2(flare.xy);
+        vec2 pixel = gl_FragCoord.xy - vec2(outputOrigin);
+        ivec2 taps = flare.zw;
+        if (all(equal(taps, ivec2(1)))) {
+            rgba = textureLod(image, origin + pixel * footprint, 0.0);
+        } else {
+            vec2 stepSize = footprint / vec2(taps);
+            vec2 first = origin + (pixel - 0.5) * footprint + 0.5 * stepSize;
+            vec4 sum = vec4(0);
+            for (int y = 0; y < taps.y; ++y)
+                for (int x = 0; x < taps.x; ++x)
+                    sum += textureLod(image, first + vec2(x, y) * stepSize, 0.0);
+            rgba = sum / float(taps.x * taps.y);
+        }
+    }
 }
 )";
 
@@ -444,6 +537,7 @@ bool GlesSprites::init()
     clampV_ = glGetUniformLocation(program, "wrapV");
     depthScale_ = glGetUniformLocation(program, "gsDepth");
     targetShape_ = glGetUniformLocation(program, "targetShape");
+    replacementRegion_ = glGetUniformLocation(program, "replacementRegion");
     targetFormat_ = glGetUniformLocation(program, "targetFormat");
     frame16_ = glGetUniformLocation(program, "frame16");
     scanmask_ = glGetUniformLocation(program, "scanmask");
@@ -563,11 +657,21 @@ void GlesSprites::fragment_state(const Texture *texture, const Alpha *alpha, con
         glBindTexture(GL_TEXTURE_2D, texture->id); // sampler's default unit is zero
         const int minFilter = texture->minFilter >= 0 ? texture->minFilter : texture->linear;
         glUniform4i(textureMode_, texture->function, texture->useAlpha, texture->fullColor,
-                    texture->linear | (minFilter << 1));
+                    texture->linear | (minFilter << 1) | (texture->anisotropy << 2));
         const auto &clamp = texture->clamp;
         glUniform3i(clampU_, clamp.wms, clamp.minu, clamp.maxu);
         glUniform3i(clampV_, clamp.wmt, clamp.minv, clamp.maxv);
-        glUniform4i(targetShape_, texture->sourceW, texture->sourceH, texture->texW, texture->texH);
+        const auto &r = texture->replacement;
+        if (r.w) {
+            glUniform4i(targetShape_, -1, 0, 0, 0);
+            glUniform4i(replacementRegion_, r.x, r.y, r.w, r.h);
+            const bool wrapS = (clamp.wms == 0 || clamp.wms == 3) && r.x == 0 && int(r.w) >= texture->texW;
+            const bool wrapT = (clamp.wmt == 0 || clamp.wmt == 3) && r.y == 0 && int(r.h) >= texture->texH;
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrapS ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrapT ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+        } else {
+            glUniform4i(targetShape_, texture->sourceW, texture->sourceH, texture->texW, texture->texH);
+        }
         const auto &a = texture->texa;
         if (texture->sourceW)
             glUniform4i(targetFormat_, texture->psm, a.ta0, a.ta1, a.aem);
@@ -586,6 +690,7 @@ bool GlesSprites::begin_effect(GLuint source, int mode)
         glUniform1i(glGetUniformLocation(effect_, "curve"), 1);
         effectMode_ = glGetUniformLocation(effect_, "mode");
         effectSize_ = glGetUniformLocation(effect_, "outputSize");
+        effectOrigin_ = glGetUniformLocation(effect_, "outputOrigin");
         effectMatrix_ = glGetUniformLocation(effect_, "channel[0]");
         effectBox_ = glGetUniformLocation(effect_, "box");
         effectFlare_ = glGetUniformLocation(effect_, "flare");
@@ -660,6 +765,31 @@ bool GlesSprites::flare_result(GLuint source, const PglrFlareQuery &query, int s
     glUniform4i(effectFlare_, query.frameW, sourceHeight, query.halfY, query.cs);
     glUniform4fv(effectWeightsX_, 16, wx);
     glUniform4fv(effectWeightsY_, 16, wy);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    return true;
+}
+
+bool GlesSprites::copy_color(GLuint source, int sourceW, int sourceH, GlesRenderTarget::Rect input,
+                             GlesRenderTarget::Rect output, ColorFilter filter)
+{
+    if (!begin_effect(source, 3))
+        return false;
+    const int w = input.right - input.left, h = input.top - input.bottom;
+    const int outputW = output.right - output.left, outputH = output.top - output.bottom;
+    glViewport(output.left, output.bottom, outputW, outputH);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    const GLint sampling = filter == ColorFilter::Point ? GL_NEAREST : GL_LINEAR;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, sampling);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, sampling);
+    const auto taps = [&](int from, int to) {
+        return filter == ColorFilter::Area ? std::clamp(1 + (from - 1) / to, 1, 16) : 1;
+    };
+    glUniform4i(effectBox_, input.left, input.bottom, w, h);
+    glUniform4i(effectFlare_, sourceW, sourceH, taps(w, outputW), taps(h, outputH));
+    glUniform2f(effectSize_, outputW, outputH);
+    glUniform2i(effectOrigin_, output.left, output.bottom);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     return true;
 }

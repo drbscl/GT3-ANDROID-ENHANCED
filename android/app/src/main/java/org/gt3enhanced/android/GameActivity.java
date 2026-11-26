@@ -10,6 +10,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
+import android.os.SystemClock;
+import android.view.Choreographer;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Display;
@@ -25,7 +27,6 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import java.io.IOException;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -40,6 +41,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     private static native String startGame(int fd, String filesDir, AssetManager assets, String localeTag);
     private static native void setGameSurface(Surface surface, float refreshHz);
+    private static native void setDisplayClock(float refreshHz, long frameTimeNanos);
+    private static native int preferredRefreshRate();
+    private static native boolean addPlayTime(long seconds);
     private static native void setPad(int buttons, int sticks, int leftTrigger, int rightTrigger, boolean active);
     private static native boolean stopWhenSaveIdle();
     private static native String[] overlayText();
@@ -47,9 +51,33 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     private GameInput input;
     private boolean bootRequested;
+    private boolean resumed;
+    private boolean booted;
+    private long playTimeAt;
+    private long unrecordedPlayTime;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final TextView[] panels = new TextView[5];
     private final String[] shown = new String[panels.length];
+    private final Choreographer.FrameCallback displayClock = this::sampleDisplayClock;
+
+    private void sampleDisplayClock(long frameTimeNanos) {
+        Display display = getWindow().getDecorView().getDisplay();
+        if (display != null) setDisplayClock(display.getRefreshRate(), frameTimeNanos);
+        Choreographer.getInstance().postFrameCallbackDelayed(displayClock, 1000);
+        if (playTimeAt != 0 && SystemClock.uptimeMillis() - playTimeAt >= 60_000)
+            recordPlayTime(false);
+    }
+
+    private void recordPlayTime(boolean stop) {
+        if (playTimeAt == 0) return;
+        long now = SystemClock.uptimeMillis();
+        unrecordedPlayTime += now - playTimeAt;
+        playTimeAt = stop ? 0 : now;
+        long seconds = unrecordedPlayTime / 1000;
+        if (seconds > 0 && addPlayTime(seconds))
+            unrecordedPlayTime -= seconds * 1000;
+    }
+
     private final Runnable updatePanels = new Runnable() {
         @Override public void run() {
             String[] next = overlayText();
@@ -121,14 +149,21 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
+        if (booted) playTimeAt = SystemClock.uptimeMillis();
         input.listen();
         ui.post(updatePanels);
+        Choreographer.getInstance().postFrameCallback(displayClock);
     }
 
     @Override
     protected void onPause() {
+        resumed = false;
+        recordPlayTime(true);
         input.unlisten();
         ui.removeCallbacks(updatePanels);
+        Choreographer.getInstance().removeFrameCallback(displayClock);
+        setDisplayClock(0f, 0L);
         super.onPause();
     }
 
@@ -163,15 +198,34 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             String error;
             try (ParcelFileDescriptor fd = getContentResolver().openFileDescriptor(iso, "r")) {
                 error = fd == null ? getString(R.string.document_unavailable)
-                        : startGame(fd.getFd(), files, getApplication().getAssets(), Locale.getDefault().toLanguageTag());
+                        : startGame(fd.getFd(), files, getApplication().getAssets(),
+                                    LauncherInterfaceLocale.systemLanguageTag());
             } catch (IOException | SecurityException e) {
                 error = getString(R.string.document_unavailable);
             }
             if (error != null) {
                 String message = error;
                 runOnUiThread(() -> bootError(message));
+            } else {
+                int hz = preferredRefreshRate();
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    booted = true;
+                    if (resumed) playTimeAt = SystemClock.uptimeMillis();
+                    if (hz > 0) requestDisplayRate(hz);
+                });
             }
         });
+    }
+
+    private void requestDisplayRate(int hz) {
+        if (isFinishing() || isDestroyed()) return;
+        int modeId = GameDisplayModes.modeAtRate(getWindow().getDecorView().getDisplay(), hz);
+        if (modeId != 0) {
+            WindowManager.LayoutParams attrs = getWindow().getAttributes();
+            attrs.preferredDisplayModeId = modeId;
+            getWindow().setAttributes(attrs);
+        }
     }
 
     @Override
@@ -196,6 +250,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             android.widget.Toast.makeText(this, R.string.game_save_busy, android.widget.Toast.LENGTH_SHORT).show();
             return;
         }
+        recordPlayTime(true);
         finish();
         // The original scheduler runs for the lifetime of the game process.
         Process.killProcess(Process.myPid());

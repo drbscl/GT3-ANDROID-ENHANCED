@@ -18,6 +18,7 @@
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+#include <utility>
 
 namespace memcard {
 namespace {
@@ -26,6 +27,11 @@ using Clock = std::chrono::steady_clock;
 constexpr int kNoCard = -10, kCapacity = 8000;
 constexpr int kJst = 9 * 3600;
 constexpr char kAttr[] = "user.gt3.mc_attr", kCreate[] = "user.gt3.mc_create";
+// Keep the on-disk contract in sync with SaveCardStore.java.
+constexpr char kCardDirectory[] = "save-cards", kSlotFile[] = "save-card-slots";
+constexpr char kLockFile[] = "save-cards.lock";
+constexpr std::array<std::string_view, 2> kLegacy = {"memcard1", "memcard2"};
+constexpr size_t kMaxCardName = 64;
 
 struct Slot {
     fs::path root;
@@ -40,6 +46,7 @@ struct Handle {
 std::mutex mutex;
 std::array<Slot, 2> cards;
 std::array<Handle, 16> handles;
+int storageLock = -1; // Held until the game process exits.
 Clock::time_point lastChange = Clock::time_point::min();
 
 bool valid(int port, int slot) { return port >= 0 && port < int(cards.size()) && slot == 0; }
@@ -185,6 +192,92 @@ int rename_file(const fs::path &from, std::string_view name)
     changed();
     return 0;
 }
+
+bool card_name(std::string_view name)
+{
+    return !name.empty() && name.size() <= kMaxCardName && name.front() != '.' &&
+           name.back() != '.' && name.back() != ' ' &&
+           std::none_of(name.begin(), name.end(), [](unsigned char c) {
+               return c < 32 || c == 127 || std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos;
+           });
+}
+
+bool existing_directory(const fs::path &path, bool &exists)
+{
+    std::error_code error;
+    const auto status = fs::symlink_status(path, error);
+    if (status.type() == fs::file_type::not_found || error == std::errc::no_such_file_or_directory) {
+        exists = false;
+        return true;
+    }
+    exists = fs::is_directory(status);
+    return !error && exists;
+}
+
+bool mount_paths(const fs::path &files, std::array<fs::path, 2> &roots)
+{
+    const auto config = files / kSlotFile;
+    const int fd = ::open(config.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) {
+        if (errno != ENOENT)
+            return false;
+        for (size_t i = 0; i < roots.size(); ++i) {
+            roots[i] = files / kLegacy[i];
+            std::error_code error;
+            fs::create_directory(roots[i], error);
+            bool exists;
+            if (error || !existing_directory(roots[i], exists) || !exists)
+                return false;
+        }
+        return true;
+    }
+    struct stat st{};
+    char buffer[2 * (kMaxCardName + 1) + 1];
+    size_t used = 0;
+    bool ok = ::fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+    while (ok && used < sizeof(buffer)) {
+        const ssize_t n = ::read(fd, buffer + used, sizeof(buffer) - used);
+        if (n == 0)
+            break;
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+            ok = false;
+        else
+            used += static_cast<size_t>(n);
+    }
+    ::close(fd);
+    if (!ok || used == sizeof(buffer))
+        return false;
+
+    std::string_view text(buffer, used);
+    const auto directory = files / kCardDirectory;
+    for (auto &root : roots) {
+        const size_t end = text.find('\n');
+        if (end == text.npos)
+            return false;
+        const auto name = text.substr(0, end);
+        text.remove_prefix(end + 1);
+        if (name.empty())
+            continue;
+        if (!card_name(name))
+            return false;
+        bool exists;
+        const bool legacy = std::find(kLegacy.begin(), kLegacy.end(), name) != kLegacy.end();
+        if (!legacy) {
+            if (!existing_directory(directory, exists))
+                return false;
+            if (!exists)
+                continue;
+        }
+        auto selected = (legacy ? files : directory) / name;
+        if (!existing_directory(selected, exists))
+            return false;
+        if (exists)
+            root = std::move(selected);
+    }
+    return text.empty();
+}
 } // namespace
 
 bool configure_android_storage(const char *filesDirectory)
@@ -196,14 +289,30 @@ bool configure_android_storage(const char *filesDirectory)
     const auto files = fs::canonical(filesDirectory, error);
     if (error || !files.is_absolute() || !fs::is_directory(files, error))
         return false;
-    const std::array<fs::path, 2> roots = {files / "memcard1", files / "memcard2"};
-    for (const auto &root : roots) {
-        fs::create_directory(root, error);
-        if (error || !fs::is_directory(fs::symlink_status(root, error)))
+    if (storageLock < 0) {
+        const auto path = files / kLockFile;
+        const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+        if (fd < 0)
             return false;
+        struct stat st{};
+        struct flock fileLock{};
+        fileLock.l_type = F_WRLCK;
+        fileLock.l_whence = SEEK_SET;
+        // FileChannel.tryLock in the launcher uses the same POSIX record lock.
+        if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || ::fcntl(fd, F_SETLK, &fileLock) != 0) {
+            ::close(fd);
+            return false;
+        }
+        storageLock = fd;
+    }
+    std::array<fs::path, 2> roots;
+    if (!mount_paths(files, roots)) {
+        ::close(storageLock);
+        storageLock = -1;
+        return false;
     }
     for (size_t i = 0; i < roots.size(); ++i)
-        cards[i] = Slot{roots[i], false, {}, 0};
+        cards[i] = Slot{std::move(roots[i]), false, {}, 0};
     return true;
 }
 

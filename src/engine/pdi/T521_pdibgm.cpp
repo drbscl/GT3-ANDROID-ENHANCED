@@ -19,6 +19,8 @@
 #include "engine/pdi/pdi_internal.h"
 #ifdef _WIN32
 #include "engine/media/native/mp4_movie.h"      /* PC: Mp4AudioReader, MfScope: an .mp3 */
+#elif defined(__ANDROID__)
+#include "soundtrack_mp3.h"
 #endif
 #include "engine/sound/native/bgm_files.h"      /* PC: bgm_probe (an .mp3's length) */
 #include "engine/sound/native/sound_native.h"
@@ -269,6 +271,12 @@ void pdibgm_start(int lsn, int sectors, int arg, int bufSize, const char *hostNa
 #ifdef _WIN32
     if (!started && g_bgmSource.host && known)
         started = mp3_start(hostName, info, arg, g_pcFrom) == 0;
+#elif defined(__ANDROID__)
+    if (!started && g_bgmSource.host && known && info.kind == spu2::BgmKind::mp3) {
+        char path[1024];
+        if (host_file_full_path(hostName, path, sizeof(path)) == 0)
+            started = android_soundtrack::start_mp3(path, arg, g_pcFrom) == 0;
+    }
 #endif
     if (!started) {
         if (g_bgmSource.host)
@@ -325,6 +333,12 @@ void pdibgm_stop(void)
 #ifdef _WIN32
     delete g_mp3;                               /* PC: an .mp3's reader (its feeder ended) */
     g_mp3 = NULL;
+#elif defined(__ANDROID__)
+    android_soundtrack::release_mp3();
+    if (g_bgmSource.host && g_bgmSource.hostFd >= 0) {
+        host_file_close(g_bgmSource.hostFd);
+        g_bgmSource.hostFd = -1;
+    }
 #endif
 }
 

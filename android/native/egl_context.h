@@ -23,6 +23,7 @@ public:
 private:
     EGLDisplay display_ = EGL_NO_DISPLAY;
     EGLConfig config_ = nullptr;
+    EGLint minSwapInterval_ = 0, maxSwapInterval_ = 1;
     EGLContext context_ = EGL_NO_CONTEXT;
     EGLSurface offscreen_ = EGL_NO_SURFACE;
     EGLSurface surface_ = EGL_NO_SURFACE;

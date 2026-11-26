@@ -2,6 +2,7 @@
 
 #include "engine/pgl/G001_flare.h"
 #include "platform/log.h"
+#include "platform/settings.h"
 #include <android/trace.h>
 
 #include <algorithm>
@@ -22,6 +23,14 @@ constexpr GLenum kFixedFactor[] = {GL_ZERO, GL_ONE, GL_CONSTANT_ALPHA, GL_ONE_MI
 constexpr GLenum kBlendOp[] = {GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT};
 static_assert(sizeof(kCompare) / sizeof(*kCompare) == static_cast<unsigned>(gs::Compare::NotEqual) + 1);
 constexpr uint64_t kTextureKey = ~((7ull << 34) | (7ull << 61)); // Ignore TFX/TCC and CLD.
+constexpr double kMaxTargetPixels = 16.0 * 1024 * 1024;
+constexpr uint64_t kMaxSpareBytes = 64ull * 1024 * 1024;
+
+uint64_t target_bytes(const GlesRenderTarget &target)
+{
+    return uint64_t(target.width()) * target.height() *
+           (target.format() == GlesRenderTarget::Format::ColorDepth ? 8 : 4);
+}
 
 bool upload_image(gstex::TexSpace &space, const pglr::CmdUpload &cmd)
 {
@@ -79,6 +88,30 @@ bool decode_part(const VifModel &model, int i, const gt3vif::DecodeOptions &opti
 }
 
 enum class Light { Unlit, Diffuse, Spec2, Spec4, Local, EnvSphere, EnvPanorama, Constant, Flare };
+
+bool environment_pass(uint32_t program)
+{
+    return program == 0x257 || program == 0x297; // VU1 ENVMTX and ENVMAP
+}
+
+struct ProjectedBounds {
+    float left = INFINITY, right = -INFINITY, bottom = INFINITY, top = -INFINITY;
+
+    bool include(const GlesSprites::Vertex &v)
+    {
+        const float w = v.xyzw[3];
+        if (!(w > 0) || !std::isfinite(w) || !std::isfinite(v.xyzw[0]) || !std::isfinite(v.xyzw[1]))
+            return false;
+        const float x = v.xyzw[0] / w, y = v.xyzw[1] / w;
+        left = std::min(left, x);
+        right = std::max(right, x);
+        bottom = std::min(bottom, y);
+        top = std::max(top, y);
+        return true;
+    }
+
+    static float pixel(float ndc, int extent) { return (ndc + 1.0f) * (0.5f * extent); }
+};
 
 struct Lighting {
     Light mode;
@@ -277,8 +310,15 @@ std::array<float, 64> flare_weights(int width, int height, FlareAxis axis)
 }
 }
 
-bool GlesSpriteExecutor::submit(const pglr::CmdList &list, const Sublists *sublists)
+bool GlesSpriteExecutor::submit(const pglr::CmdList &list, const Sublists *sublists,
+                                int pictureW, int pictureH, int renderScale)
 {
+    set_picture_scale(pictureW, pictureH, renderScale);
+    replacements_.begin_frame();
+    reflectionLimit_ = settings::car_reflection_min_px();
+    anisotropy_ = settings::anisotropic_filtering();
+    originalEnvironment_ = settings::env_map_detail() == settings::EnvMapDetail::original;
+    section_ = -1;
     // File-backed model memory can disappear without a renderer callback.
     // Drop idle decoded copies; never dereference their old packet addresses.
     if ((++submission_ & 255) == 0) {
@@ -336,6 +376,7 @@ bool GlesSpriteExecutor::command(pglr::CmdType type, const void *payload)
         return write_ad(write.addr, write.value);
     }
     case pglr::CMD_UPLOAD: return upload(*static_cast<const pglr::CmdUpload *>(payload));
+    case pglr::CMD_TEX1_UPLOAD: return upload_tex1(*static_cast<const TexSource *>(payload));
     case pglr::CMD_TEX_SOURCE: return texture_source(*static_cast<const TexSource *>(payload));
     case pglr::CMD_PRIM: return draw(*static_cast<const pglr::CmdPrim *>(payload));
     case pglr::CMD_STRIP: return draw_strip(*static_cast<const pglr::CmdStrip *>(payload));
@@ -362,16 +403,153 @@ bool GlesSpriteExecutor::command(pglr::CmdType type, const void *payload)
     }
 }
 
+void GlesSpriteExecutor::set_picture_scale(int pictureW, int pictureH, int renderScale)
+{
+    if (!maxTarget_.width) {
+        GLint texture, viewport[2];
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &texture);
+        glGetIntegerv(GL_MAX_VIEWPORT_DIMS, viewport);
+        maxTarget_ = {std::min(texture, viewport[0]), std::min(texture, viewport[1])};
+    }
+    if (pictureW <= 0 || pictureH <= 0) {
+        pictureW = picture_.width; // A detached window keeps its last scale and resources.
+        pictureH = picture_.height;
+    }
+    if (pictureW == picture_.width && pictureH == picture_.height && renderScale == renderScale_)
+        return;
+    picture_ = {pictureW, pictureH};
+    renderScale_ = renderScale;
+    const Extent size = bounded_size(double(pictureW) * renderScale / 100, double(pictureH) * renderScale / 100);
+    if (size.width != internal_.width || size.height != internal_.height) {
+        internal_ = size;
+        ++scaleGeneration_;
+    }
+}
+
+GlesSpriteExecutor::Extent GlesSpriteExecutor::bounded_size(double width, double height) const
+{
+    // One bound for both axes: keep the picture's shape at the device and memory limits.
+    const double area = width * height;
+    const double ratio = std::min({1.0, maxTarget_.width / width, maxTarget_.height / height,
+                                   area > kMaxTargetPixels ? std::sqrt(kMaxTargetPixels / area) : 1.0});
+    const auto pixels = [&](double size) {
+        return std::max(1, int(ratio < 1.0 ? std::floor(size * ratio) : std::lround(size)));
+    };
+    return {pixels(width), pixels(height)};
+}
+
+GlesSpriteExecutor::Extent GlesSpriteExecutor::native_size(const Frame &frame) const
+{
+    if (frame.gsResolution || frame.envNative)
+        return {frame.width, frame.height};
+    // The display buffer can be a 640x224 GS field; like PC it stores a full progressive picture.
+    const int vmul = frame.width >= 512 && frame.height <= 256 ? 2 : 1;
+    return bounded_size(frame.width * double(frame.dx) * internal_.width / 640,
+                        frame.height * double(frame.dy) * vmul * internal_.height / 448);
+}
+
+void GlesSpriteExecutor::recycle(GlesRenderTarget &target)
+{
+    const uint64_t bytes = target_bytes(target);
+    if (!bytes || bytes > kMaxSpareBytes)
+        return;
+    Spare *slot;
+    for (;;) {
+        slot = nullptr;
+        Spare *oldest = nullptr;
+        for (auto &spare : spares_) {
+            if (!spare.target.framebuffer())
+                slot = &spare;
+            else if (!oldest || spare.age < oldest->age)
+                oldest = &spare;
+        }
+        if (slot && spareBytes_ + bytes <= kMaxSpareBytes)
+            break;
+        spareBytes_ -= target_bytes(oldest->target);
+        GlesRenderTarget discarded;
+        discarded.swap(oldest->target);
+    }
+    // A parked color FBO must not pin a live/shared depth texture.
+    target.detach_shared_depth();
+    target.swap(slot->target);
+    slot->age = ++spareAge_;
+    spareBytes_ += bytes;
+}
+
+bool GlesSpriteExecutor::resize_target(GlesRenderTarget &target, int width, int height, bool preserveColor)
+{
+    if (target.width() == width && target.height() == height)
+        return true;
+    GlesRenderTarget next(target.format());
+    for (auto &spare : spares_) {
+        if (spare.target.width() == width && spare.target.height() == height && spare.target.format() == target.format()) {
+            spareBytes_ -= target_bytes(spare.target);
+            next.swap(spare.target);
+            break;
+        }
+    }
+    if (!next.resize(width, height))
+        return false;
+    if (preserveColor && target.colorTexture()) {
+        glDisable(GL_SCISSOR_TEST);
+        target.blit(next.framebuffer(), {0, 0, target.width(), target.height()}, {0, 0, width, height}, GL_LINEAR);
+    }
+    recycle(target);
+    target.swap(next);
+    return true;
+}
+
+void GlesSpriteExecutor::use_gs_resolution(Frame &frame)
+{
+    if (!frame.gsResolution) {
+        frame.gsResolution = true;
+        frame.sizeDirty = true;
+    }
+}
+
+void GlesSpriteExecutor::set_environment_size(uint32_t block, Frame &frame)
+{
+    bool native = false;
+    if (originalEnvironment_ && frame.width <= 256 && frame.height <= 256 &&
+        block < gstex::GS_MEM_BLOCKS && block % gstex::GS_PAGE_BLOCKS == 0) {
+        const auto &hint = envTargets_[block / gstex::GS_PAGE_BLOCKS];
+        native = hint.lastRead && submission_ - hint.lastRead <= 1 &&
+                 hint.width == frame.width && hint.height == frame.height && hint.psm == frame.psm;
+    }
+    frame.sizeDirty |= frame.envNative != native;
+    frame.envNative = native;
+}
+
+void GlesSpriteExecutor::note_environment_source(uint32_t block, const Frame &frame)
+{
+    if (frame.width > 256 || frame.height > 256 || block >= gstex::GS_MEM_BLOCKS || block % gstex::GS_PAGE_BLOCKS)
+        return;
+    envTargets_[block / gstex::GS_PAGE_BLOCKS] = {submission_, frame.width, frame.height, frame.psm};
+}
+
+GlesSpriteExecutor::Frame *GlesSpriteExecutor::color_source(const gstex::Tex0 &format)
+{
+    if (uses_source(format.encode()) || gstex::psm_indexed(format.psm) || gstex::psm_depth(format.psm))
+        return nullptr;
+    const auto found = targets_.find(format.tbp0);
+    return found != targets_.end() && found->second.declared && !gstex::psm_depth(found->second.psm)
+        ? &found->second : nullptr;
+}
+
 bool GlesSpriteExecutor::define_target(const pglr::CmdTarget &cmd)
 {
     if (cmd.w < 0) {
         if (halfBlock_ == cmd.base)
             halfBlock_.reset();
-        targets_.erase(cmd.base);
+        if (const auto found = targets_.find(cmd.base); found != targets_.end()) {
+            recycle(found->second.target);
+            targets_.erase(found);
+        }
         if (const auto found = depths_.find(cmd.base); found != depths_.end()) {
             const GLuint depth = found->second.target.depthTexture();
             for (auto &entry : targets_)
                 entry.second.target.detach_depth(depth);
+            recycle(found->second.target);
             depths_.erase(found);
         }
         return true;
@@ -388,33 +566,37 @@ bool GlesSpriteExecutor::define_target(const pglr::CmdTarget &cmd)
         frame.dx = frame.dy = 1.0f;
         frame.declared = false;
         frame.needsClear = true;
+        frame.sizeDirty = true;
+        frame.gsResolution = false;
     }
     frame.width = cmd.w;
     frame.height = cmd.h;
     if (detail) {
         const float dx = std::clamp(cmd.dx, 1.0f, 16.0f);
         const float dy = std::clamp(cmd.dy, 1.0f, 16.0f);
-        frame.needsClear |= frame.dx != dx || frame.dy != dy;
+        frame.sizeDirty |= frame.dx != dx || frame.dy != dy;
         frame.dx = dx;
         frame.dy = dy;
     } else {
         frame.needsClear |= frame.psm != cmd.psm;
         frame.psm = cmd.psm;
         frame.declared = true;
+        set_environment_size(cmd.base, frame);
     }
     return true;
 }
 
 bool GlesSpriteExecutor::prepare(Frame &frame)
 {
+    if (frame.sizeDirty || frame.scaleGeneration != scaleGeneration_) {
+        const Extent size = native_size(frame);
+        if (!resize_target(frame.target, size.width, size.height, !frame.needsClear))
+            return false;
+        frame.sizeDirty = false;
+        frame.scaleGeneration = scaleGeneration_;
+    }
     if (!frame.needsClear)
         return true;
-    const float width = frame.width * frame.dx;
-    const float height = frame.height * frame.dy;
-    if (!(width >= 1.0f && width <= 8192.0f && height >= 1.0f && height <= 8192.0f))
-        return false;
-    if (!frame.target.resize(static_cast<GLsizei>(std::round(width)), static_cast<GLsizei>(std::round(height))))
-        return false;
     frame.target.bind_depth(0);
     glDisable(GL_SCISSOR_TEST);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -434,7 +616,7 @@ GlesSpriteExecutor::Depth *GlesSpriteExecutor::depth(uint32_t block, uint32_t ps
         if (previous && (out.target.width() != nativeW || out.target.height() != nativeH))
             for (auto &entry : targets_)
                 entry.second.target.detach_depth(previous);
-        if (!out.target.resize(nativeW, nativeH))
+        if (!resize_target(out.target, nativeW, nativeH))
             return nullptr;
         out.target.bind();
         glDisable(GL_SCISSOR_TEST);
@@ -460,8 +642,8 @@ bool GlesSpriteExecutor::copy_depth(Frame &frame, uint32_t block, const gs::Draw
     if (found == depths_.end() || tex.tbp0 == block || tex.psm != frame.psm || found->second.psm != frame.psm)
         return false;
     const Depth &src = found->second;
-    auto *dst = depth(block, frame.psm, frame.width, frame.height,
-                      std::lround(frame.width * frame.dx), std::lround(frame.height * frame.dy));
+    const Extent size = native_size(frame);
+    auto *dst = depth(block, frame.psm, frame.width, frame.height, size.width, size.height);
     if (!dst)
         return false;
     const auto &s = src.target;
@@ -499,7 +681,7 @@ bool GlesSpriteExecutor::half_blend(const pglr::CmdHalfBlend &cmd)
         if (!frame.declared || frame.psm != cmd.psm || frame.width != cmd.w || frame.height != cmd.h || !prepare(frame))
             return false;
         const int w = frame.target.width(), h = frame.target.height();
-        if (!halfSnapshot_.resize(w, h))
+        if (!resize_target(halfSnapshot_, w, h))
             return false;
         const GlesRenderTarget::Rect rect{0, 0, w, h};
         glDisable(GL_SCISSOR_TEST);
@@ -551,6 +733,8 @@ bool GlesSpriteExecutor::readback(const pglr::CmdReadback &read)
     if (!read.dst || read.spsm != gs::PSMCT32 || it == targets_.end())
         return false;
     auto &frame = it->second;
+    if (read.flags & pglr::READBACK_FLARE)
+        use_gs_resolution(frame);
     if (!frame.declared || read.w <= 0 || read.h <= 0 || read.sx < 0 || read.sy < 0 ||
         read.sx > frame.width - read.w || read.sy > frame.height - read.h || !prepare(frame))
         return false;
@@ -560,14 +744,14 @@ bool GlesSpriteExecutor::readback(const pglr::CmdReadback &read)
     int x = read.sx, y = frame.height - read.sy - read.h;
     GLuint source = target.framebuffer();
     if (dw != frame.width || dh != frame.height) {
-        if (!readbackTarget_.resize(read.w, read.h))
+        if (!resize_target(readbackTarget_, read.w, read.h))
             return false;
-        const auto scaleX = [&](int v) { return v * dw / frame.width; };
-        const auto scaleY = [&](int v) { return v * dh / frame.height; };
-        glDisable(GL_SCISSOR_TEST);
+        readbackTarget_.bind();
+        const GlesRenderTarget::Rect crop{x, y, x + read.w, y + read.h};
+        if (!sprites_.copy_color(target.colorTexture(), frame.width, frame.height, crop, {0, 0, read.w, read.h},
+                                 GlesSprites::ColorFilter::Point))
+            return false;
         source = readbackTarget_.framebuffer();
-        target.blit(source, {scaleX(x), scaleY(y), scaleX(x + read.w), scaleY(y + read.h)},
-                    {0, 0, read.w, read.h}, GL_NEAREST);
         x = y = 0;
     }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
@@ -593,6 +777,7 @@ bool GlesSpriteExecutor::gpu_section(int id)
     static_assert(sizeof(sections) / sizeof(*sections) == PGLR_SEC_COUNT);
     if (id < 0 || id >= PGLR_SEC_COUNT)
         return false;
+    section_ = id;
     if (sectionOpen_)
         ATrace_endSection();
     sectionOpen_ = ATrace_isEnabled();
@@ -605,7 +790,7 @@ bool GlesSpriteExecutor::snapshot(Frame &frame)
 {
     const auto &source = frame.target;
     const GlesRenderTarget::Rect rect{0, 0, source.width(), source.height()};
-    if (!feedback_.resize(rect.right, rect.top))
+    if (!resize_target(feedback_, rect.right, rect.top))
         return false;
     glDisable(GL_SCISSOR_TEST);
     source.blit(feedback_.framebuffer(), rect, rect, GL_NEAREST);
@@ -652,16 +837,17 @@ bool GlesSpriteExecutor::split_planes(const pglr::CmdPfxSplit &cmd)
         cmd.w > 1024 || cmd.h > 1024 || !prepare(from->second))
         return false;
     const auto &source = from->second.target;
-    const int width = std::min(source.width(), int(std::lround(cmd.w * from->second.dx)));
-    const int height = std::min(source.height(), int(std::lround(cmd.h * from->second.dy)));
+    const int width = std::min(from->second.width, cmd.w), height = std::min(from->second.height, cmd.h);
     const size_t pixels = size_t(cmd.w) * cmd.h;
     framePixels_.resize(pixels);
     planePixels_.resize(pixels);
-    if (!readbackTarget_.resize(cmd.w, cmd.h))
+    if (!resize_target(readbackTarget_, cmd.w, cmd.h))
         return false;
-    glDisable(GL_SCISSOR_TEST);
-    source.blit(readbackTarget_.framebuffer(), {0, source.height() - height, width, source.height()},
-                {0, 0, cmd.w, cmd.h}, GL_LINEAR);
+    readbackTarget_.bind();
+    const int bottom = from->second.height - height;
+    if (!sprites_.copy_color(source.colorTexture(), from->second.width, from->second.height,
+                             {0, bottom, width, bottom + height}, {0, 0, cmd.w, cmd.h}, GlesSprites::ColorFilter::Linear))
+        return false;
     glBindFramebuffer(GL_READ_FRAMEBUFFER, readbackTarget_.framebuffer());
     glReadPixels(0, 0, cmd.w, cmd.h, GL_RGBA, GL_UNSIGNED_BYTE, framePixels_.data());
     if (glGetError() != GL_NO_ERROR)
@@ -695,6 +881,7 @@ bool GlesSpriteExecutor::flare_query(const PglrFlareQuery &query)
     if (!define_target({query.resultBlock, 1, gs::PSMCT32, 64, query.resultH, 0, 0}))
         return false;
     Frame &strip = targets_.at(query.resultBlock);
+    use_gs_resolution(strip);
     if (!prepare(strip))
         return false;
     // The original game just wrote the depth-tested shape into screen alpha.
@@ -778,7 +965,24 @@ bool GlesSpriteExecutor::upload(const pglr::CmdUpload &cmd)
     if (!upload_image(vram_, cmd))
         return false;
     ++uploadGeneration_;
+    replacements_.transfer(cmd);
     return true;
+}
+
+bool GlesSpriteExecutor::upload_tex1(const TexSource &source)
+{
+    if (!vram_.blockCount())
+        vram_.reset(0, gstex::GS_MEM_BLOCKS);
+    const auto *uploads = source.uploads();
+    uint32_t i = 0;
+    while (i < source.transferCount && upload_image(vram_, uploads[i]))
+        ++i;
+    if (i != 0) {
+        ++uploadGeneration_;
+        if (const auto *palette = source.palette())
+            replacements_.group(source.identity, source.firstBlock, *palette, uploads, i);
+    }
+    return i == source.transferCount;
 }
 
 bool GlesSpriteExecutor::uses_source(uint64_t tex0) const
@@ -795,46 +999,91 @@ bool GlesSpriteExecutor::texture_source(const TexSource &source)
     if (source.blocks > gstex::GS_MEM_BLOCKS)
         return false;
     sourceKey_ = source.tex0 & kTextureKey;
+    const auto *palette = source.palette();
+    sourceMasked_ = palette != nullptr;
+    if (palette)
+        sourcePalette_ = *palette;
     sourceVram_.reset(source.firstBlock, source.blocks);
-    const auto *uploads = reinterpret_cast<const pglr::CmdUpload *>(&source + 1);
+    const auto *uploads = source.uploads();
     for (uint32_t i = 0; i < source.transferCount; ++i)
         if (!upload_image(sourceVram_, uploads[i]))
             return false;
     return true;
 }
 
-GLuint GlesSpriteExecutor::texture(const gstex::Tex0 &format, uint64_t texa, uint64_t texclut)
+void GlesSpriteExecutor::texture(GlesSprites::Texture &binding, const gstex::Tex0 &format,
+                                 uint64_t texa, uint64_t texclut)
 {
     const uint64_t packed = format.encode() & kTextureKey;
+    const auto alpha = gstex::Texa::decode(texa);
     if (uses_source(packed)) {
+        auto &tex = sourceTexture_;
         if (!sourceReady_ || sourceAlpha_ != texa || sourceClut_ != texclut) {
             if (!sourceVram_.written(format.tbp0))
-                return 0;
-            gstex::ClutBuffer palette;
+                return;
             const auto info = gstex::TexClut::decode(texclut);
             if (gstex::psm_indexed(format.psm))
-                palette.load(sourceVram_, format, &info);
-            sourceReady_ = sourceTexture_.upload(sourceVram_, format, &palette, gstex::Texa::decode(texa), staging_);
+                sourceClutBuffer_.load(sourceVram_, gstex::pgl_clut_load(format), &info);
+            sourceReady_ = tex.res.upload(sourceVram_, format, &sourceClutBuffer_, alpha, staging_);
+            stagedTexture_ = sourceReady_ ? &tex : nullptr;
             if (!sourceReady_)
-                return 0;
+                return;
+            tex.observed = false;
             sourceAlpha_ = texa;
             sourceClut_ = texclut;
         }
-        return sourceTexture_.id();
+        binding.id = tex.res.id();
+        if (sourceMasked_)
+            replacement(binding, tex, sourceVram_, format, sourceClutBuffer_, alpha, &sourcePalette_, true);
+        return;
     }
     if (!vram_.written(format.tbp0))
-        return 0;
+        return;
     auto &tex = texture_;
     const auto palette = gstex::psm_indexed(format.psm) ? paletteGeneration_ : 0;
     if (tex.format != packed || tex.alpha != texa || tex.upload != uploadGeneration_ || tex.palette != palette) {
-        if (!tex.res.upload(vram_, format, &clut_, gstex::Texa::decode(texa), staging_))
-            return 0;
+        stagedTexture_ = nullptr;
+        if (!tex.res.upload(vram_, format, &clut_, alpha, staging_))
+            return;
+        stagedTexture_ = &tex;
+        tex.observed = false;
         tex.format = packed;
         tex.alpha = texa;
         tex.upload = uploadGeneration_;
         tex.palette = palette;
     }
-    return tex.res.id();
+    binding.id = tex.res.id();
+    if (const auto *mask = replacements_.owner(format))
+        replacement(binding, tex, vram_, format, clut_, alpha, mask, false);
+}
+
+void GlesSpriteExecutor::replacement(GlesSprites::Texture &binding, Texture &tex, const gstex::TexSpace &space,
+                                     const gstex::Tex0 &format, const gstex::ClutBuffer &clut,
+                                     const gstex::Texa &alpha, const android_textures::PaletteBlocks *mask,
+                                     bool isolated)
+{
+    const auto r = gstex::decode_region(format, binding.clamp);
+    if (!tex.observed || r.x != tex.region.x || r.y != tex.region.y || r.w != tex.region.w || r.h != tex.region.h) {
+        const bool indexed = gstex::psm_indexed(format.psm);
+        if (stagedTexture_ != &tex) {
+            // The other source may now occupy the shared staging buffer. Re-read
+            // CPU texels if a new clamp window needs hashing, without a GL upload.
+            const auto w = format.width(), h = format.height();
+            gstex::decode_tex0(space, format, &clut, alpha, 0, 0, w, h, staging_.data.get(), w);
+            stagedTexture_ = &tex;
+        }
+        const uint32_t empty = indexed ? clut.lookup(format.psm, format.csa, 0, alpha)
+                                       : gstex::expand_direct(format.psm, 0, alpha);
+        tex.hash = replacements_.observe(format, r, staging_.data.get(), *mask, isolated, empty);
+        tex.region = r;
+        tex.observed = true;
+    }
+    if (tex.hash) {
+        if (const GLuint replacement = replacements_.lookup(*tex.hash)) {
+            binding.id = replacement;
+            binding.replacement = r;
+        }
+    }
 }
 
 bool GlesSpriteExecutor::draw(const pglr::CmdPrim &cmd)
@@ -1096,8 +1345,11 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
     const bool projected = vu1 || immediate;
     const bool validType = model ? triangle : strip ? type == gs::PrimType::TriStrip : tri16
         ? type == gs::PrimType::Triangle : immediate || type == gs::PrimType::Sprite;
-    if (!validType || (state.fog && !projected) || (state.inexact & ~shaderFlags)) {
-        pclog::write("GLES: unsupported GS state PRIM 0x%x, flags 0x%x", bits, state.inexact & ~shaderFlags);
+    // Like the desktop renderer, rasterize AA1 geometry without GS coverage alpha.
+    // Rejecting it would discard the whole frame (the Arcade car chooser uses it).
+    const uint16_t unsupported = state.inexact & ~(shaderFlags | gs::INEXACT_AA1);
+    if (!validType || (state.fog && !projected) || unsupported) {
+        pclog::write("GLES: unsupported GS state PRIM 0x%x, flags 0x%x", bits, unsupported);
         return false;
     }
     const auto reg = gs::decodeFrame(r.reg[gs::REG_FRAME]);
@@ -1108,10 +1360,32 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
     Frame &frame = it->second;
     if (!frame.declared || reg.psm != frame.psm)
         return false;
+    const bool environment = model && environment_pass(model->command.part.lightProg);
+    const int reflectionLimit = environment && frame.width >= 512 ? reflectionLimit_ : 0;
+    // Even with reflections off, retain the map's identity if the game
+    // binds it, so its clear and blur can stay at GS size next frame.
+    if (reflectionLimit > std::max(frame.width, frame.height)) {
+        if (state.prim.tme) {
+            const auto format = gstex::Tex0::decode(r.reg[gs::REG_TEX0]);
+            if (const auto *source = color_source(format))
+                note_environment_source(format.tbp0, *source);
+        }
+        return true;
+    }
     if (gstex::psm_depth(frame.psm))
         return !projected && copy_depth(frame, frameBlock, state, r, vertices, count);
+    if (state.scanmask >= 2 && frame.width <= 64)
+        use_gs_resolution(frame); // The wheel effect composites individual GS rows.
     if (!prepare(frame))
         return false;
+    if (section_ == PGLR_SEC_SCENE && frame.width == 640 && frame.height == 448 && frame.psm == gs::PSMCT32) {
+        const Extent size{frame.target.width(), frame.target.height()};
+        if (size.width != loggedScene_.width || size.height != loggedScene_.height) {
+            loggedScene_ = size;
+            pclog::write("GLES: race scene target %dx%d (GS %dx%d, RenderScale %d%%)",
+                         size.width, size.height, frame.width, frame.height, renderScale_);
+        }
+    }
     // The game disables testing as ALWAYS + no Z writes, but keeps TEST.ZTE
     // set. Such draws must not resize or bind the shared scene depth buffer.
     const bool needsDepth = state.depthTest && (state.depthFunc != gs::Compare::Always || state.depthWrite);
@@ -1144,36 +1418,40 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
             input.sourceH = source.height;
             if (&source == zbuffer) {
                 const GlesRenderTarget::Rect area{0, 0, source.target.width(), source.target.height()};
-                if (!depthFeedback_.resize(area.right, area.top))
+                if (!resize_target(depthFeedback_, area.right, area.top))
                     return false;
                 glDisable(GL_SCISSOR_TEST);
                 source.target.blit(depthFeedback_.framebuffer(), area, area, GL_NEAREST);
                 input.id = depthFeedback_.depthTexture();
             }
-        } else if (!uses_source(format.encode()) && !gstex::psm_indexed(format.psm)) {
-            const auto found = targets_.find(format.tbp0);
-            if (found != targets_.end() && found->second.declared && !gstex::psm_depth(found->second.psm)) {
-                auto &source = found->second;
-                if (!prepare(source))
+        } else if (auto *source = color_source(format)) {
+            if (environment) {
+                note_environment_source(format.tbp0, *source);
+                // A self-read keeps its attachment sizes for this draw.
+                if (source != &frame)
+                    set_environment_size(format.tbp0, *source);
+            }
+            if (!prepare(*source))
+                return false;
+            input.id = source->target.colorTexture();
+            input.sourceW = source->width;
+            input.sourceH = source->height;
+            if (source == &frame) {
+                if (!snapshot(*source))
                     return false;
-                input.id = source.target.colorTexture();
-                input.sourceW = source.width;
-                input.sourceH = source.height;
-                if (&source == &frame) {
-                    if (!snapshot(source))
-                        return false;
-                    input.id = feedback_.colorTexture();
-                }
+                input.id = feedback_.colorTexture();
             }
         }
         if (!input.id)
-            input.id = texture(format, r.gen[gs::GEN_TEXA], r.gen[gs::GEN_TEXCLUT]);
+            texture(input, format, r.gen[gs::GEN_TEXA], r.gen[gs::GEN_TEXCLUT]);
         if (!input.id)
             return false;
         input.psm = format.psm;
         input.texa = gstex::Texa::decode(r.gen[gs::GEN_TEXA]);
         input.texW = format.width();
         input.texH = format.height();
+        if (vu1 && !state.prim.fst && !input.sourceW)
+            input.anisotropy = anisotropy_;
         sampling = &input;
         texW = format.width();
         texH = format.height();
@@ -1236,6 +1514,8 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
         const float sz = 2.0f * prim::depthOf(1, view.zPsm);
         const auto light = model ? *lighting(model->command.part.lightProg) : Lighting{Light::Unlit};
         const auto format = model ? gt3vif::modeFormat(model->mesh.mode) : gt3vif::FMT_FLOAT;
+        ProjectedBounds reflectionBounds;
+        bool checkReflection = reflectionLimit > 0;
         for (int i = 0; i < count; ++i) {
             auto &v = projected_[i];
             float p[3];
@@ -1262,6 +1542,8 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
             const float bias = model ? float(model->overlay) : 0;
             v.xyzw[2] = (gsZ * vu.viewScale[2] + w * (vu.viewCenter[2] + bias)) * sz - w;
             v.xyzw[3] = w;
+            if (checkReflection)
+                checkReflection = reflectionBounds.include(v);
             v.fog = state.fog && w != 0
                 ? std::clamp(vu.viewCenter[3] + vu.viewScale[3] * std::min(w, vu.limits[3]) / w, 0.0f, 255.0f)
                 : 255.0f;
@@ -1274,6 +1556,18 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
                 v.st[1] = tri16->st ? tri16->st[2 * i + 1] * (texH * (1.0f / 4096.0f)) : 0;
                 v.rgba = tri16->rgba ? tri16->rgba[i] : 0x80808080;
             }
+        }
+        // If a vertex crosses the eye, keep the pass; the rasterizer clips it.
+        if (checkReflection) {
+            const auto &area = reflectionBounds;
+            const float x0 = bounds.x0, x1 = std::min(frame.width, bounds.x1 + 1);
+            const float y0 = bounds.y0, y1 = std::min(frame.height, bounds.y1 + 1);
+            const float w = std::min(x1, area.pixel(area.right, frame.width)) -
+                            std::max(x0, area.pixel(area.left, frame.width));
+            const float h = std::min(y1, area.pixel(-area.bottom, frame.height)) -
+                            std::max(y0, area.pixel(-area.top, frame.height));
+            if (w < reflectionLimit && h < reflectionLimit)
+                return true;
         }
         if (program) {
             glEnable(GL_CULL_FACE);
@@ -1319,18 +1613,20 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
                         render(first + i, primitiveSize, nullptr);
                         continue;
                     }
-                    float x0 = right, x1 = left, y0 = glTop, y1 = glBottom;
+                    ProjectedBounds area;
+                    bool valid = true;
                     for (int j = 0; j != primitiveSize; ++j) {
                         const auto &v = projected_[indices ? indices[first + i + j] : first + i + j];
-                        if (!(v.xyzw[3] > 0) || !std::isfinite(v.xyzw[0]) || !std::isfinite(v.xyzw[1])) {
-                            x0 = left; x1 = right; y0 = glBottom; y1 = glTop;
+                        if (!area.include(v)) {
+                            valid = false;
                             break;
                         }
-                        const float x = (v.xyzw[0] / v.xyzw[3] + 1) * (0.5f * frame.target.width());
-                        const float y = (v.xyzw[1] / v.xyzw[3] + 1) * (0.5f * height);
-                        x0 = std::min(x0, x); x1 = std::max(x1, x);
-                        y0 = std::min(y0, y); y1 = std::max(y1, y);
                     }
+                    const int width = frame.target.width();
+                    float x0 = valid ? area.pixel(area.left, width) : left;
+                    float x1 = valid ? area.pixel(area.right, width) : right;
+                    float y0 = valid ? area.pixel(area.bottom, height) : glBottom;
+                    float y1 = valid ? area.pixel(area.top, height) : glTop;
                     if (thinLine) {
                         --x0; ++x1; --y0; ++y1;
                     }
@@ -1388,19 +1684,8 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
     return true;
 }
 
-bool GlesSpriteExecutor::blit(uint32_t frameBlock, GLuint destination, GlesRenderTarget::Rect source,
-                              GlesRenderTarget::Rect output, GLenum filter) const
-{
-    const auto it = targets_.find(frameBlock);
-    if (it == targets_.end() || it->second.needsClear || destination == it->second.target.framebuffer())
-        return false;
-    glDisable(GL_SCISSOR_TEST);
-    it->second.target.blit(destination, source, output, filter);
-    return glGetError() == GL_NO_ERROR;
-}
-
 bool GlesSpriteExecutor::blit_display(uint32_t frameBlock, uint32_t psm, int x, int y, int w, int h,
-                                     GlesRenderTarget::Rect output) const
+                                     GlesRenderTarget::Rect output, GlesRenderTarget::Rect &source)
 {
     const auto it = targets_.find(frameBlock);
     if (it == targets_.end())
@@ -1409,7 +1694,22 @@ bool GlesSpriteExecutor::blit_display(uint32_t frameBlock, uint32_t psm, int x, 
     if (frame.needsClear || frame.psm != psm || x < 0 || y < 0 || w <= 0 || h <= 0 ||
         x > frame.width || y > frame.height || w > frame.width - x || h > frame.height - y)
         return false;
-    const auto sx = [&frame](int n) { return n * frame.target.width() / frame.width; };
-    const auto sy = [&frame](int n) { return (frame.height - n) * frame.target.height() / frame.height; };
-    return blit(frameBlock, 0, {sx(x), sy(y + h), sx(x + w), sy(y)}, output, GL_LINEAR);
+    const auto sx = [&frame](int n) { return int(std::lround(double(n) * frame.target.width() / frame.width)); };
+    const auto sy = [&frame](int n) {
+        return int(std::lround(double(frame.height - n) * frame.target.height() / frame.height));
+    };
+    const int left = std::min(sx(x), frame.target.width() - 1);
+    const int bottom = std::min(sy(y + h), frame.target.height() - 1);
+    source = {left, bottom, std::max(left + 1, sx(x + w)), std::max(bottom + 1, sy(y))};
+    if (source.right - source.left > output.right - output.left || source.top - source.bottom > output.top - output.bottom) {
+        // A single bilinear blit skips texels when downsampling beyond 2:1.
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (!sprites_.copy_color(frame.target.colorTexture(), frame.target.width(), frame.target.height(),
+                                 source, output, GlesSprites::ColorFilter::Area))
+            return false;
+    } else {
+        glDisable(GL_SCISSOR_TEST);
+        frame.target.blit(0, source, output, GL_LINEAR);
+    }
+    return glGetError() == GL_NO_ERROR;
 }

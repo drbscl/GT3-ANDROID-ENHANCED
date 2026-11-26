@@ -39,10 +39,16 @@ public:
     Reader(const Reader &) = delete;
     Reader &operator=(const Reader &) = delete;
 
+#ifdef _WIN32
     /* Opens `path` read-only; false with a message in `error' (the file is
      * not a CHD libchdr reads, needs a parent, or holds no disc image this
      * finds 2048-byte sectors in). */
     bool open(const std::wstring &path, std::wstring *error);
+#else
+    /* Reads a seekable, non-owning descriptor of known size. The caller
+     * keeps it open for the life of the Reader. */
+    bool open_fd(int fd, uint64_t size, std::wstring *error);
+#endif
     void close();
     bool is_open() const { return impl_ != nullptr; }
 
@@ -55,6 +61,7 @@ public:
 
 private:
     struct Impl;
+    bool open_file(std::wstring *error);
     Impl *impl_ = nullptr;
 };
 

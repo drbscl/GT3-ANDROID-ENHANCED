@@ -2,9 +2,10 @@
 
 #include <GLES3/gl3.h>
 #include "engine/pgl/native/pgl_commands.h"
-#include "engine/pgl/native/gs_tex_format.h"
+#include "engine/pgl/native/gs_tex_decode.h"
 #include "engine/pgl/native/pgl_state_prim.h"
 #include "engine/pgl/native/pgl_state_gs.h"
+#include "gles_render_target.h"
 
 // GS sprite pairs and projected triangles. The caller owns depth, scissor
 // and the framebuffer, and keeps this object's context current.
@@ -35,6 +36,8 @@ public:
         int texW = 0, texH = 0;        // full TEX0 size for target wrap modes
         unsigned psm = 0;
         gstex::Texa texa{};
+        gstex::Rect replacement{}; // logical texel rectangle represented by the replacement image
+        int anisotropy = 1;       // Shader tap limit; only eligible 3D color textures set this.
     };
     struct Alpha {
         pgl::gs::AlphaGate gate = pgl::gs::AlphaGate::None;
@@ -70,6 +73,9 @@ public:
     bool color_correct(GLuint source, int width, int height, const pglr::CmdPfxColor &cmd);
     bool antialias(GLuint source);
     bool flare_result(GLuint source, const PglrFlareQuery &query, int sourceHeight, const float *wx, const float *wy);
+    enum class ColorFilter { Point, Linear, Area };
+    bool copy_color(GLuint source, int sourceW, int sourceH, GlesRenderTarget::Rect input,
+                    GlesRenderTarget::Rect output, ColorFilter filter);
 
 private:
     bool begin_effect(GLuint source, int effect);
@@ -84,11 +90,13 @@ private:
     GLint pixelCenter_ = -1, textureMode_ = -1, clampU_ = -1, clampV_ = -1;
     GLint depthScale_ = -1, alphaTest_ = -1;
     GLint targetShape_ = -1, targetFormat_ = -1, frame16_ = -1;
+    GLint replacementRegion_ = -1;
     GLint scanmask_ = -1;
     GLint blendEquation_ = -1, blendFactor_ = -1, destinationOrigin_ = -1;
     GLint destinationTest_ = -1, destinationMask_ = -1;
     GLint projected_ = -1, gouraud_ = -1, fogColor_ = -1;
     GLuint effect_ = 0, curve_ = 0;
     GLint effectMode_ = -1, effectSize_ = -1, effectMatrix_ = -1, effectBox_ = -1, effectFlare_ = -1;
+    GLint effectOrigin_ = -1;
     GLint effectWeightsX_ = -1, effectWeightsY_ = -1;
 };

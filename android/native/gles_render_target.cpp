@@ -2,6 +2,8 @@
 
 #include "platform/log.h"
 
+#include <utility>
+
 GlesRenderTarget::~GlesRenderTarget()
 {
     release();
@@ -9,9 +11,12 @@ GlesRenderTarget::~GlesRenderTarget()
 
 void GlesRenderTarget::release()
 {
-    glDeleteFramebuffers(1, &framebuffer_);
-    glDeleteTextures(1, &depth_);
-    glDeleteTextures(1, &color_);
+    if (framebuffer_)
+        glDeleteFramebuffers(1, &framebuffer_);
+    if (depth_)
+        glDeleteTextures(1, &depth_);
+    if (color_)
+        glDeleteTextures(1, &color_);
     framebuffer_ = depth_ = color_ = attachedDepth_ = 0;
     width_ = height_ = 0;
 }
@@ -69,6 +74,17 @@ bool GlesRenderTarget::resize(GLsizei width, GLsizei height)
     return false;
 }
 
+void GlesRenderTarget::swap(GlesRenderTarget &other)
+{
+    std::swap(format_, other.format_);
+    std::swap(framebuffer_, other.framebuffer_);
+    std::swap(color_, other.color_);
+    std::swap(depth_, other.depth_);
+    std::swap(attachedDepth_, other.attachedDepth_);
+    std::swap(width_, other.width_);
+    std::swap(height_, other.height_);
+}
+
 void GlesRenderTarget::bind() const
 {
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
@@ -82,6 +98,12 @@ void GlesRenderTarget::bind_depth(GLuint depth)
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depth, 0);
         attachedDepth_ = depth;
     }
+}
+
+void GlesRenderTarget::detach_shared_depth()
+{
+    if (attachedDepth_ != depth_)
+        bind_depth(depth_);
 }
 
 void GlesRenderTarget::detach_depth(GLuint depth)

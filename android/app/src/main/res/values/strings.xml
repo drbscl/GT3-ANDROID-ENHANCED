@@ -3,8 +3,8 @@
     <string name="launcher_title">Gran Turismo 3</string>
     <string name="launcher_subtitle">A-Spec · Enhanced</string>
     <string name="disc_title">Game disc</string>
-    <string name="choose_iso">Choose ISO</string>
-    <string name="no_iso">Choose your Gran Turismo 3 A-Spec ISO. The image is read in place.</string>
+    <string name="choose_iso">Choose ISO or CHD</string>
+    <string name="no_iso">Choose your Gran Turismo 3 A-Spec ISO or CHD. The image is read in place.</string>
     <string name="reading_iso">Checking disc…</string>
     <string name="disc_ready">GT3.VOL indexed · %1$d game files</string>
     <string name="disc_error">Could not read the disc: %1$s</string>

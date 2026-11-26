@@ -690,6 +690,7 @@ constexpr int kReplayDepthOfFieldCount = 3;
 ReplayDepthOfField replay_depth_of_field();
 void set_replay_depth_of_field(ReplayDepthOfField d);
 
+#ifndef __ANDROID__
 /* [Audio]: read by the audio thread, changed in the game (the settings
  * menu: the output restarts) and written to gt3pc.ini at once.  Output:
  * auto | ks | wasapi; PC (2026-11-15, user request) wasapi by default (was
@@ -699,11 +700,18 @@ constexpr int kAudioOutputCount = 3;
 AudioOutput audio_output();
 void set_audio_output(AudioOutput out);
 const char *audio_output_name(AudioOutput out);     /* the ini value */
-/* [Audio] Buffer: the output period in ms (kept to 0.1 ms). */
-constexpr double kAudioBufferMin = 1.0, kAudioBufferMax = 20.0;
+#endif
+/* [Audio] Buffer: the output period in ms (kept to 0.1 ms). Android uses
+ * two OpenSL ES buffers of this length, configured at game startup. */
+#ifdef __ANDROID__
+constexpr double kAudioBufferMin = 4.0, kAudioBufferDefault = 5.3;
+#else
+constexpr double kAudioBufferMin = 1.0, kAudioBufferDefault = 2.0;
+#endif
+constexpr double kAudioBufferMax = 20.0;
 double audio_buffer_ms();
 void set_audio_buffer_ms(double ms);
-/* Bumped by each [Audio] change (the audio thread restarts the output). */
+/* Bumped by each [Audio] output change (desktop restarts the output). */
 int audio_generation();
 /* [Audio] MenuBgm, RaceBgm, ReplayBgm, MenuSe, RaceSe, ReplaySe: the
  * volumes of the music and of the sound effects in the menus, the races and

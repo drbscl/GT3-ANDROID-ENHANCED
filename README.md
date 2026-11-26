@@ -6,8 +6,8 @@ A native Android port of Gran Turismo 3: A-Spec based on [GT3 PC Enhanced](https
 
 1. On a device with **Android 7.0 or later**, download a signed APK from the [release page](https://github.com/drbscl/GT3-ANDROID-ENHANCED/releases). Choose **`app-arm64-v8a-release.apk`** for most phones, tablets, and handhelds. Use `app-armeabi-v7a-release.apk` only if your device needs a 32-bit ARM build.
 2. Open the APK to install it. If Android blocks the install, allow installs from the app that opened the APK (for example, your browser or file manager).
-3. Copy your own Gran Turismo 3 **ISO** to local storage, such as **Downloads**. Open **GT3 Android Enhanced**, tap **Choose ISO**, select the file, and wait for the launcher to finish indexing it. The app reads the ISO in place; leave it where you selected it.
-4. Leave **Game language** on Automatic to use the disc default, or pick one of the available languages. Enable **Skip intro movie** if you want, then tap **Play**.
+3. Copy your own Gran Turismo 3 **ISO or CHD** to local storage, such as **Downloads**. Open **GT3 Android Enhanced**, tap **Choose ISO or CHD**, and wait for indexing. The app reads the image in place; leave it where you selected it. **Disc library** keeps previously selected images available.
+4. Leave **Game language** on Automatic to use the disc default, or pick one of the available languages. Enable **Skip intro movie** if you want, then tap **Play**. Release `v1.0.3.1` and earlier support ISO only and use older launcher labels.
 
 Use the on-screen controls or pair a controller in Android settings. Controller input hides the touch controls in-game; tapping the screen shows them again. You can also navigate the launcher with the D-pad and the controller's south button.
 
@@ -15,9 +15,13 @@ Use the on-screen controls or pair a controller in Android settings. Controller 
 
 ## Launcher and settings
 
-| Launcher with an indexed ISO | Game language picker |
+Open **Settings** for display, graphics, race size, audio, gameplay, and controller options. Android uses the device's fullscreen output at all times. **Display → Resolution Scale** changes the internal render size and defaults to **100%** of the game picture. Reduce it to trade picture detail for performance. Settings apply the next time you start the game.
+
+The launcher also manages virtual memory cards, mods, texture packs, and per-disc soundtracks. See the [launcher parity inventory](android/launcher-parity.md) for Android equivalents and platform limits.
+
+| Launcher with an indexed ISO | Display settings |
 | --- | --- |
-| ![Android launcher showing the selected ISO, Skip intro movie, and Play](android/screenshots/launcher.png) | ![Android launcher game language picker showing Automatic and the languages on the PAL disc](android/screenshots/launcher-settings.png) |
+| ![Android launcher showing the selected disc, settings, and Play](android/screenshots/launcher.png) | ![Display settings showing 100% internal resolution scale on a 1080p display](android/screenshots/launcher-settings.png) |
 
 ## Updates and building from source
 

@@ -5,6 +5,7 @@ plugins {
 def packageGame = providers.gradleProperty('gt3PackageGame').map { it.toBoolean() }.orElse(true).get()
 def splitAbis = providers.gradleProperty('gt3SplitApks').map { it.toBoolean() }.orElse(false).get()
 def gameAbis = ['arm64-v8a', 'armeabi-v7a']
+def cmakeVersion = '3.31.6'
 
 android {
     namespace 'org.gt3enhanced.android'
@@ -42,7 +43,7 @@ android {
 
     externalNativeBuild.cmake {
         path 'src/main/cpp/CMakeLists.txt'
-        version '3.31.6'
+        version cmakeVersion
     }
 
     compileOptions {
@@ -54,6 +55,7 @@ android {
 def launcherAssets = layout.buildDirectory.dir('generated/launcherAssets')
 def copyLauncherArt = tasks.register('copyLauncherArt', Sync) {
     from(rootProject.file('../launcher_bg.png'))
+    from(rootProject.file('../mod.png'))
     from(rootProject.file('../lang')) {
         include '*.po'
         into 'lang'
@@ -62,3 +64,24 @@ def copyLauncherArt = tasks.register('copyLauncherArt', Sync) {
 }
 android.sourceSets.main.assets.srcDir(launcherAssets)
 tasks.named('preBuild') { dependsOn(copyLauncherArt) }
+
+def chdAssets = layout.buildDirectory.dir('generated/chdAssets')
+def sdkDirectory = androidComponents.sdkComponents.sdkDirectory
+def gt3Root = rootProject.file('..')
+def chdBuildScript = new File(gt3Root, 'cmake/chd.cmake')
+def generateChdLicences = tasks.register('generateChdLicences', Exec) {
+    inputs.files(chdBuildScript, new File(gt3Root, 'cmake/licences_copy.cmake'))
+    outputs.dir(chdAssets)
+    doFirst {
+        def output = chdAssets.get().asFile
+        output.mkdirs()
+        def cmakeBin = sdkDirectory.get().dir("cmake/${cmakeVersion}/bin").asFile
+        def cmake = new File(cmakeBin, 'cmake')
+        if (!cmake.isFile()) cmake = new File(cmakeBin, 'cmake.exe')
+        workingDir(output)
+        commandLine(cmake, "-DGT3PC_ROOT=${gt3Root}", "-DGT3PC_CHD_LICENCE_OUT=${new File(output, 'licences')}",
+                    '-P', chdBuildScript)
+    }
+}
+android.sourceSets.main.assets.srcDir(chdAssets)
+tasks.named('preBuild') { dependsOn(generateChdLicences) }

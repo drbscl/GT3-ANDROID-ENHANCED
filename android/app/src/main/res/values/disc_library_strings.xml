@@ -1,0 +1,18 @@
+<resources>
+    <string name="disc_library_title">Disc library</string>
+    <string name="disc_library_add">Add ISO or CHD…</string>
+    <string name="disc_library_select">Select disc image</string>
+    <string name="disc_library_retry">Check disc again</string>
+    <string name="disc_library_relink">Relink disc image…</string>
+    <string name="disc_library_remove">Remove disc</string>
+    <string name="disc_library_remove_prompt">Remove %1$s from the library?</string>
+    <string name="disc_library_keep">Keep disc</string>
+    <string name="disc_library_back">Back to disc library</string>
+    <string name="disc_library_close">Close</string>
+    <string name="disc_library_unnamed">Unnamed disc</string>
+    <string name="disc_library_current">Selected disc</string>
+    <string name="disc_library_unavailable">Unavailable · Relink disc image</string>
+    <string name="disc_library_language">Disc language: %1$s</string>
+    <string name="disc_library_row">%1$s\n%2$s</string>
+    <string name="disc_library_save_error">Could not save the disc library or keep access to the disc image.</string>
+</resources>

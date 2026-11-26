@@ -1,14 +1,18 @@
 # GT3 Enhanced on Android
 
-The Android project builds a launcher that opens a user-selected GT3 ISO with Android's system file picker and indexes `GT3.VOL` through the fork's existing native disc reader. The URI grant survives an app restart. Disc data is read in place; the app does not request broad storage access or extract the disc. The selected file must be readable by position, so use a local ISO if your document provider only streams files. A D-pad and the controller's south button can open the picker.
+The Android launcher opens user-selected GT3 ISO and CHD images through Android's system file picker and indexes `GT3.VOL` with the fork's native readers. The disc library retains document grants between restarts and lets you relink moved or unavailable images. The app reads the image in place, without extracting it or requesting broad storage access. Choose a local file if the document provider cannot seek. A D-pad and the controller's south button can operate the launcher.
 
 After indexing a disc, **Game language** offers the languages present in its menu assets. Automatic uses the disc's default. The launcher saves the choice and passes it to the shared runtime language resolver. On the ARM64 emulator, the PAL ISO defaulted to English (UK); French was selectable by touch and D-pad/A and survived an app restart.
 
 **Skip intro movie** is off by default and can be toggled by touch or D-pad/A. The launcher saves it and passes it to the native startup entry. It skips only the movie after the memory-card warning; attract-mode playback is unchanged.
 
-Once indexing finishes, select **Play**. The launcher hands the ISO to the original game runtime; it does not launch the Windows executable or a PS2 emulator.
+Once indexing finishes, select **Play**. The launcher hands the disc image to the original game runtime; it does not launch the Windows executable or a PS2 emulator.
 
-The in-game overlay follows [ARMSX2’s landscape touch layout](https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/touch/TouchControls.kt): stacked shoulders, a D-pad and face-button diamond, and both analog sticks. Face and shoulder presses follow your thumb as it slides between or across buttons. Stick-clicks and emulator-only controls are not shown; physical controller bindings are unchanged. Using a controller hides the overlay; touching the screen or disconnecting the active controller restores it.
+The in-game overlay follows [ARMSX2’s landscape touch layout](https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/touch/TouchControls.kt): stacked shoulders, a D-pad and face-button diamond, and both analog sticks. Face and shoulder presses follow your thumb as it slides between or across buttons. Stick-clicks and emulator-only controls are not shown. Using a controller hides the overlay; touching the screen or disconnecting the active controller restores it.
+
+**Settings → Display** uses the device's fullscreen surface, with no output resolution picker. Resolution Scale ranges from 10% to 400% in 5% steps and defaults to 100% of the displayed game picture. A 16:9 race shown on a 1920×1080 surface renders at 1920×1080 at 100%, or 960×540 at 50%, within the device's GLES limits. The launcher shows an estimate; the game log records actual race buffer and output sizes. Frame cap, VSync, same-resolution refresh requests, the game clock, and menu and movie aspect ratios are separate controls.
+
+**Settings → Race** sets the total grid size for eligible races (6–32 cars). Enable **Override Smaller Grids** to affect events that normally have two to five cars. Solo events are unchanged. For other settings and manager workflows, see the [launcher parity inventory](launcher-parity.md).
 
 ## Build and install
 

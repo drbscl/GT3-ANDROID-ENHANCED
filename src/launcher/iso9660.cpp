@@ -17,10 +17,10 @@
  * big-endian half, and the PS2's own driver reads only the little-endian
  * half too. */
 #include "iso9660.h"
+#include "chd_image.h"
 #include "disc_diagnostics.h"
 
 #ifdef _WIN32
-#include "chd_image.h"
 #include "util.h"
 #include <windows.h>
 #else
@@ -129,12 +129,12 @@ Image::~Image() { close(); }
 
 void Image::close()
 {
+    delete chd_;
+    chd_ = nullptr;
 #ifdef _WIN32
     if (handle_)
         CloseHandle(handle_);
     handle_ = nullptr;
-    delete chd_;                                /* PC (2026-11-23) */
-    chd_ = nullptr;
 #else
     if (fd_ != -1)
         ::close(fd_);
@@ -155,9 +155,9 @@ std::string Image::container() const
 
 bool Image::read_raw(uint64_t offset, void *buf, uint32_t size, std::wstring *error) const
 {
-#ifdef _WIN32
-    if (chd_ != nullptr)                        /* PC (2026-11-23): a CHD's image */
+    if (chd_ != nullptr)
         return chd_->read(offset, buf, size, error);
+#ifdef _WIN32
     /* A positioned read on a synchronous handle: the OVERLAPPED only carries
      * the offset, so several threads may read the same Image. */
 #else
@@ -271,11 +271,26 @@ bool Image::open_fd(int fd, std::wstring *error)
     }
     if (!S_ISREG(st.st_mode) || st.st_size < 0) {
         if (error)
-            *error = L"select an ISO file from a provider that supports random access";
+            *error = L"select an ISO or CHD file from a provider that supports random access";
         close();
         return false;
     }
     image_size_ = static_cast<uint64_t>(st.st_size);
+    uint8_t head[8];
+    if (image_size_ >= sizeof(head)) {
+        if (!read_raw(0, head, sizeof(head), error)) {
+            close();
+            return false;
+        }
+        if (chd_image::is_chd(head, sizeof(head))) {
+            chd_ = new chd_image::Reader;
+            if (!chd_->open_fd(fd_, image_size_, error)) {
+                close();
+                return false;
+            }
+            image_size_ = chd_->size();
+        }
+    }
     return read_descriptor(error);
 }
 #endif

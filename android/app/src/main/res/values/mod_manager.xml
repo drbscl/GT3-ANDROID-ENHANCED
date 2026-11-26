@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mods_title">Mods</string>
+    <string name="mods_summary">Installed: %1$d · Enabled: %2$d</string>
+    <string name="mods_priority">Mods higher in the list take priority. To import a mod, choose the folder that directly contains its game folders (such as cars, courses, or menu). Your source folder is not changed.</string>
+    <string name="mods_import">Import mod folder…</string>
+    <string name="mods_export">Export a mod template…</string>
+    <string name="mods_template_needs_disc">Select a readable game disc to export its folder layout as a mod template.</string>
+    <string name="mods_list_entry">%1$s · %2$s</string>
+    <string name="mods_enabled">Enabled</string>
+    <string name="mods_move_up">Move up</string>
+    <string name="mods_move_down">Move down</string>
+    <string name="mods_remove">Remove mod</string>
+    <string name="mods_remove_confirm">Remove the app’s copy of “%1$s”? The original folder will not be changed.</string>
+    <string name="mods_removed">Mod removed.</string>
+    <string name="mods_by">By %1$s</string>
+    <string name="mods_artwork">Mod artwork</string>
+    <string name="mods_missing">Missing</string>
+    <string name="mods_missing_detail">The app’s copy of this mod is missing. Remove it from the list and import the source folder again.</string>
+    <plurals name="mods_file_count">
+        <item quantity="one">%d game file</item>
+        <item quantity="other">%d game files</item>
+    </plurals>
+    <string name="mods_working">Working with mod files…</string>
+    <string name="mods_imported">Mod imported.</string>
+    <string name="mods_exported">Template exported. Unzip it, add your files, and edit mod.txt and mod.png to describe your mod.</string>
+    <string name="mods_template_metadata" translatable="false">"Title: Mod name\nAuthor: Author\nDescription: Describe the mod here.\n"</string>
+    <string name="mods_error">Mods: %1$s</string>
+    <string name="mods_save_error">Could not save the mod order.</string>
+    <string name="mods_delete_error">Removed from the list, but some files could not be deleted from app storage.</string>
+    <string name="mods_storage_error">Could not create the private mod folder.</string>
+    <string name="mods_invalid_tree">This folder has an invalid path, directory cycle, or too many nested folders.</string>
+    <string name="mods_duplicate_name">The folder has two files or directories named “%1$s” that differ only in letter case.</string>
+    <string name="mods_limit">The mod list is full.</string>
+</resources>

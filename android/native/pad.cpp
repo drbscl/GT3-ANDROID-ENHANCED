@@ -1,4 +1,5 @@
 #include "pad.h"
+#include "device_input.h"
 #include "libpad.h"
 #include "platform/debug_camera.h"
 #include "platform/pad_pc.h"
@@ -96,6 +97,8 @@ void take_taps()
 
 void camera(int port, bool wheel, bool skipX, bool skipY, float *x, float *y)
 {
+    if (android_input::camera(port, wheel, skipX, skipY, x, y))
+        return;
     const std::lock_guard lock(mutex);
     const auto *p = lookup(port);
     *x = *y = 0;

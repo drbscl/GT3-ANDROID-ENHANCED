@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="texture_packs_title">Texture packs</string>
+    <string name="texture_packs_replace">Use replacement textures</string>
+    <string name="texture_packs_precache">Pre-cache replacement textures</string>
+    <string name="texture_packs_dump_all">Dump game textures as PNG</string>
+    <string name="texture_packs_priority_info">The first enabled pack wins. Import a folder with DDS, PNG, or JPEG files named for the original texture’s 16-digit hash. Changes apply on the next game launch.</string>
+    <string name="texture_packs_empty">No texture packs installed.</string>
+    <string name="texture_packs_import">Import texture pack folder</string>
+    <string name="texture_packs_export">Export texture dumps as ZIP</string>
+    <string name="texture_packs_busy">Working with texture files…</string>
+    <string name="texture_packs_enable">Enable this pack</string>
+    <string name="texture_packs_up">Move up (higher priority)</string>
+    <string name="texture_packs_down">Move down (lower priority)</string>
+    <string name="texture_packs_remove">Remove pack</string>
+    <string name="texture_packs_missing">Pack folder unavailable</string>
+    <string name="texture_packs_authors">By %1$s</string>
+    <string name="texture_packs_imported">Texture pack imported</string>
+    <string name="texture_packs_exported">Texture dumps exported</string>
+    <string name="texture_packs_no_textures">No hash-named DDS, PNG, or JPEG files were found in this folder.</string>
+    <string name="texture_packs_import_failed">Could not import the texture pack.</string>
+    <string name="texture_packs_export_failed">Could not export the texture dumps.</string>
+    <string name="texture_packs_picker_failed">Could not open the Android file picker.</string>
+    <string name="texture_packs_save_failed">Could not save texture pack settings.</string>
+    <string name="texture_packs_cleanup_failed">Pack removed from the list, but some files could not be deleted.</string>
+    <plurals name="texture_packs_count">
+        <item quantity="one">%d texture</item>
+        <item quantity="other">%d textures</item>
+    </plurals>
+</resources>

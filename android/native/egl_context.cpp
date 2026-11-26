@@ -4,6 +4,8 @@
 
 #include <EGL/eglext.h>
 
+#include <algorithm>
+
 Gt3EglContext::~Gt3EglContext()
 {
     close();
@@ -33,7 +35,9 @@ bool Gt3EglContext::open()
     const EGLint contextAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
     const EGLint idleAttribs[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
     EGLint count = 0;
-    if (eglBindAPI(EGL_OPENGL_ES_API) && eglChooseConfig(display_, configAttribs, &config_, 1, &count) && count > 0) {
+    if (eglBindAPI(EGL_OPENGL_ES_API) && eglChooseConfig(display_, configAttribs, &config_, 1, &count) && count > 0 &&
+        eglGetConfigAttrib(display_, config_, EGL_MIN_SWAP_INTERVAL, &minSwapInterval_) &&
+        eglGetConfigAttrib(display_, config_, EGL_MAX_SWAP_INTERVAL, &maxSwapInterval_)) {
         context_ = eglCreateContext(display_, config_, EGL_NO_CONTEXT, contextAttribs);
         if (context_ != EGL_NO_CONTEXT) {
             offscreen_ = eglCreatePbufferSurface(display_, config_, idleAttribs);
@@ -97,8 +101,14 @@ bool Gt3EglContext::swap()
 
 bool Gt3EglContext::set_swap_interval(int frames)
 {
-    return surface_ != EGL_NO_SURFACE &&
-           (eglSwapInterval(display_, frames) || failed("set swap interval"));
+    if (surface_ == EGL_NO_SURFACE)
+        return false;
+    const EGLint interval = std::clamp<EGLint>(frames, minSwapInterval_, maxSwapInterval_);
+    if (!eglSwapInterval(display_, interval))
+        return failed("set swap interval");
+    pclog::write("EGL: swap interval requested %d, applied %d (config range %d..%d)",
+                 frames, interval, minSwapInterval_, maxSwapInterval_);
+    return true;
 }
 
 bool Gt3EglContext::surface_size(EGLint &width, EGLint &height) const

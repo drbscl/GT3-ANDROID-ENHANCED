@@ -7,6 +7,12 @@
 #if UINTPTR_MAX > UINT32_MAX
 #include "game/sound/sound_archive.h"
 #endif
+#ifdef __ANDROID__
+#include "soundtrack_android.h"
+#if UINTPTR_MAX <= UINT32_MAX
+#include "engine/sound/native/bgm_files.h"
+#endif
+#endif
 
 /* .sdata: the pointer first (written at its definition), then the
  * functions' short literals ("bgm/", "i_"). */
@@ -43,16 +49,55 @@ void ads_inf_relocate(AdsInf *inf)
 }
 #endif
 
+#ifdef __ANDROID__
+static AdsInf *android_ads_list_load()
+{
+    const auto image = android_soundtrack::playlist_image();
+    if (image.empty())
+        return nullptr;
+#if UINTPTR_MAX <= UINT32_MAX
+    spu2::AdsList parsed;
+    std::string error;
+    if (!spu2::ads_inf_read(image.data(), image.size(), &parsed, &error)) {
+        printf("soundtrack: %s; using the original music\n", error.c_str());
+        return nullptr;
+    }
+#endif
+    void *bytes = malloc(image.size());
+    if (!bytes)
+        return nullptr;
+    memcpy(bytes, image.data(), image.size());
+#if UINTPTR_MAX > UINT32_MAX
+    auto *inf = bgm_decode_ads(bytes, image.size(), [](size_t n) { return malloc(n); }, [](void *p) { free(p); });
+    if (!inf) {
+        free(bytes);
+        printf("soundtrack: playlist unreadable; using the original music\n");
+        return nullptr;
+    }
+#else
+    auto *inf = static_cast<AdsInf *>(bytes);
+#endif
+    android_soundtrack::use_race_order(android_soundtrack::ordered_playlist(image.data(), image.size()));
+    return inf;
+}
+#endif
+
 // FUNC 0x0022ABB0 ads_init
 void ads_init(void)
 {
     if (g_adsInf == NULL) {
+        AdsInf *inf = NULL;
+#ifdef __ANDROID__
+        inf = android_ads_list_load();
+#endif
 #if UINTPTR_MAX > UINT32_MAX
-        AdsInf *inf = bgm_load_ads_archive("bgm/ads.inf");
+        if (inf == NULL)
+            inf = bgm_load_ads_archive("bgm/ads.inf");
 #else
         /* PC: the plain-text list bgm/ads.txt when there is one, built in
          * ads.inf's layout (pc_bgm_list.h); else ads.inf */
-        AdsInf *inf = (AdsInf *)pc_ads_list_load();
+        if (inf == NULL)
+            inf = (AdsInf *)pc_ads_list_load();
         if (inf == NULL)
             inf = (AdsInf *)file_read_blocking("bgm/ads.inf", NULL, 0, 1, &vol_device_object);
         ads_inf_relocate(inf);

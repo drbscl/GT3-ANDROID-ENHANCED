@@ -32,8 +32,10 @@ struct File {
 using Reader = std::function<bool(uint64_t offset, void *buf, uint32_t size)>;
 
 /* Lists every file of a volume of `volume_size` bytes.  False with a
- * message when the table of contents is not a RoFS one or does not fit. */
-bool list_files(const Reader &read, uint64_t volume_size, std::vector<File> *files, std::wstring *error);
+ * message when the table of contents is not a RoFS one or does not fit.
+ * `toc_crc`, when supplied, identifies the raw table before inversion. */
+bool list_files(const Reader &read, uint64_t volume_size, std::vector<File> *files, std::wstring *error,
+                uint32_t *toc_crc = nullptr);
 
 /* ---- the unified structure (install.h) --------------------------------------
  * PC (2026-11-14): moved here from install.cpp, for the game too - it reads a

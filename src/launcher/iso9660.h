@@ -59,7 +59,7 @@ public:
      * CHD's "CHD v5, 4096-byte hunks (zstd, zlib, huff, flac)" - else "". */
     std::string container() const;
 #else
-    /* Opens an ISO from a seekable descriptor, including Android's document
+    /* Opens an ISO or CHD from a seekable descriptor, including Android document
      * provider descriptors. The reader owns a duplicate, not `fd`. */
     bool open_fd(int fd, std::wstring *error);
     bool is_open() const { return fd_ != -1; }
@@ -99,10 +99,10 @@ private:
 
 #ifdef _WIN32
     void *handle_ = nullptr;   /* Win32 file handle (a plain image) */
-    chd_image::Reader *chd_ = nullptr; /* PC (2026-11-23): the CHD it is read through instead */
 #else
     int fd_ = -1;
 #endif
+    chd_image::Reader *chd_ = nullptr; /* the CHD the image is read through instead */
     uint64_t image_size_ = 0;
     uint32_t volume_sectors_ = 0;
     std::string volume_id_;

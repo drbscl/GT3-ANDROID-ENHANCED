@@ -16,8 +16,10 @@ public:
     // Preserves both attachments when the size is unchanged. New storage
     // has undefined contents; the frame executor must clear as needed.
     bool resize(GLsizei width, GLsizei height);
+    void swap(GlesRenderTarget &other);
     void bind() const;
     void bind_depth(GLuint depth);
+    void detach_shared_depth();
     void detach_depth(GLuint depth);
 
     // Blits an in-bounds source rectangle to a framebuffer (0 for the
@@ -25,6 +27,7 @@ public:
     struct Rect { GLint left, bottom, right, top; };
     void blit(GLuint destination, Rect source, Rect output, GLenum filter) const;
 
+    Format format() const { return format_; }
     GLuint colorTexture() const { return color_; }
     GLuint depthTexture() const { return depth_; }
     GLuint framebuffer() const { return framebuffer_; }
