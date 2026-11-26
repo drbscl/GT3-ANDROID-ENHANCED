@@ -5,7 +5,7 @@
 #include "engine/io/file_missing.h"             /* PC: IO_PATH_MAX (ads_play's paths) */
 #include "game/app/pc_bgm_list.h"               /* PC: bgm/ads.txt, a file's other format */
 #if UINTPTR_MAX > UINT32_MAX
-#include "game/sound/bgm_archive.h"
+#include "game/sound/sound_archive.h"
 #endif
 
 /* .sdata: the pointer first (written at its definition), then the

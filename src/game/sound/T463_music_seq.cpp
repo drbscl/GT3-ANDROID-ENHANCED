@@ -5,7 +5,7 @@
 #include "game/app/pc_sound.h"              /* PC: the sound flush per game tick */
 #include "platform/settings.h"              /* PC: the player's menu music volume */
 #if UINTPTR_MAX > UINT32_MAX
-#include "game/sound/bgm_archive.h"
+#include "game/sound/sound_archive.h"
 #endif
 
 /* The data, in retail's order: initialised words are written where they are

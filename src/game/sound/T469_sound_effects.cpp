@@ -18,6 +18,9 @@
  * larger than GT3's. */
 #include "game/sound/gtsound_internal.h"
 #include "game/sound/T469_sound_effects.h"
+#if UINTPTR_MAX > UINT32_MAX
+#include "game/sound/sound_archive.h"
+#endif
 
 /* The enhanced engine: the Pod's bank file. */
 #define SE_POD_BANK_PATH        "sound/gt3pod.ins"
@@ -163,6 +166,7 @@ static int se_load_bank(GTSOUNDINSTRUMENT *bank, const char *path, int es, SeSpu
     return SOUND_BANK_OK;
 }
 
+#if UINTPTR_MAX <= UINT32_MAX
 // FUNC 0x0022C3A0 se_inf_relocate
 void se_inf_relocate(SeInf *inf)
 {
@@ -176,6 +180,7 @@ void se_inf_relocate(SeInf *inf)
     for (i = 0; i < count; i++)
         u104_reloc(inf->entry[i].name, delta);
 }
+#endif
 
 /* The enhanced engine (Lupo 2 L2 0x0023B820, cameras_sound.md S1): sound/
  * gt3pod.ins into bank SE_BANK_POD when the file exists (not waited for, as
@@ -266,8 +271,12 @@ void se_init(void)
     se_load_bank(&g_seBanks[2], "sound/gt3se02.ins", 0, &effects, &g_seHeaderBufs[2], 1);
     se_load_bank(&g_roadNoiseBank[0], "sound/rn_01.es", 1, &effects, &g_seHeaderBufs[SE_BANK_COUNT], 1);
     se_load_pod_bank(&effects);             /* the enhanced engine: Lupo 2's 4th bank */
+#if UINTPTR_MAX > UINT32_MAX
+    inf = sound_load_effects_archive("sound/se.inf");
+#else
     inf = (SeInf *)file_read_blocking("sound/se.inf", NULL, 0, 1, &vol_device_object);
     se_inf_relocate(inf);
+#endif
     g_seInf = inf;
     for (entry = 0; entry < inf->count; entry++) {
         const char *name = inf->entry[entry].name;
@@ -285,6 +294,9 @@ void se_init(void)
 void se_term(void)
 {
     if (g_seInf != NULL) {
+#if UINTPTR_MAX > UINT32_MAX
+        free(g_seInf->archive);
+#endif
         free(g_seInf);
         g_seInf = NULL;
     }

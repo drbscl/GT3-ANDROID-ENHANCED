@@ -113,7 +113,9 @@ enum {
     SE_PROGRAM_B = 2
 };
 
+#if UINTPTR_MAX <= UINT32_MAX
 void se_inf_relocate(struct SeInf *inf);        /* 0x0022C3A0 */
+#endif
 /* Loads the banks and se.inf (once). */
 void se_init(void);                             /* 0x0022C3E8 */
 void se_term(void);                             /* 0x0022C560 */

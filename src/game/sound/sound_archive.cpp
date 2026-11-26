@@ -4,7 +4,7 @@
 #include <new>
 #include <type_traits>
 
-#include "game/sound/bgm_archive.h"
+#include "game/sound/sound_archive.h"
 #include "game/sound/gtsound_internal.h"
 #include "libc.h"
 #include "platform/log.h"
@@ -130,14 +130,14 @@ template <bool Ads> Info<Ads> *decode(void *bytes, size_t size, void *(*alloc)(s
     return inf;
 }
 
-template <bool Ads> Info<Ads> *load(const char *path)
+template <class Decode> auto load(const char *path, Decode decode_file)
 {
     const int size = file_read_payload_size(path, 1);
     void *bytes = size > 0 ? file_read_blocking(path, nullptr, 0, 1, &vol_device_object) : nullptr;
-    auto *inf = decode<Ads>(bytes, size > 0 ? size : 0, [](size_t n) { return malloc(n); }, [](void *p) { free(p); });
+    auto *inf = decode_file(bytes, size > 0 ? size : 0, [](size_t n) { return malloc(n); }, [](void *p) { free(p); });
     if (!inf) {
         free(bytes);
-        pclog::fatal("Could not load required BGM archive '%s'", path);
+        pclog::fatal("Could not load required sound archive '%s'", path);
     }
     return inf;
 }
@@ -153,6 +153,39 @@ MusicInf *bgm_decode_music(void *bytes, size_t size, void *(*alloc)(size_t), voi
     return decode<false>(bytes, size, alloc, release);
 }
 
-AdsInf *bgm_load_ads_archive(const char *path) { return load<true>(path); }
-MusicInf *bgm_load_music_archive(const char *path) { return load<false>(path); }
+SeInf *sound_decode_effects(void *bytes, size_t size, void *(*alloc)(size_t), void (*release)(void *))
+{
+    const Archive a{static_cast<const u8 *>(bytes), size};
+    constexpr size_t header = 0x10;
+    constexpr size_t stride = 8;
+    if (!bytes || size < header || a.word(0) != 0x45535447 /* GTSE */ || a.word(4) != 1)
+        return nullptr;
+    const auto count = a.word(12);
+    const auto base = a.word(8);
+    if (!count || !a.array(header, count, stride))
+        return nullptr;
+    auto *mem = static_cast<u8 *>(alloc(sizeof(SeInf) + sizeof(SeInfEntry) * count));
+    if (!mem)
+        return nullptr;
+    auto *inf = new (mem) SeInf;
+    memcpy(inf->unk_00, bytes, 8);
+    inf->archive = bytes;
+    inf->count = count;
+    inf->entry = reinterpret_cast<SeInfEntry *>(mem + sizeof(SeInf));
+    for (u32 i = 0; i < count; ++i) {
+        const size_t offset = header + size_t(i) * stride;
+        const auto *name = a.string(a.word(offset) - base);
+        const auto code = a.word(offset + 4);
+        if (!name || SE_CODE_BANK(code) >= SE_BANK_COUNT) {
+            release(mem);
+            return nullptr;
+        }
+        new (inf->entry + i) SeInfEntry{name, code};
+    }
+    return inf;
+}
+
+AdsInf *bgm_load_ads_archive(const char *path) { return load(path, bgm_decode_ads); }
+MusicInf *bgm_load_music_archive(const char *path) { return load(path, bgm_decode_music); }
+SeInf *sound_load_effects_archive(const char *path) { return load(path, sound_decode_effects); }
 #endif

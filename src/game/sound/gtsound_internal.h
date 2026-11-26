@@ -235,9 +235,17 @@ struct SeInfEntry {
 };
 struct SeInf {
     u8         unk_00[8];                       /* 0x00 */
+#if UINTPTR_MAX > UINT32_MAX
+    void      *archive;                        /* owns strings */
+#else
     SeInf     *base;                            /* 0x08 the address it was built for */
+#endif
     u32        count;                           /* 0x0C */
+#if UINTPTR_MAX > UINT32_MAX
+    SeInfEntry *entry;
+#else
     SeInfEntry entry[1];                        /* 0x10 [count] */
+#endif
 };
 /* The sound effect table (.data of T469): effect id -> entry of se.inf. */
 struct SeName {
