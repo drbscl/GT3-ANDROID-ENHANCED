@@ -23,6 +23,20 @@ The debug APK includes the native launcher and game libraries for `arm64-v8a` an
 
 To produce separate installable APKs instead, run `gradle -p android -Pgt3SplitApks=true :app:assembleDebug`. The files in `android/app/build/outputs/apk/debug/` are `app-arm64-v8a-debug.apk` and `app-armeabi-v7a-debug.apk`.
 
+For a non-debug distribution build, run `gradle -p android -Pgt3SplitApks=true :app:assembleRelease`. Gradle puts the unsigned APKs in `android/app/build/outputs/apk/release/`. Sign the release APKs with Android SDK `apksigner` and verify them before publishing:
+
+```sh
+p=android/app/build/outputs/apk/release
+apksigner sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" \
+  --out "$p/app-arm64-v8a-release.apk" "$p/app-arm64-v8a-release-unsigned.apk"
+apksigner sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" \
+  --out "$p/app-armeabi-v7a-release.apk" "$p/app-armeabi-v7a-release-unsigned.apk"
+apksigner verify "$p/app-arm64-v8a-release.apk"
+apksigner verify "$p/app-armeabi-v7a-release.apk"
+```
+
+Keep the release key and its password outside the repository and back them up. Android requires the same signing key for updates. A release APK cannot update a debug-signed install in place; back up saves before uninstalling the debug build.
+
 ## Upstream integration and runtime work
 
 Keep the Windows entry point, launcher, renderer and build tree in place. Android owns its UI, JNI and platform implementations here; both platforms compile the same game, engine and disc-format sources where portable. Merge upstream source changes into their existing paths rather than keeping an Android copy of `src/game` or `src/engine`. The descriptor branch in `src/launcher/iso9660.*` and `src/platform/disc_image.*` is the shared storage interface; the Windows path and CHD reader remain the desktop route.
