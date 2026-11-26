@@ -1,8 +1,8 @@
 /* pc_course_pick.cpp - the course randomizer and the course forcer
  * (pc_course_pick.h).  No original: new PC code. */
 #include "game/app/pc_course_pick.h"
-#include "game/course/T179_course_data.h"               /* CourseData, course_path, course_table_name */
-#include "game/course/T457_runway.h"                    /* Runway (its grid count) */
+#include "game/course/T179_course_data.h"               /* course_path, course_table_name */
+#include "game/course/course_file_header.h"
 #include "game/data/T481_car_data_base.h"               /* g_002EBD88, nameToCode */
 #include "game/data/T482_car_equipments.h"              /* CARDB_COURSE, CARDB_RACE */
 #include "game/data/T484_race_database.h"               /* CourseRecord, RaceEvent */
@@ -111,15 +111,6 @@ const char *db_string(u16 index)
     return db.getString(index);
 }
 
-/* The start places of course `code': its runway's grid count, read from
- * the head of its file (CourseData +0x70 the runway, Runway +0x28 the
- * count; offsets from the address word 0 names).  -1 when the file is not
- * a plain host file (packed, on the disc) or the values look wrong. */
-static_assert(offsetof(CourseData, runway) == 0x70, "the course file's runway word");
-static_assert(offsetof(Runway, unk_28) == 0x28, "the runway's grid count");
-static_assert(offsetof(Runway, lapLength) == 0x18, "the runway's lap length");
-
-/* ... and its lap length (Runway +0x18, m; 0 when not known). */
 void read_head(u64 code, int *places, f32 *lap)
 {
     char path[0x100], host[0x200];
@@ -135,21 +126,9 @@ void read_head(u64 code, int *places, f32 *lap)
     host_file_quiet(0);
     if (fd < 0)
         return;
-    u32 base = 0, runway = 0, grid = 0;
-    f32 length = 0.0f;
-    if (host_file_read_at(fd, 0, &base, 4) == 4 && (base & 0xFFFF) != 0x8B1F &&     /* (not gzipped) */
-        host_file_read_at(fd, offsetof(CourseData, runway), &runway, 4) == 4) {
-        if (runway == 0) {
-            *places = 0;
-        } else if (runway > base) {
-            const uint64_t at = (uint64_t)(runway - base);
-            if (host_file_read_at(fd, at + offsetof(Runway, unk_28), &grid, 4) == 4 && grid <= 64)
-                *places = (int)grid;
-            if (host_file_read_at(fd, at + offsetof(Runway, lapLength), &length, 4) == 4 && length > 1.0f &&
-                length < 1.0e6f)
-                *lap = length;
-        }
-    }
+    const CourseFileRunway runway = read_course_file_runway(fd);
+    *places = runway.places;
+    *lap = runway.lap;
     host_file_close(fd);
 }
 
