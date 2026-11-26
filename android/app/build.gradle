@@ -15,8 +15,8 @@ android {
         applicationId 'org.gt3enhanced.android'
         minSdk 24
         targetSdk 35
-        versionCode = providers.gradleProperty('gt3VersionCode').map { it.toInteger() }.orElse(1).get()
-        versionName = providers.gradleProperty('gt3VersionName').orElse('0.1.0').get()
+        versionCode = providers.gradleProperty('gt3VersionCode').get().toInteger()
+        versionName = providers.gradleProperty('gt3VersionName').get()
         buildConfigField 'boolean', 'PACKAGE_GAME', packageGame.toString()
         if (!splitAbis) {
             ndk { abiFilters.addAll(gameAbis) }

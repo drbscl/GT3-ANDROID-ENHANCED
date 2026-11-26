@@ -23,6 +23,8 @@ Use the on-screen controls or pair a controller in Android settings. Controller 
 
 For updates through [Obtainium](https://obtainium.imranr.dev/), add `https://github.com/drbscl/GT3-ANDROID-ENHANCED` as a GitHub source. Turn on **Include pre-releases** to receive previews, and enable CPU architecture filtering to keep the right APK for your device.
 
+Release numbers use the upstream version plus an Android iteration: `1.0.3.1` is Android iteration 1 on GT3 PC Enhanced `1.0.3`.
+
 See the [Android developer guide](android/README.md) for building from source, APK filters, and release instructions. Upstream PC setup and features are documented in the [GT3 PC Enhanced repository](https://github.com/Silentwarior112/GT3-PC-ENHANCED).
 
 Thanks to @MisukaM and @Hatersbby for upstream testing.

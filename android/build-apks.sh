@@ -3,10 +3,11 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: android/build-apks.sh VERSION VERSION_CODE [--publish NOTES_FILE [--preview]]
+Usage: android/build-apks.sh [--publish NOTES_FILE [--preview]]
 
 Build debug and signed release APKs for ARM64 and ARMv7. Without --publish,
 this only writes local artifacts. Publishing requires the commit on GitHub main.
+Set the upstream-based version and Android version code in android/gradle.properties.
 
 Environment overrides: GRADLE, ANDROID_HOME (or ANDROID_SDK_ROOT),
 GT3_KEYSTORE, GT3_KEY_ALIAS, GT3_KEYSTORE_PASS_FILE.
@@ -16,13 +17,15 @@ EOF
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 if [[ ${1:-} == --help ]]; then usage; exit 0; fi
-if (( $# < 2 )); then usage >&2; exit 2; fi
-version=$1
-code=$2
-shift 2
-[[ $version =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]] ||
-    die 'VERSION must be X.Y.Z with at most nine digits per component.'
-[[ $code =~ ^[1-9][0-9]{0,9}$ ]] && (( code <= 2100000000 )) || die 'VERSION_CODE must be 1–2100000000.'
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+version=$(awk -F= '$1 == "gt3VersionName" {print $2}' "$root/android/gradle.properties")
+code=$(awk -F= '$1 == "gt3VersionCode" {print $2}' "$root/android/gradle.properties")
+component='(0|[1-9][0-9]{0,8})'
+iteration='[1-9][0-9]{0,8}'
+[[ $version =~ ^$component\.$component\.$component\.$iteration$ ]] ||
+    die 'gt3VersionName must be X.Y.Z.N (upstream X.Y.Z and positive Android iteration N).'
+[[ $code =~ ^[1-9][0-9]{0,9}$ ]] && (( code <= 2100000000 )) ||
+    die 'gt3VersionCode must be 1–2100000000.'
 notes=
 preview=false
 if (( $# )); then
@@ -34,7 +37,6 @@ if (( $# )); then
     (( $# == 0 )) || die 'Unexpected arguments after release options.'
 fi
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 [[ -n $sdk ]] || die 'Set ANDROID_HOME to the Android SDK.'
 tools=$sdk/build-tools/35.0.0
@@ -101,7 +103,7 @@ done
 
 if [[ -n $notes ]]; then
     previous=$(gh release list --repo "$repo" --limit 100 --json tagName,isDraft \
-        --jq '[.[] | select(.isDraft == false and (.tagName | test("^(android-)?v[0-9]+\\.[0-9]+\\.[0-9]+$")))][0].tagName // empty')
+        --jq '[.[] | select(.isDraft == false and (.tagName | test("^(android-)?v[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?$")))][0].tagName // empty')
     if [[ -n $previous ]]; then
         gh release download "$previous" --repo "$repo" --pattern 'app-arm64-v8a-release.apk' --output "$scratch/previous.apk"
         current_cert=$(certificate "$scratch/app-arm64-v8a-release.apk")
@@ -109,13 +111,19 @@ if [[ -n $notes ]]; then
             die "Release signing key does not match $previous; existing installs could not update."
         previous_code=$("$aapt" dump badging "$scratch/previous.apk" | awk -F"'" '/^package:/ {print $4}')
         [[ $previous_code =~ ^[1-9][0-9]*$ ]] && (( code > previous_code )) ||
-            die "VERSION_CODE must be higher than $previous ($previous_code)."
+            die "gt3VersionCode must be higher than $previous ($previous_code)."
         previous_version=${previous#android-}
         previous_version=${previous_version#v}
-        IFS=. read -r major minor patch <<< "$version"
-        IFS=. read -r old_major old_minor old_patch <<< "$previous_version"
-        (( major > old_major || (major == old_major && (minor > old_minor || (minor == old_minor && patch > old_patch))) )) ||
-            die "VERSION must be higher than $previous_version."
+        IFS=. read -r -a current_parts <<< "$version"
+        IFS=. read -r -a previous_parts <<< "$previous_version"
+        newer=false
+        for i in 0 1 2 3; do
+            old=${previous_parts[i]:-0}
+            if (( current_parts[i] == old )); then continue; fi
+            if (( current_parts[i] > old )); then newer=true; fi
+            break
+        done
+        [[ $newer == true ]] || die "gt3VersionName must be higher than $previous_version."
     fi
 fi
 

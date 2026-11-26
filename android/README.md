@@ -26,20 +26,22 @@ To produce separate installable APKs instead, run `gradle -p android -Pgt3SplitA
 ### Build all APKs
 
 ```sh
-android/build-apks.sh 0.1.0 1
+android/build-apks.sh
 ```
 
 This builds both ARM64 and ARMv7 debug APKs under `app/build/outputs/apk/debug/` and signed non-debug APKs under `app/build/outputs/apk/release/`, relative to the Android project. The script uses `~/.config/gt3-android/release.p12` (alias `gt3-android`) and `~/.config/gt3-android/release.pass` by default. Set `GT3_KEYSTORE`, `GT3_KEY_ALIAS`, and `GT3_KEYSTORE_PASS_FILE` to point to an existing key elsewhere. Keep the key and password out of the repository and back them up. You can still run Gradle's `:app:assembleDebug` without a release key.
 
 ### Publish for Obtainium
 
-Commit and push your changes to `main` first. With the GitHub CLI authenticated, publish using a new `X.Y.Z` and a higher Android version code:
+The release version is `X.Y.Z.N`: `X.Y.Z` is the upstream GT3 PC Enhanced release present in the fork, and `N` is the Android iteration on that base. For example, `1.0.3.1` is Android iteration 1 on upstream `1.0.3`. Update [`gradle.properties`](gradle.properties) before cutting a release. Increment the iteration on the same base, or reset it to `1` when moving to a newer upstream release. Always increase `gt3VersionCode`, even when the iteration resets.
+
+Commit and push your changes to `main` first. With the GitHub CLI authenticated, run:
 
 ```sh
-android/build-apks.sh 0.1.1 2 --publish /path/to/release-notes.md
+android/build-apks.sh --publish /path/to/release-notes.md
 ```
 
-The script publishes only the two signed release APKs, with stable ABI-specific asset names. The GitHub tag (`v0.1.1`) and Android version name (`0.1.1`) match after Obtainium removes the `v` prefix. Add `--preview` to publish a GitHub pre-release instead of marking it as latest. Updates must use the existing release signing key. A release APK cannot update a debug-signed install in place; back up saves before uninstalling the debug build.
+The script publishes only the two signed release APKs, with stable ABI-specific asset names. The GitHub tag (`v1.0.3.1`) and Android version name (`1.0.3.1`) match after Obtainium removes the `v` prefix. Add `--preview` to publish a GitHub pre-release instead of marking it as latest. Updates must use the existing release signing key. A release APK cannot update a debug-signed install in place; back up saves before uninstalling the debug build.
 
 In Obtainium, add `https://github.com/drbscl/GT3-ANDROID-ENHANCED` as a GitHub source. Enable **Include pre-releases** to receive previews. Enable CPU architecture filtering, or use an exact APK filter if it offers both:
 
