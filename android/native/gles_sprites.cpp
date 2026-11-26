@@ -19,6 +19,7 @@ layout(location = 5) in uint lastZ;
 layout(location = 6) in vec4 clipPosition;
 layout(location = 7) in vec2 clipST;
 layout(location = 8) in vec4 clipColor;
+layout(location = 9) in vec2 clipFogHide;
 uniform bool projected;
 uniform vec4 gsTransform;
 uniform vec2 gsPixelCenter;
@@ -27,12 +28,14 @@ uniform vec2 gsDepth;
 out vec4 color;
 flat out vec4 flatColor;
 out vec2 texel;
+out vec2 fogHide;
 void main() {
     if (projected) {
         gl_Position = clipPosition;
         texel = clipST;
         color = clipColor * clipPosition.w;
         flatColor = clipColor;
+        fogHide = clipFogHide * clipPosition.w;
         return;
     }
     uvec2 xy = uvec2((gl_VertexID & 1) == 0 ? firstXY.x : lastXY.x,
@@ -41,6 +44,7 @@ void main() {
     float z = min(float(lastZ) * gsDepth.x, gsDepth.y);
     gl_Position = vec4(windowPx * gsTransform.zw + vec2(-1.0, 1.0), 2.0 * z - 1.0, 1.0);
     color = flatColor = lastRGBA;
+    fogHide = vec2(255.0, 0.0);
     uvec2 uv = uvec2((gl_VertexID & 1) == 0 ? firstUV.x : lastUV.x,
                      (gl_VertexID & 2) == 0 ? firstUV.y : lastUV.y);
     vec2 delta = vec2(lastXY) - vec2(firstXY);
@@ -58,14 +62,22 @@ in vec4 color;
 flat in vec4 flatColor;
 uniform bool gouraud;
 in vec2 texel;
+in vec2 fogHide;
+uniform vec4 fogColor;
 uniform highp sampler2D tex;
 uniform ivec4 tfx; // function, use alpha, full vertex colour, linear
+uniform ivec4 targetShape; // actual GS width/height, TEX0 width/height
+uniform ivec4 targetFormat; // PSM, TEXA TA0, TA1, AEM
 uniform ivec3 wrapU, wrapV; // mode, minimum/mask, maximum/fix
 uniform ivec4 alphaTest; // gate, comparison, reference, force alpha high bit
+uniform bool frame16;
+uniform vec3 scanmask; // alternating row mask, native per GS pixel, native height
 uniform highp sampler2D destination;
 uniform ivec3 blendEquation; // A, B and D RGB selectors
 uniform ivec3 blendFactor; // C selector (-1: off), FIX, implicit destination alpha
 uniform ivec2 destinationOrigin;
+uniform ivec2 destinationTest; // required DATE bit (-1: off), PABE
+uniform uint destinationMask;
 layout(location = 0) out vec4 rgba;
 
 int wrap(int coord, int size, ivec3 mode) {
@@ -75,19 +87,58 @@ int wrap(int coord, int size, ivec3 mode) {
     return ((coord & mode.y) | mode.z) & (size - 1);
 }
 
-vec4 readTexel(ivec2 uv, ivec2 size) {
-    return texelFetch(tex, ivec2(wrap(uv.x, size.x, wrapU), wrap(uv.y, size.y, wrapV)), 0);
+vec4 readTexel(ivec2 uv, ivec2 logicalSize, ivec2 nativeSize) {
+    ivec2 p = ivec2(wrap(uv.x, logicalSize.x, wrapU), wrap(uv.y, logicalSize.y, wrapV));
+    if (targetShape.x == 0)
+        return texelFetch(tex, p, 0);
+    if (any(greaterThanEqual(p, targetShape.xy)))
+        return vec4(0);
+    p = ivec2((vec2(p) + 0.5) * vec2(nativeSize) / vec2(targetShape.xy));
+    p.y = nativeSize.y - 1 - p.y;
+    vec4 c = texelFetch(tex, p, 0);
+    if (targetFormat.x >= 48) {
+        int format = targetFormat.x & 15;
+        if (format == 2 || format == 10) {
+            uint z = uint(min(round(c.r * 65536.0), 65535.0));
+            uint a = (z & 32768u) != 0u ? uint(targetFormat.z) :
+                (targetFormat.w != 0 && (z & 32767u) == 0u ? 0u : uint(targetFormat.y));
+            return vec4(uvec4((z & 31u) << 3, ((z >> 5) & 31u) << 3, ((z >> 10) & 31u) << 3, a)) / 255.0;
+        }
+        uint z = uint(min(round(c.r * 16777216.0), 16777215.0));
+        uint a = uint(targetFormat.y);
+        if (format == 0) {
+            uint high = z >> 16;
+            z <<= 8;
+            a = high;
+        } else if (targetFormat.w != 0 && z == 0u) {
+            a = 0u;
+        }
+        return vec4(uvec4(z & 255u, (z >> 8) & 255u, (z >> 16) & 255u, a)) / 255.0;
+    }
+    if (targetFormat.x != 0) {
+        bool set = targetFormat.x != 1 && c.a >= 128.0 / 255.0;
+        bool clear = targetFormat.w != 0 && all(equal(c.rgb, vec3(0)));
+        c.a = float(set ? targetFormat.z : clear ? 0 : targetFormat.y) / 255.0;
+    }
+    return c;
 }
 
 vec4 sampleGS() {
-    ivec2 size = textureSize(tex, 0);
-    if (tfx.w == 0)
-        return readTexel(ivec2(floor(texel)), size);
+    ivec2 nativeSize = textureSize(tex, 0);
+    ivec2 logicalSize = targetShape.x != 0 ? targetShape.zw : nativeSize;
+    int samplingFilter = tfx.w & 1;
+    if (samplingFilter != (tfx.w >> 1)) {
+        vec2 dx = dFdx(texel), dy = dFdy(texel);
+        if (max(dot(dx, dx), dot(dy, dy)) > 1.0)
+            samplingFilter = tfx.w >> 1;
+    }
+    if (samplingFilter == 0)
+        return readTexel(ivec2(floor(texel)), logicalSize, nativeSize);
     vec2 uv = texel - 0.5;
     ivec2 xy = ivec2(floor(uv));
     vec2 weight = fract(uv);
-    return mix(mix(readTexel(xy, size), readTexel(xy + ivec2(1, 0), size), weight.x),
-               mix(readTexel(xy + ivec2(0, 1), size), readTexel(xy + 1, size), weight.x), weight.y);
+    return mix(mix(readTexel(xy, logicalSize, nativeSize), readTexel(xy + ivec2(1, 0), logicalSize, nativeSize), weight.x),
+               mix(readTexel(xy + ivec2(0, 1), logicalSize, nativeSize), readTexel(xy + 1, logicalSize, nativeSize), weight.x), weight.y);
 }
 
 bool testAlpha(int a, int reference, int op) {
@@ -106,6 +157,7 @@ ivec3 selectColor(int mode, ivec3 src, ivec3 dst) {
 }
 
 void main() {
+    vec2 fh = fogHide * gl_FragCoord.w;
     vec4 c = floor((gouraud ? color * gl_FragCoord.w : flatColor) * 255.0 + 0.5);
     if (tfx.x >= 0) {
         vec4 t = floor(sampleGS() * 255.0 + 0.5);
@@ -118,12 +170,24 @@ void main() {
             alpha = tfx.x == 0 ? floor(t.a * c.a / 128.0) : tfx.x == 2 ? t.a + c.a : t.a;
         c = min(vec4(rgb, alpha), 255.0);
     }
+    if (scanmask.x >= 2.0) {
+        int row = int(floor((scanmask.z - gl_FragCoord.y) / scanmask.y));
+        if ((row & 1) == (int(scanmask.x) & 1)) discard;
+    }
+    if (fh.y > 0.5 && fh.y < 1.5) discard;
+    if (fh.y > 1.5 && c.a < 112.0) discard;
+    if (fogColor.a != 0.0)
+        c.rgb = floor(mix(fogColor.rgb, c.rgb, floor(clamp(fh.x, 0.0, 255.0)) / 255.0));
     if (alphaTest.x != 0) {
         bool passed = testAlpha(int(c.a), alphaTest.z, alphaTest.y);
         if (passed != (alphaTest.x == 1)) discard;
     }
-    if (blendFactor.x >= 0) {
-        ivec4 d = ivec4(texelFetch(destination, ivec2(gl_FragCoord.xy) - destinationOrigin, 0) * 255.0 + 0.5);
+    ivec4 d = ivec4(0);
+    if (blendFactor.x >= 0 || destinationTest.x >= 0 || destinationMask != 0u)
+        d = ivec4(texelFetch(destination, ivec2(gl_FragCoord.xy) - destinationOrigin, 0) * 255.0 + 0.5);
+    if (destinationTest.x >= 0 && (d.a >> 7) != destinationTest.x)
+        discard;
+    if (blendFactor.x >= 0 && (destinationTest.y == 0 || c.a >= 128.0)) {
         int factor = blendFactor.x == 0 ? int(c.a) :
                      blendFactor.x == 1 ? (blendFactor.z != 0 ? 128 : d.a) : blendFactor.y;
         ivec3 src = ivec3(c.rgb);
@@ -134,7 +198,125 @@ void main() {
     }
     if (alphaTest.w != 0)
         c.a = float(int(c.a) | 128);
+    if (frame16)
+        c = vec4(ivec4(c) & ivec4(248, 248, 248, 128));
+    if (destinationMask != 0u) {
+        ivec4 mask = ivec4((uvec4(destinationMask) >> uvec4(0u, 8u, 16u, 24u)) & 255u);
+        c = vec4((ivec4(c) & ~mask) | (d & mask));
+    }
     rgba = c * (1.0 / 255.0);
+}
+)";
+
+constexpr const char *kEffectVertex = R"(#version 300 es
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+constexpr const char *kEffectFragment = R"(#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2D image;
+uniform highp sampler2D curve;
+uniform int mode;
+uniform vec2 outputSize;
+uniform vec3 channel[3];
+uniform ivec4 box;
+uniform ivec4 flare; // GS width, GS height of painted target, half-height field, Cs
+uniform vec4 wx[16], wy[16];
+out vec4 rgba;
+
+vec3 tone(int i) { return round(texelFetch(curve, ivec2(i, 0), 0).rgb * 255.0); }
+vec4 corrected(ivec2 size) {
+    ivec2 p = ivec2(gl_FragCoord.xy * vec2(size) / outputSize);
+    ivec3 c = ivec3(round(texelFetch(image, p, 0).rgb * 255.0));
+    vec3 rgb = floor(tone(c.r) * channel[0] / 128.0);
+    rgb += floor(tone(c.b) * channel[2] / 128.0);
+    rgb += floor(tone(c.g) * channel[1] / 128.0);
+    return vec4(min(rgb, 255.0) / 255.0, 0.0);
+}
+
+vec4 occlusion(ivec2 size) {
+    int fullHeight = flare.y * (flare.z != 0 ? 2 : 1);
+    vec2 scale = vec2(size) / vec2(flare.xy);
+    float covered = 0.0;
+    for (int y = 0; y < box.w; ++y) {
+        float weightY = wy[y >> 2][y & 3];
+        if (weightY == 0.0) continue;
+        int gy = clamp(box.y + y, 0, fullHeight - 1);
+        if (flare.z != 0) gy /= 2;
+        int row = size.y - 1 - int((float(gy) + 0.5) * scale.y);
+        for (int x = 0; x < box.z; ++x) {
+            float weightX = wx[x >> 2][x & 3];
+            if (weightX == 0.0) continue;
+            int gx = clamp(box.x + x, 0, flare.x - 1);
+            int col = int((float(gx) + 0.5) * scale.x);
+            covered += weightX * weightY * texelFetch(image, ivec2(col, row), 0).a;
+        }
+    }
+    int a = int(round(clamp(covered, 0.0, 1.0) * 255.0));
+    int c = min((flare.w * a) >> 7, 255);
+    return vec4(ivec4(c, c, c, a)) / 255.0;
+}
+
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+vec4 fxaa(ivec2 size) {
+    vec2 pixel = 1.0 / vec2(size);
+    vec2 uv = gl_FragCoord.xy * pixel;
+    vec4 middle = texture(image, uv);
+    float m = luma(middle.rgb);
+    float n = luma(textureOffset(image, uv, ivec2(0, -1)).rgb);
+    float s = luma(textureOffset(image, uv, ivec2(0, 1)).rgb);
+    float w = luma(textureOffset(image, uv, ivec2(-1, 0)).rgb);
+    float e = luma(textureOffset(image, uv, ivec2(1, 0)).rgb);
+    float hi = max(m, max(max(n, s), max(w, e)));
+    float lo = min(m, min(min(n, s), min(w, e)));
+    float contrast = hi - lo;
+    if (contrast < max(0.0625, hi * 0.125)) return middle;
+    float nw = luma(textureOffset(image, uv, ivec2(-1, -1)).rgb);
+    float ne = luma(textureOffset(image, uv, ivec2(1, -1)).rgb);
+    float sw = luma(textureOffset(image, uv, ivec2(-1, 1)).rgb);
+    float se = luma(textureOffset(image, uv, ivec2(1, 1)).rgb);
+    float horizontal = 2.0*abs(n+s-2.0*m) + abs(ne+se-2.0*e) + abs(nw+sw-2.0*w);
+    float vertical = 2.0*abs(w+e-2.0*m) + abs(nw+ne-2.0*n) + abs(sw+se-2.0*s);
+    bool alongX = horizontal >= vertical;
+    vec2 tangent = alongX ? vec2(pixel.x, 0) : vec2(0, pixel.y);
+    vec2 normal = alongX ? vec2(0, pixel.y) : vec2(pixel.x, 0);
+    float neg = alongX ? n : w, pos = alongX ? s : e;
+    bool negative = abs(neg-m) >= abs(pos-m);
+    float pairLuma = negative ? neg : pos;
+    if (negative) normal = -normal;
+    float edgeLuma = (pairLuma + m) * 0.5;
+    float threshold = abs(pairLuma - m) * 0.25;
+    vec2 edge = uv + normal * 0.5;
+    float d0 = 1.0, d1 = 1.0;
+    float a = luma(texture(image, edge - tangent).rgb) - edgeLuma;
+    float b = luma(texture(image, edge + tangent).rgb) - edgeLuma;
+    const float distances[7] = float[7](1.5, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0);
+    for (int i = 0; i < 7; ++i) {
+        if (abs(a) >= threshold && abs(b) >= threshold) break;
+        if (abs(a) < threshold) {
+            d0 += distances[i];
+            a = luma(texture(image, edge - tangent*d0).rgb) - edgeLuma;
+        }
+        if (abs(b) < threshold) {
+            d1 += distances[i];
+            b = luma(texture(image, edge + tangent*d1).rgb) - edgeLuma;
+        }
+    }
+    bool valid = ((d0 < d1 ? a : b) < 0.0) != (m < edgeLuma);
+    float span = valid ? 0.5 - min(d0, d1) / (d0 + d1) : 0.0;
+    float subpixel = clamp(abs((2.0*(n+s+w+e) + nw+ne+sw+se) / 12.0 - m) / contrast, 0.0, 1.0);
+    subpixel = subpixel * subpixel * (3.0 - 2.0 * subpixel);
+    return vec4(texture(image, uv + normal * max(span, subpixel*subpixel*0.5)).rgb, middle.a);
+}
+
+void main() {
+    ivec2 size = textureSize(image, 0);
+    if (mode == 0) rgba = corrected(size);
+    else if (mode == 1) rgba = fxaa(size);
+    else rgba = occlusion(size);
 }
 )";
 
@@ -156,16 +338,46 @@ GLuint compile(GLenum type, const char *source)
     return 0;
 }
 
+
+GLuint link(GLuint vs, GLuint fs)
+{
+    GLuint program = 0;
+    if (vs && fs) {
+        program = glCreateProgram();
+        if (program) {
+            glAttachShader(program, vs);
+            glAttachShader(program, fs);
+            glLinkProgram(program);
+            GLint linked = GL_FALSE;
+            glGetProgramiv(program, GL_LINK_STATUS, &linked);
+            if (!linked) {
+                char message[1024]{};
+                glGetProgramInfoLog(program, sizeof(message), nullptr, message);
+                pclog::write("GLES: %s", message);
+                glDeleteProgram(program);
+                program = 0;
+            }
+        }
+    }
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    return program;
+}
 } // namespace
 
 GlesSprites::~GlesSprites()
 {
     glDeleteBuffers(1, &buffer_);
+    glDeleteBuffers(1, &indexBuffer_);
     glDeleteVertexArrays(1, &vao_);
     if (triangleVao_)
         glDeleteVertexArrays(1, &triangleVao_);
     if (destination_)
         glDeleteTextures(1, &destination_);
+    if (curve_)
+        glDeleteTextures(1, &curve_);
+    if (effect_)
+        glDeleteProgram(effect_);
     if (program_)
         glDeleteProgram(program_);
 }
@@ -174,34 +386,9 @@ bool GlesSprites::init()
 {
     if (program_)
         return true;
-    GLuint vs = compile(GL_VERTEX_SHADER, kVertex);
-    if (!vs)
+    const GLuint program = link(compile(GL_VERTEX_SHADER, kVertex), compile(GL_FRAGMENT_SHADER, kFragment));
+    if (!program)
         return false;
-    GLuint fs = compile(GL_FRAGMENT_SHADER, kFragment);
-    if (!fs) {
-        glDeleteShader(vs);
-        return false;
-    }
-    GLuint program = glCreateProgram();
-    if (!program) {
-        glDeleteShader(vs);
-        glDeleteShader(fs);
-        return false;
-    }
-    glAttachShader(program, vs);
-    glAttachShader(program, fs);
-    glLinkProgram(program);
-    glDeleteShader(vs);
-    glDeleteShader(fs);
-    GLint linked = GL_FALSE;
-    glGetProgramiv(program, GL_LINK_STATUS, &linked);
-    if (!linked) {
-        char message[1024]{};
-        glGetProgramInfoLog(program, sizeof(message), nullptr, message);
-        pclog::write("GLES sprites: %s", message);
-        glDeleteProgram(program);
-        return false;
-    }
 
     using pgl::prim::GsVertex;
     // Upload the recorder's vertex pairs directly. Each GPU instance reads
@@ -230,19 +417,23 @@ bool GlesSprites::init()
     glGenVertexArrays(1, &triangleVao_);
     glBindVertexArray(triangleVao_);
     glBindBuffer(GL_ARRAY_BUFFER, buffer_);
+    glGenBuffers(1, &indexBuffer_);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBuffer_);
     glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<const void *>(offsetof(Vertex, xyzw)));
     glVertexAttribPointer(7, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<const void *>(offsetof(Vertex, st)));
     glVertexAttribPointer(8, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Vertex), reinterpret_cast<const void *>(offsetof(Vertex, rgba)));
-    for (GLuint i = 6; i <= 8; ++i)
+    glVertexAttribPointer(9, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<const void *>(offsetof(Vertex, fog)));
+    for (GLuint i = 6; i <= 9; ++i)
         glEnableVertexAttribArray(i);
     GLenum error = glGetError();
     if (error != GL_NO_ERROR) {
         pclog::write("GLES sprites: vertex stream setup failed (0x%04X)", error);
         glDeleteBuffers(1, &buffer_);
+        glDeleteBuffers(1, &indexBuffer_);
         glDeleteVertexArrays(1, &vao_);
         glDeleteVertexArrays(1, &triangleVao_);
         glDeleteProgram(program);
-        buffer_ = vao_ = triangleVao_ = 0;
+        buffer_ = indexBuffer_ = vao_ = triangleVao_ = 0;
         return false;
     }
     transform_ = glGetUniformLocation(program, "gsTransform");
@@ -252,12 +443,19 @@ bool GlesSprites::init()
     clampU_ = glGetUniformLocation(program, "wrapU");
     clampV_ = glGetUniformLocation(program, "wrapV");
     depthScale_ = glGetUniformLocation(program, "gsDepth");
+    targetShape_ = glGetUniformLocation(program, "targetShape");
+    targetFormat_ = glGetUniformLocation(program, "targetFormat");
+    frame16_ = glGetUniformLocation(program, "frame16");
+    scanmask_ = glGetUniformLocation(program, "scanmask");
+    destinationTest_ = glGetUniformLocation(program, "destinationTest");
+    destinationMask_ = glGetUniformLocation(program, "destinationMask");
     alphaTest_ = glGetUniformLocation(program, "alphaTest");
     blendEquation_ = glGetUniformLocation(program, "blendEquation");
     blendFactor_ = glGetUniformLocation(program, "blendFactor");
     destinationOrigin_ = glGetUniformLocation(program, "destinationOrigin");
     projected_ = glGetUniformLocation(program, "projected");
     gouraud_ = glGetUniformLocation(program, "gouraud");
+    fogColor_ = glGetUniformLocation(program, "fogColor");
     glUseProgram(program);
     glUniform1i(glGetUniformLocation(program, "destination"), 1);
     program_ = program;
@@ -299,6 +497,7 @@ void GlesSprites::draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, co
     glUniform2f(depthScale_, pgl::prim::depthOf(1, view.zPsm), pgl::prim::depthOf(UINT32_MAX, view.zPsm));
     glUniform1i(projected_, false);
     glUniform1i(gouraud_, false);
+    glUniform4f(fogColor_, 0, 0, 0, 0);
     fragment_state(texture, alpha, blend);
     glBindVertexArray(vao_);
     glBindBuffer(GL_ARRAY_BUFFER, buffer_);
@@ -306,21 +505,33 @@ void GlesSprites::draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, co
     glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, spriteCount);
 }
 
-void GlesSprites::load_triangles(const Vertex *vertices, GLsizei count)
+void GlesSprites::load_triangles(const Vertex *vertices, GLsizei count, const uint32_t *indices, GLsizei indexCount)
 {
     glBindBuffer(GL_ARRAY_BUFFER, buffer_);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(count) * sizeof(*vertices), vertices, GL_STREAM_DRAW);
+    if (indexCount) {
+        glBindVertexArray(triangleVao_);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(indexCount) * sizeof(*indices), indices, GL_STREAM_DRAW);
+    }
 }
 
 void GlesSprites::draw_triangles(GLenum mode, GLint first, GLsizei count, bool gouraud, const Texture *texture,
-                                 const Alpha &alpha, const Blend *blend)
+                                 const Alpha &alpha, const Blend *blend, bool indexed, const pgl::gs::FogCol *fog)
 {
     glUseProgram(program_);
     glUniform1i(projected_, true);
     glUniform1i(gouraud_, gouraud);
+    if (fog)
+        glUniform4f(fogColor_, fog->r, fog->g, fog->b, 1);
+    else
+        glUniform4f(fogColor_, 0, 0, 0, 0);
     fragment_state(texture, &alpha, blend);
     glBindVertexArray(triangleVao_);
-    glDrawArrays(mode, first, count);
+    if (indexed)
+        glDrawElements(mode, count, GL_UNSIGNED_INT,
+                       reinterpret_cast<const void *>(static_cast<uintptr_t>(first) * sizeof(uint32_t)));
+    else
+        glDrawArrays(mode, first, count);
 }
 
 void GlesSprites::fragment_state(const Texture *texture, const Alpha *alpha, const Blend *blend)
@@ -330,22 +541,125 @@ void GlesSprites::fragment_state(const Texture *texture, const Alpha *alpha, con
                     alpha->reference, alpha->forceHighBit);
     else
         glUniform4i(alphaTest_, 0, 0, 0, 0);
+    glUniform1i(frame16_, alpha && alpha->frame16);
+    if (alpha && alpha->scanmask >= 2)
+        glUniform3f(scanmask_, alpha->scanmask, alpha->rowScale, alpha->targetHeight);
+    else
+        glUniform3f(scanmask_, 0, 0, 0);
     if (blend) {
         const auto &b = blend->equation;
         glUniform3i(blendEquation_, b.a, b.b, b.d);
-        glUniform3i(blendFactor_, b.c, b.fix, blend->opaqueDestination);
+        glUniform3i(blendFactor_, blend->enabled ? b.c : -1, b.fix, blend->opaqueDestination);
         glUniform2i(destinationOrigin_, blend->left, blend->bottom);
+        glUniform2i(destinationTest_, blend->date, blend->pabe);
+        glUniform1ui(destinationMask_, blend->fbmask);
     } else {
         glUniform3i(blendFactor_, -1, 0, 0);
+        glUniform2i(destinationTest_, -1, 0);
+        glUniform1ui(destinationMask_, 0);
     }
     if (texture) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, texture->id); // sampler's default unit is zero
-        glUniform4i(textureMode_, texture->function, texture->useAlpha, texture->fullColor, texture->linear);
+        const int minFilter = texture->minFilter >= 0 ? texture->minFilter : texture->linear;
+        glUniform4i(textureMode_, texture->function, texture->useAlpha, texture->fullColor,
+                    texture->linear | (minFilter << 1));
         const auto &clamp = texture->clamp;
         glUniform3i(clampU_, clamp.wms, clamp.minu, clamp.maxu);
         glUniform3i(clampV_, clamp.wmt, clamp.minv, clamp.maxv);
+        glUniform4i(targetShape_, texture->sourceW, texture->sourceH, texture->texW, texture->texH);
+        const auto &a = texture->texa;
+        if (texture->sourceW)
+            glUniform4i(targetFormat_, texture->psm, a.ta0, a.ta1, a.aem);
     } else {
         glUniform4i(textureMode_, -1, 0, 0, 0);
     }
+}
+
+bool GlesSprites::begin_effect(GLuint source, int mode)
+{
+    if (!effect_) {
+        effect_ = link(compile(GL_VERTEX_SHADER, kEffectVertex), compile(GL_FRAGMENT_SHADER, kEffectFragment));
+        if (!effect_)
+            return false;
+        glUseProgram(effect_);
+        glUniform1i(glGetUniformLocation(effect_, "curve"), 1);
+        effectMode_ = glGetUniformLocation(effect_, "mode");
+        effectSize_ = glGetUniformLocation(effect_, "outputSize");
+        effectMatrix_ = glGetUniformLocation(effect_, "channel[0]");
+        effectBox_ = glGetUniformLocation(effect_, "box");
+        effectFlare_ = glGetUniformLocation(effect_, "flare");
+        effectWeightsX_ = glGetUniformLocation(effect_, "wx[0]");
+        effectWeightsY_ = glGetUniformLocation(effect_, "wy[0]");
+    } else {
+        glUseProgram(effect_);
+    }
+    glDisable(GL_BLEND);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_SCISSOR_TEST);
+    glDepthMask(GL_FALSE);
+    glBindVertexArray(triangleVao_);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, source);
+    glUniform1i(effectMode_, mode);
+    return true;
+}
+
+bool GlesSprites::color_correct(GLuint source, int width, int height, const pglr::CmdPfxColor &cmd)
+{
+    if (!begin_effect(source, 0))
+        return false;
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+    glUniform2f(effectSize_, width, height);
+    const uint32_t columns[]{cmd.colR, cmd.colG, cmd.colB};
+    float matrix[9];
+    for (int j = 0; j < 3; ++j)
+        for (int i = 0; i < 3; ++i)
+            matrix[j*3+i] = (columns[j] >> (i*8)) & 255;
+    glUniform3fv(effectMatrix_, 3, matrix);
+    glActiveTexture(GL_TEXTURE1);
+    if (!curve_) {
+        glGenTextures(1, &curve_);
+        glBindTexture(GL_TEXTURE_2D, curve_);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGB8, 256, 1);
+    } else {
+        glBindTexture(GL_TEXTURE_2D, curve_);
+    }
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 1, GL_RGB, GL_UNSIGNED_BYTE, cmd.curve);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glActiveTexture(GL_TEXTURE0);
+    return true;
+}
+
+bool GlesSprites::antialias(GLuint source)
+{
+    if (!begin_effect(source, 1))
+        return false;
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    return true;
+}
+
+bool GlesSprites::flare_result(GLuint source, const PglrFlareQuery &query, int sourceHeight,
+                              const float *wx, const float *wy)
+{
+    if (!begin_effect(source, 2))
+        return false;
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glViewport(query.q & 63, query.resultH - 1 - (query.q >> 6), 1, 1);
+    glUniform4i(effectBox_, query.box[0], query.box[1],
+                std::clamp(query.box[2] + 1, 1, 64), std::clamp(query.box[3] + 1, 1, 64));
+    glUniform4i(effectFlare_, query.frameW, sourceHeight, query.halfY, query.cs);
+    glUniform4fv(effectWeightsX_, 16, wx);
+    glUniform4fv(effectWeightsY_, 16, wy);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    return true;
 }

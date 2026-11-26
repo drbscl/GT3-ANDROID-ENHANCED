@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.content.res.AssetManager;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -32,6 +33,7 @@ import android.widget.TextView;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Locale;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
@@ -55,6 +57,7 @@ public final class LauncherActivity extends Activity {
     }
 
     private static native int[] indexDisc(int fd) throws IOException;
+    private static native void loadSettings(String filesDir, AssetManager assets, String localeTag);
     private static native void setGameLanguage(int language);
     private static native void setSkipIntro(boolean skip);
 
@@ -62,6 +65,8 @@ public final class LauncherActivity extends Activity {
     private Button choose;
     private Button languageButton;
     private CheckBox skipIntro;
+    private Button play;
+    private Uri verifiedDisc;
     private int availableLanguages;
     private int discLanguage;
     private TextView discName;
@@ -72,6 +77,7 @@ public final class LauncherActivity extends Activity {
     public void onCreate(Bundle state) {
         super.onCreate(state);
         preferences = getSharedPreferences("launcher", MODE_PRIVATE);
+        loadSettings(getFilesDir().getAbsolutePath(), getAssets(), Locale.getDefault().toLanguageTag());
         setGameLanguage(preferences.getInt(GAME_LANGUAGE, AUTO_LANGUAGE));
         setSkipIntro(preferences.getBoolean(SKIP_INTRO, false));
         setContentView(createLauncher());
@@ -178,9 +184,21 @@ public final class LauncherActivity extends Activity {
         });
         card.addView(skipIntro, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView availability = text(R.string.runtime_unavailable, 15, MUTED, false);
-        availability.setPadding(0, dp(compact ? 6 : 12), 0, 0);
-        content.addView(availability);
+        if (BuildConfig.PACKAGE_GAME) {
+            play = launcherButton(R.string.play);
+            play.setEnabled(false);
+            play.setOnClickListener(v -> {
+                if (verifiedDisc != null) {
+                    startActivity(new Intent(this, GameActivity.class).setData(verifiedDisc)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                }
+            });
+            card.addView(play, new LinearLayout.LayoutParams(-1, -2));
+        } else {
+            TextView availability = text(R.string.runtime_unavailable, 15, MUTED, false);
+            availability.setPadding(0, dp(compact ? 6 : 12), 0, 0);
+            content.addView(availability);
+        }
         return root;
     }
 
@@ -299,6 +317,8 @@ public final class LauncherActivity extends Activity {
 
     private void checkDisc(Uri uri) {
         pending = uri;
+        verifiedDisc = null;
+        if (play != null) play.setEnabled(false);
         choose.setEnabled(false);
         languageButton.setEnabled(false);
         languageButton.setText(R.string.game_language);
@@ -354,6 +374,8 @@ public final class LauncherActivity extends Activity {
         }
         String previous = preferences.getString(ISO_URI, null);
         if (disc != null) {
+            verifiedDisc = uri;
+            if (play != null) play.setEnabled(true);
             availableLanguages = disc[1];
             discLanguage = disc[2];
             updateLanguageButton(disc[3]);
@@ -380,7 +402,8 @@ public final class LauncherActivity extends Activity {
         if (event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_A) {
             View focused = getCurrentFocus();
             View action = focused == null ? choose : focused;
-            if ((action == choose || action == languageButton || action == skipIntro) && action.isEnabled()) {
+            if ((action == choose || action == languageButton || action == skipIntro || action == play)
+                    && action.isEnabled()) {
                 if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
                     action.performClick();
                 }

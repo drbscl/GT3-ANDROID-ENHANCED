@@ -1,8 +1,26 @@
 #include <jni.h>
+#include <android/asset_manager_jni.h>
 
 #include "platform/disc_image.h"
 #include "platform/language.h"
 #include "platform/settings.h"
+#include "platform/ui_text.h"
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_gt3enhanced_android_LauncherActivity_loadSettings(JNIEnv *env, jclass, jstring filesDir,
+                                                         jobject assets, jstring localeTag)
+{
+    const char *dir = env->GetStringUTFChars(filesDir, nullptr);
+    if (dir) {
+        const char *locale = env->GetStringUTFChars(localeTag, nullptr);
+        if (locale) {
+            ui_text::initialize_android(AAssetManager_fromJava(env, assets), locale);
+            env->ReleaseStringUTFChars(localeTag, locale);
+        }
+        settings::load_android(dir);
+        env->ReleaseStringUTFChars(filesDir, dir);
+    }
+}
 
 extern "C" JNIEXPORT jintArray JNICALL
 Java_org_gt3enhanced_android_LauncherActivity_indexDisc(JNIEnv *env, jclass, jint fd)

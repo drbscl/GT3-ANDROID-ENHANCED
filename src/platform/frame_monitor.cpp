@@ -1,10 +1,18 @@
 /* frame_monitor.cpp - the frame time monitor of GT3 PC (frame_monitor.h). */
 #include "platform/frame_monitor.h"
+#ifdef __ANDROID__
+#include "platform_overlay_text.h"
+#include "platform/settings.h"
+#include "platform/ui_text.h"
+
+#include <chrono>
+#else
 #include "platform/gpu.h"
 #include "platform/overlay.h"
 #include "platform/settings.h"
 
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -16,23 +24,28 @@
 namespace frame_monitor {
 namespace {
 
+#ifndef __ANDROID__
 using overlay::rect;
 using overlay::rgba;
 using overlay::text;
 using overlay::text_width;
+#endif
 
 constexpr int kFrames = 300;                    /* the graph: the last 300 frames */
+#ifndef __ANDROID__
 constexpr float kTickMs = 1000.0f / 59.94f;
 /* The graph's heights in ms: the smallest that holds 1.5 x the 99th
  * percentile (it shrinks only once that is well below). */
 constexpr float kScales[] = {5.0f, 10.0f, 20.0f, 2.0f * kTickMs, 4.0f * kTickMs, 8.0f * kTickMs};
 float g_graphMs = 2.0f * kTickMs;
+#endif
 
 struct Frame {
     float ms;                                   /* since the frame before */
     uint8_t tick;                               /* it followed a game tick */
     float part[kParts];                         /* the breakdown (add) */
     float gpu;                                  /* the GPU's time (gpu_time; -1: not known) */
+#ifndef __ANDROID__
     float sec[kGpuSections];                    /* the GPU's sections (gpu_sections) */
     uint8_t hasSec;                             /* ... known */
     float exec[kExecKinds];                     /* EXECUTE's CPU profile (exec_profile) */
@@ -43,12 +56,14 @@ struct Frame {
     float execThread;                           /* the executor thread's busy ms (exec_thread; -1: none) */
     float sub;                                  /* PC: the submit thread's busy ms (exec_submit_thread; -1: none) */
     float subWait;                              /* the executor's ms waiting for it */
+#endif
 };
 
 /* The renderer's executor thread reports too (EXECUTE's profile, the GPU
  * times): every entry point takes it. */
 std::recursive_mutex g_lock;
 
+#ifndef __ANDROID__
 /* The GPU sections' names (gpu_section_names) */
 const char *g_secNames[kGpuSections];
 int g_secCount;
@@ -66,6 +81,7 @@ float g_curD3dWait;
 float g_curExecThread = -1.0f;
 float g_curSub = -1.0f;                     /* PC (2026-11-05): the submit thread (exec_submit_thread) */
 float g_curSubWait;
+#endif
 
 std::atomic<int> g_mode{MODE_OFF};
 Frame g_frames[kFrames];
@@ -73,13 +89,19 @@ int g_count;                                    /* recorded so far (at most kFra
 int g_next;                                     /* the slot of the next one */
 uint32_t g_seq;                                 /* frames recorded in all: the one being timed */
 float g_cur[kParts];                            /* the breakdown of the frame being timed */
-int64_t g_last;                                 /* QPC of the last present (0: none) */
-int64_t g_outputStart;                          /* output_begin's QPC (0: none) */
+int64_t g_last;                                 /* clock count of the last present (0: none) */
+int64_t g_outputStart;                          /* output_begin's clock count (0: none) */
+#ifdef __ANDROID__
+using Clock = std::chrono::steady_clock;
+constexpr double g_msPerCount = std::chrono::duration<double, std::milli>(Clock::duration(1)).count();
+#else
 double g_msPerCount;
+#endif
 int g_drawnTick = 1;                            /* the frame being drawn (note_frame) */
 int g_shownTick = 1;                            /* the one drawn before: Present shows it */
 int g_between;                                  /* frames are drawn between the ticks */
 
+#ifndef __ANDROID__
 const uint32_t kWhite = rgba(235, 235, 235, 255);
 const uint32_t kGrey = rgba(150, 150, 150, 255);
 const uint32_t kTick = rgba(255, 165, 40, 255);         /* a frame after a tick */
@@ -88,18 +110,24 @@ const uint32_t kSpike = rgba(255, 60, 60, 255);
 const uint32_t kRefreshLine = rgba(120, 190, 255, 200);
 const uint32_t kTickLine = rgba(255, 220, 90, 160);
 const uint32_t kGpuMark = rgba(245, 245, 245, 255);
+#endif
 
 /* The breakdown's rows, in the stack's order (bottom up), OTHER last. */
 enum { ROW_UPDATE, ROW_RECORD, ROW_EXECUTE, ROW_WAIT, ROW_OUTPUT, ROW_PRESENT, ROW_PACE, ROW_OTHER, kRows };
 const char *const kRowNames[kRows] = {"UPDATE", "RECORD", "EXECUTE", "GPU WAIT", "OUTPUT", "PRESENT", "PACE",
                                       "OTHER"};
+#ifndef __ANDROID__
 const uint32_t kRowColors[kRows] = {
     rgba(255, 170, 60, 255),  rgba(240, 220, 90, 255), rgba(90, 160, 255, 255), rgba(255, 70, 70, 255),
     rgba(90, 220, 220, 255),  rgba(190, 120, 255, 255), rgba(125, 125, 125, 255), rgba(75, 75, 75, 255),
 };
+#endif
 
 int64_t qpc()
 {
+#ifdef __ANDROID__
+    return Clock::now().time_since_epoch().count();
+#else
     LARGE_INTEGER v;
     QueryPerformanceCounter(&v);
     if (g_msPerCount == 0.0) {
@@ -108,6 +136,7 @@ int64_t qpc()
         g_msPerCount = 1000.0 / (double)f.QuadPart;
     }
     return v.QuadPart;
+#endif
 }
 
 /* A frame's rows: EXECUTE without its GPU wait, OTHER what the parts leave
@@ -144,6 +173,7 @@ Frame *recorded_frame(uint32_t seq)
     return &g_frames[((g_next - (int)back) % kFrames + kFrames) % kFrames];
 }
 
+#ifndef __ANDROID__
 /* PC (2026-11-07): the longest of n names (characters, at least `least'):
  * the tables' name columns are as wide as their names.  The columns were a
  * fixed 11 / 9 characters: TARGET COPIES and FLARE QUERIES ran into the next
@@ -535,6 +565,7 @@ void build(int bw, int bh)
     if (verbose)
         draw_verbose(px + pw + 4.0f * s, py, pw, pad, lineH, s, bw, bh);
 }
+#endif
 
 } // namespace
 
@@ -589,6 +620,7 @@ void gpu_time(uint32_t seq, double ms)
         f->gpu = (float)ms;
 }
 
+#ifndef __ANDROID__
 void exec_profile_names(const char *const *kinds, int nKinds, const char *const *counts, int nCounts)
 {
     std::lock_guard<std::recursive_mutex> hold(g_lock);
@@ -649,6 +681,7 @@ void gpu_sections(uint32_t seq, const float *ms, int n)
         f->sec[i] = i < n ? ms[i] : 0.0f;
     f->hasSec = 1;
 }
+#endif
 
 void output_begin()
 {
@@ -675,6 +708,7 @@ void presented()
         f.tick = (uint8_t)(g_shownTick != 0);
         memcpy(f.part, g_cur, sizeof(f.part));
         f.gpu = -1.0f;
+#ifndef __ANDROID__
         f.hasSec = 0;
         memcpy(f.exec, g_curExec, sizeof(f.exec));
         memcpy(f.counts, g_curCounts, sizeof(f.counts));
@@ -684,12 +718,14 @@ void presented()
         f.execThread = g_curExecThread;
         f.sub = g_curSub;
         f.subWait = g_curSubWait;
+#endif
         g_next = (g_next + 1) % kFrames;
         if (g_count < kFrames)
             g_count++;
         g_seq++;
     }
     memset(g_cur, 0, sizeof(g_cur));
+#ifndef __ANDROID__
     memset(g_curExec, 0, sizeof(g_curExec));
     memset(g_curCounts, 0, sizeof(g_curCounts));
     g_curHasExec = false;
@@ -698,9 +734,81 @@ void presented()
     g_curExecThread = -1.0f;
     g_curSub = -1.0f;
     g_curSubWait = 0.0f;
+#endif
     g_last = now;
 }
 
+#ifdef __ANDROID__
+void reset_samples()
+{
+    std::lock_guard<std::recursive_mutex> hold(g_lock);
+    g_count = g_next = 0;
+    g_last = g_outputStart = 0;
+    memset(g_cur, 0, sizeof(g_cur));
+}
+
+std::string overlay_text(double refreshHz)
+{
+    const Mode selected = mode();
+    if (selected == MODE_OFF)
+        return {};
+    const bool detailed = selected >= MODE_DETAILED;
+    const bool verbose = selected == MODE_VERBOSE;
+    float sorted[kFrames];
+    float rowSum[kRows] = {}, rowMax[kRows] = {};
+    float minimum = 0, maximum = 0;
+    double sum = 0;
+    int count, tickFrames = 0, between;
+    {
+        std::lock_guard<std::recursive_mutex> hold(g_lock);
+        count = g_count;
+        between = g_between;
+        for (int i = 0; i < count; ++i) {
+            const Frame &f = g_frames[i];
+            sum += f.ms;
+            if (detailed) {
+                sorted[i] = f.ms;
+                minimum = i == 0 ? f.ms : std::min(minimum, f.ms);
+                maximum = std::max(maximum, f.ms);
+                tickFrames += f.tick != 0;
+            }
+            if (verbose) {
+                float row[kRows];
+                frame_rows(f, row);
+                for (int r = 0; r < kRows; ++r) {
+                    rowSum[r] += row[r];
+                    rowMax[r] = std::max(rowMax[r], row[r]);
+                }
+            }
+        }
+    }
+    if (count == 0)
+        return tr("WAITING FOR FRAMES");
+    std::string text = trf("FPS %.1f   %.2f MS", sum > 0 ? count * 1000.0 / sum : 0, sum / count);
+    if (!detailed)
+        return text;
+    const int p99 = (count - 1) * 99 / 100;
+    std::nth_element(sorted, sorted + p99, sorted + count);
+    text += '\n';
+    text += trf("MIN %.2f  MAX %.2f  99%% %.2f MS", minimum, maximum, sorted[p99]);
+    text += '\n';
+    text += trf("%.0f HZ  VSYNC %s", refreshHz, settings::vsync() ? tr("ON") : tr("OFF"));
+    text += '\n';
+    text += between ? trf("%d AFTER A TICK  %d BETWEEN TICKS", tickFrames, count - tickFrames)
+                    : tr("ONE FRAME PER TICK");
+    if (verbose) {
+        text += '\n';
+        text += tr("BREAKDOWN, MS (AVG / MAX)");
+        for (int r = 0; r < kRows; ++r) {
+            if (r == ROW_WAIT && rowMax[r] == 0)
+                continue;
+            text += '\n';
+            text += trf("%s  %.2f / %.2f", tr(kRowNames[r]), rowSum[r] / count, rowMax[r]);
+        }
+    }
+    return text;
+}
+#else
 void present(ID3D11RenderTargetView *bb)
 {
     if (!shown() || bb == nullptr)
@@ -717,5 +825,6 @@ void present(ID3D11RenderTargetView *bb)
     }
     overlay::end(bb);
 }
+#endif
 
 } // namespace frame_monitor

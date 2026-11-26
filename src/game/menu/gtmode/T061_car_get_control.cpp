@@ -42,6 +42,7 @@
                                                create_car_get_message */
 /* The rest adds no type name. */
 #include "engine/pgl/G001_flare.h"                /* gfx_vsync, tex1_variation_count, Tex1Image */
+#include "engine/pgl/tex1_file.h"
 #include "game/app/T000_main.h"                 /* MovieParam */
 #include "game/menu/framework/T051_movie_entry.h"          /* play_movie (only retail T051 has MovieControl's /
                                                MovieRender's type names: u013's data pass) */
@@ -59,10 +60,11 @@
 #include "game/data/T435_product_config.h"       /* ProductConfig (the prize sets), product_config */
 #include "game/car/model/T446_car_model.h"            /* car_model_path */
 #include "engine/gfx/T451_model_set.h"            /* ModelSet (the body's textures) */
-#include "game/car/model/T456_car_model_file.h"       /* CarModelFile, carmodelfile_relocate */
+#include "game/car/model/T456_car_model_file.h"
 #include "game/sound/T464_bgm.h"                  /* bgm_stop */
 #include "game/data/T481_car_data_base.h"        /* nameToCode */
 #include "game/data/T482_car_equipments.h"       /* CarEquipments */
+#include "engine/io/T502_file_resolve.h"
 #include "engine/io/T503_vol_thread.h"           /* file_read_blocking, vol_device_object */
 #include "game/menu/framework/T212_menu_car.h"             /* PC: menu_car_buffer_need */
 #include "game/app/pc_prize_cars.h"              /* PC: the prize car randomizer */
@@ -90,7 +92,7 @@ static u32 s_carModelPlace = CAR_MODEL_BUF_SIZE;
  * ((int)(variations * random + 0.5), 0 if that is past the last).  Returns
  * code, or NULL if the car is not in the database. */
 // FUNC 0x0013E918 car_get_load_car
-const char *car_get_load_car(const char *code, CarModelFile *buf, u32 color, CarGetEntry *out)
+const char *car_get_load_car(const char *code, void *buf, u32 color, CarGetEntry *out)
 {
     CarEquipments equip;                    /* sp+0x000 CarEquipments::CarEquipments */
     char path[0x40];                        /* sp+0x1F0 */
@@ -103,16 +105,23 @@ const char *car_get_load_car(const char *code, CarModelFile *buf, u32 color, Car
     /* PC (ROADMAP 18): the whole file into buf's place (s_carModelPlace:
      * car_get_prizes made it as big as the sets' biggest model needs), not
      * CAR_MODEL_BUF_SIZE bytes of it; nothing past the place */
-    file_read_blocking_cap(path, buf, (int)s_carModelPlace, 1, &vol_device_object);
-    carmodelfile_relocate(buf);
-    ModelSet *body = buf->body;
+    FileLoc loc;
+    if (file_resolve(path, &loc, &vol_device_object) != 0 || loc.size > s_carModelPlace)
+        return NULL;
+    void *bytes = file_read_blocking_cap(path, buf, (int)s_carModelPlace, 1, &vol_device_object);
+    CarModelFile *file = carmodelfile_decode(bytes, loc.size);
+    if (file == NULL || file->body == NULL || file->tire == NULL || file->wheel == NULL) {
+        carmodelfile_release(file);
+        return NULL;
+    }
+    ModelSet *body = file->body;
     u32 index = 0;
     if (color != (u32)-1) {
         equip.setColorCode(color);
         index = equip.colorIndex;
     }
     u32 variations = 0;
-    if (body->tex != NULL && body->tex[0] != NULL)
+    if (body->nTex != 0 && body->tex != NULL && body->tex[0] != NULL)
         variations = tex1_variation_count(body->tex[0]);
     if (color == (u32)-1 || !(index < variations)) {
         f32 r = raceRandomFloat(1);
@@ -121,7 +130,7 @@ const char *car_get_load_car(const char *code, CarModelFile *buf, u32 color, Car
             index = 0;
     }
     equip.setColorIndex(index);
-    out->model = buf;
+    out->model = file;
     out->code = code;
     out->name = equip.getName1();
     out->color = equip.colorIndex;
@@ -322,8 +331,6 @@ int car_get_prizes(const char *race, int arg)
         }
     }
 
-    CarModelFile *models[CAR_GET_MAX_CARS]; /* sp+0x40 */
-    memset(models, 0, sizeof(models));
     /* PC (ROADMAP 18): each car's place and the picture sized from their
      * files (the retail sizes at least) */
     pc_menu_race_model_set_prizes(pc_menu_race_model());   /* PC (2026-11-12): these prizes' models */
@@ -336,19 +343,31 @@ int car_get_prizes(const char *race, int arg)
     void *modelMem = memalign(0x40, most * stride + envSize);  /* sp+0xF8C */
     if (modelMem == NULL)
         return 0;
-    for (i = 0; i < most; i++) {
-        if (i == 0)
-            models[0] = (CarModelFile *)modelMem;
-        else
-            models[i] = (CarModelFile *)((u8 *)models[i - 1] + stride);
-    }
-    Tex1Image *envImage = (Tex1Image *)((u8 *)models[most - 1] + stride);  /* sp+0xF90 */
+    auto *envBytes = static_cast<u8 *>(modelMem) + most * stride;
     void *heap = memalign(0x40, CAR_GET_HEAP_SIZE); /* sp+0xF94 */
     if (heap == NULL) {
         free(modelMem);
         return 0;
     }
-    file_read_blocking_cap("menu/prize_get.img", envImage, envSize, 1, &vol_device_object);   /* PC: _cap */
+    void *envRaw = file_read_blocking_cap("menu/prize_get.img", envBytes, envSize, 1, &vol_device_object);
+#if UINTPTR_MAX > UINT32_MAX
+    const size_t envLength = file_read_payload_size("menu/prize_get.img", 1);
+    const size_t envMetaSize = tex1_file_size(envRaw, envLength, 0);
+    void *envMeta = envMetaSize ? memalign(kModelSetFileAlignment, envMetaSize) : NULL;
+    Tex1Image *envImage = envMeta ? tex1_file_build(envMeta, envMetaSize, envRaw, envLength, 0) : NULL;
+#else
+    auto *envImage = static_cast<Tex1Image *>(envRaw);
+    if (envImage != NULL)
+        tex1_relocate(envImage);
+#endif
+    if (envImage == NULL || !envImage->nTex) {
+#if UINTPTR_MAX > UINT32_MAX
+        free(envMeta);
+#endif
+        free(modelMem);
+        free(heap);
+        return 0;
+    }
 
     for (i = 0; i < nSets; i++) {
         if (getGameStatus()->pcGarageFull()) {  /* PC: was getCarNum() >= GARAGE_MAX_CARS (200) */
@@ -363,7 +382,7 @@ int car_get_prizes(const char *race, int arg)
         int ok = 1;                         /* sp+0xF98 */
         const char *set = prizes.getSet(i);
         int cars = product_config()->prizeCarCount(set);
-        CarGetEntry entries[CAR_GET_MAX_CARS];  /* sp+0x50 */
+        CarGetEntry entries[CAR_GET_MAX_CARS]{}; /* sp+0x50 */
         for (int j = 0; j < cars; j++) {
             int replaced = 0;               /* sp+0xF84 */
             u32 color = (u32)-1;            /* a replaced (regional) car: a random colour */
@@ -376,7 +395,8 @@ int car_get_prizes(const char *race, int arg)
             weights[j] = weight;
             if (weight < 1.0f)
                 weights[j] = 1.0f;
-            if (car_get_load_car(code, models[j], color, &entries[j]) == NULL) {
+            void *slot = static_cast<u8 *>(modelMem) + j * stride;
+            if (car_get_load_car(code, slot, color, &entries[j]) == NULL) {
                 ok = 0;
                 break;
             }
@@ -398,8 +418,14 @@ int car_get_prizes(const char *race, int arg)
             if (cars == 1)
                 getGameStatus()->prizeSets.set(set);
         }   /* ~ctl: RootObject::~RootObject, GameObject::~GameObject (render), ControlBase::~ControlBase (flags 2) */
+        for (int j = 0; j < cars; j++)
+            carmodelfile_release(entries[j].model);
         menu_heap_pop();
     }
+#if UINTPTR_MAX > UINT32_MAX
+    tex1_overflow(envImage, 0);
+    free(envMeta);
+#endif
     free(modelMem);
     free(heap);
     return 1;

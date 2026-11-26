@@ -861,7 +861,7 @@ void seq_init(void)
         SeqChannel *ch;
         int i;
 
-        memset(&g_002FF958, 0, sizeof(SeqSystem));
+        memset(&g_002FF958, 0, sizeof(g_002FF958));
         g_002FF958.head = NULL;
         g_002FF958.volume = SND_VOL_FULL;
         g_002FF958.nextChannel = 0;
@@ -1146,19 +1146,20 @@ void seq_start(Sequence *seq, SeqgEntry *e, InstBank *bank)
         u8 *pos = e->tracks[k];
         u32 byte;
 
-        /* The first delta byte through a local, the rest through
-         * track->pos (retail reloads pos / wait in the loop).  Left: retail
-         * stores wait before the incremented pos (pos in the beqz slot). */
         track->pos = pos;
-        track->wait = *pos++;
-        track->pos = pos;
-        if (track->wait & 0x80) {
-            track->wait &= 0x7F;
-            do {
-                byte = *track->pos;
-                track->pos++;
-                track->wait = (track->wait << 7) + (byte & 0x7F);
-            } while (byte & 0x80);
+        track->wait = 0;
+        if (pos != NULL) {
+            /* The first delta byte through a local, the rest through track->pos. */
+            track->wait = *pos++;
+            track->pos = pos;
+            if (track->wait & 0x80) {
+                track->wait &= 0x7F;
+                do {
+                    byte = *track->pos;
+                    track->pos++;
+                    track->wait = (track->wait << 7) + (byte & 0x7F);
+                } while (byte & 0x80);
+            }
         }
         track->volume = 0x4000;
         track->volScaled = seq->volEff;

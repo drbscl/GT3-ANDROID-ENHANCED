@@ -454,7 +454,9 @@ void USBSteeringPort::update()
     }
 
     if (status == PORT_NONE) {
-        pjoy_get_info(usbPort, &info);
+        // The wheel may have been unplugged since the state was read.
+        if (pjoy_get_info(usbPort, &info) != PJOY_STATE_OK)
+            return;
         if (info.vendor == USB_VENDOR_6F8) {
             centred = 1;
         } else if (info.vendor == USB_VENDOR_LOGITECH) {

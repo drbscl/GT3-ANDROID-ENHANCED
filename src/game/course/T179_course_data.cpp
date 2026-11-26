@@ -36,22 +36,34 @@
 #include "game/camera/T172_course_camera.h"        /* CourseCamera::relocate */
 #include "game/race/core/T131_race_ps2_render.h"      /* Matrix44 */
 #include "engine/pgl/G001_flare.h"                /* gfx_*, gs_*, pgl_*, vu0_*, tex1_relocate, PGL_* */
-#include "game/sound/car_sound_internal.h"      /* FlareSourceData, RaceMiniMapData */
+#include "game/race/display/race_display_draw_internal.h"  /* FlareSourceData */
+#include "game/race/display/race_meters_internal.h"        /* RaceMiniMapData */
 #include "game/app/pc_frame.h"              /* PC: pc_anim_stepped (the dynamic frame rate) */
 #include "game/app/pc_detail.h"             /* PC: the render distance (course_draw) */
 #include "game/app/pc_course_scale.h"       /* PC: the course scale's draws */
+#include "game/course/course_file.h"
+#if UINTPTR_MAX > UINT32_MAX
+#include "engine/pgl/native/pgl_bridge.h"  /* Renderer notification for native model packets. */
+#endif
 
+void course_draw_parts(CourseData *cd, const u16 *parts, int flags);
+void course_reset_anims(CourseData *cd);
+void course_release_clut_anims(CourseData *cd, int id);
+
+#if UINTPTR_MAX == UINT32_MAX
 /* p moved by delta bytes. */
 template <class T> static inline T *reloc(T *p, int delta)
 {
     return (T *)((u8 *)p + delta);
 }
+#endif
 
 /* F_001A9240's scale of model58 (and of its fog). */
 #define COURSE_SKY_SCALE        0.01f
 /* course_draw's flags: bit 0 draws model78 (the SpriteModel) too. */
 #define COURSE_DRAW_SPRITES     0x1
 
+#if UINTPTR_MAX == UINT32_MAX
 /* *p moved by delta bytes. */
 template <class T> static inline void reloc_at(T **p, int delta)
 {
@@ -151,11 +163,50 @@ void course_data_relocate(CourseData *cd)
     if (cd->unk_64 != 0)
         cd->unk_64 = reloc((u8 *)cd->unk_64, delta);
 }
+#else
+CourseData *course_data_relocate(void *file, size_t bytes, const char *&error)
+{
+    CourseData *cd = course_data_from_file(file, bytes, error);
+    if (!cd)
+        return nullptr;
+    ModelSet *const models[] = {cd->model04, cd->envModel, cd->model24, cd->model34,
+                               cd->model54, cd->model58, cd->envSky, cd->model60, cd->model6C};
+    for (size_t i = 0; i < sizeof(models) / sizeof(models[0]); ++i) {
+        ModelSet *m = models[i];
+        if (!m || !m->packets)
+            continue;
+        size_t first = 0;
+        while (models[first] != m)
+            ++first;
+        if (first == i)
+            pglr_modelset_loaded(reinterpret_cast<const void *const *>(m->packets), m->nPackets);
+    }
+    if (cd->model78) {
+        for (u16 i = 0; i < cd->model78->nPackets; ++i)
+            if (auto *p = cd->model78->packets[i])
+                pglr_model_loaded(p);
+    }
+    if (cd->objs) {
+        g_002C04B8 = *cd->objs->obj[0];
+        for (u32 i = 0; i < cd->objs->count; ++i) {
+            if (const GadgetShape *shape = cd->objs->obj[i]) {
+                ModelSet *m = shape->model;
+                if (m->packets)
+                    pglr_modelset_loaded(reinterpret_cast<const void *const *>(m->packets), m->nPackets);
+            }
+        }
+    }
+    return cd;
+}
+#endif
 
 // FUNC 0x001A9178 F_001A9178
-//   Empty (called by RaceCourse::unload).
+//   RaceCourse::unload. The serialized file remains in the course arena.
 void F_001A9178(CourseData *cd)
 {
+#if UINTPTR_MAX > UINT32_MAX
+    free(cd);
+#endif
 }
 
 // FUNC 0x001A9180 F_001A9180

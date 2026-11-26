@@ -185,7 +185,53 @@ SeInf *sound_decode_effects(void *bytes, size_t size, void *(*alloc)(size_t), vo
     return inf;
 }
 
+SeqgArchive *sound_decode_sequences(void *bytes, size_t size, void *(*alloc)(size_t), void (*release)(void *))
+{
+    const Archive a{static_cast<const u8 *>(bytes), size};
+    constexpr size_t header = 0x0c;
+    constexpr size_t stride = 8 + 4 * SEQ_NUM_TRACKS;
+    if (!bytes || size < header || a.word(0) != SEQG_MAGIC)
+        return nullptr;
+    const u32 base = a.word(4);
+    const u32 count = a.word(8);
+    if (!count || !a.array(header, count, stride))
+        return nullptr;
+
+    static_assert(alignof(SeqgArchive) >= alignof(SeqgEntry));
+    auto *mem = static_cast<u8 *>(alloc(sizeof(SeqgArchive) + sizeof(SeqgEntry) * count));
+    if (!mem)
+        return nullptr;
+    auto *bank = new (mem) SeqgArchive{bytes, count, reinterpret_cast<SeqgEntry *>(mem + sizeof(SeqgArchive))};
+    const size_t tracksBegin = header + stride * count;
+    for (u32 i = 0; i < count; ++i) {
+        const size_t off = header + stride * i;
+        const u32 fields = a.word(off);
+        auto &entry = *new (bank->entries + i) SeqgEntry;
+        entry.volume = u16(fields);
+        entry.unk_02 = u16(fields >> 16);
+        entry.tempo = static_cast<s32>(a.word(off + 4));
+        if (entry.tempo <= 0) {
+            release(mem);
+            return nullptr;
+        }
+        for (int k = 0; k < SEQ_NUM_TRACKS; ++k) {
+            const u32 address = a.word(off + 8 + 4 * k);
+            entry.tracks[k] = nullptr;
+            if (address != 0) {
+                const u32 trackOffset = address - base;
+                if (trackOffset < tracksBegin || trackOffset >= size) {
+                    release(mem);
+                    return nullptr;
+                }
+                entry.tracks[k] = static_cast<u8 *>(bytes) + trackOffset;
+            }
+        }
+    }
+    return bank;
+}
+
 AdsInf *bgm_load_ads_archive(const char *path) { return load(path, bgm_decode_ads); }
 MusicInf *bgm_load_music_archive(const char *path) { return load(path, bgm_decode_music); }
 SeInf *sound_load_effects_archive(const char *path) { return load(path, sound_decode_effects); }
+SeqgArchive *sound_load_sequence_archive(const char *path) { return load(path, sound_decode_sequences); }
 #endif

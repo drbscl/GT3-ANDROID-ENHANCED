@@ -1,9 +1,8 @@
 /* settings.h - the settings of GT3 PC (gt3pc.ini).
  *
- * gt3pc.ini lives in the game folder (paths::game_dir()); the launcher
- * writes it (docs/launcher.md, "Settings"), the game reads it at start and
- * writes back what the player changes in the game itself (the window's size
- * and place).  A missing file or key gives the default.
+ * On Windows the launcher writes gt3pc.ini and the game reads it at startup.
+ * Android reads it from the app's private files directory. Both write back
+ * changes made by the game. A missing file or key gives the default.
  *
  *   [Display]
  *   Mode=windowed | borderless | fullscreen
@@ -377,8 +376,13 @@ struct Display {
 enum class AntiAliasing { off, fxaa, msaa2, msaa4, msaa8, agss2, agss4, agss8 };
 constexpr int kAntiAliasingCount = 8;
 
-/* Reads gt3pc.ini (after paths::init). */
+/* Reads gt3pc.ini from the configured settings path. */
 void load();
+#ifdef __ANDROID__
+/* Call at process startup, after setting the Android UI locale/assets and
+ * before applying launcher choices or starting the game. */
+void load_android(const char *files_dir);
+#endif
 const Display &display();
 
 /* The window's client size and place in windowed mode, written to
@@ -726,7 +730,7 @@ int language();
 void set_language(int lang);
 const char *language_name(int lang);    /* the ini value ("auto", "english_uk"...) */
 #ifdef __ANDROID__
-/* Launcher preference; affects the first opening movie, not attract mode. */
+/* [Game] SkipIntro affects the first opening movie, not attract mode. */
 bool skip_intro();
 void set_skip_intro(bool skip);
 #endif

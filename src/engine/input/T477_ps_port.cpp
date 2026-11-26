@@ -433,13 +433,14 @@ void PSPort::translate(Control &c)
     if (status != PORT_CONNECTED)
         return;
     c.setPSType(st.psType);
-    /* channels[i] = data[4 + i] for 32 bytes: the last 4 come from past the
-     * 0x20-byte data (actEnable, +0x34..+0x37). */
-    /* the same bytes without indexing past data.b, which GCC 14 may take
-     * as the loop's end (PSPort +0x18, the same offset in both layouts) */
-    const u8 *src = (const u8 *)this + 0x18;
-    for (int ch = 0; ch < CHAN_COUNT; ch++)
-        c.channels[ch] = src[ch];
+    // Use the packet's named field: the host vtable changes its offset on ARM64.
+    // Retail's final four channels were the bytes following the packet.
+    constexpr int packetChannels = sizeof(st.data.b) - 4;
+    for (int ch = 0; ch < packetChannels; ++ch)
+        c.channels[ch] = st.data.b[ch + 4];
+    const auto *actBytes = reinterpret_cast<const u8 *>(&actEnable);
+    for (int ch = packetChannels; ch < CHAN_COUNT; ++ch)
+        c.channels[ch] = actBytes[ch - packetChannels];
     u32 raw = ((st.data.b[2] << 8) | st.data.b[3]) ^ 0xFFFF;   /* active low */
     u32 buttons = 0;
     switch (st.psType) {

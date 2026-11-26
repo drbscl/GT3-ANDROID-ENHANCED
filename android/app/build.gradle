@@ -2,6 +2,8 @@ plugins {
     id 'com.android.application' version '8.11.1'
 }
 
+def packageGame = providers.gradleProperty('gt3PackageGame').map { it.toBoolean() }.orElse(true).get()
+
 android {
     namespace 'org.gt3enhanced.android'
     compileSdk 35
@@ -13,12 +15,18 @@ android {
         targetSdk 35
         versionCode 1
         versionName '0.1'
+        buildConfigField 'boolean', 'PACKAGE_GAME', packageGame.toString()
         ndk {
             abiFilters 'arm64-v8a', 'armeabi-v7a'
         }
         externalNativeBuild.cmake {
             arguments '-DANDROID_STL=c++_static'
+            arguments "-DGT3_ANDROID_PACKAGE_GAME=${packageGame ? 'ON' : 'OFF'}"
         }
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     externalNativeBuild.cmake {
@@ -35,6 +43,10 @@ android {
 def launcherAssets = layout.buildDirectory.dir('generated/launcherAssets')
 def copyLauncherArt = tasks.register('copyLauncherArt', Sync) {
     from(rootProject.file('../launcher_bg.png'))
+    from(rootProject.file('../lang')) {
+        include '*.po'
+        into 'lang'
+    }
     into(launcherAssets)
 }
 android.sourceSets.main.assets.srcDir(launcherAssets)

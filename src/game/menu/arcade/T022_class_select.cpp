@@ -93,14 +93,16 @@ void ArcadeControl::showClassPicture()
 {
     g_002CDC10.stopAndWait();
     const char *label = getClassLabel(class1.value);
-    /* PC (the Japanese menus may have no such item: their code has no still) */
-    if (mpegClass != NULL && mpegClass->setStill(PC_STILL_CLASS, label) != 0)
+    if (!mpegClass)
+        return;                             /* the Japanese menus may have no still item */
+#ifdef _WIN32
+    if (mpegClass->setStill(PC_STILL_CLASS, label) != 0)
         return;
+#endif
     if (courseIpic == NULL)
         return;                             /* PC: no course stills (ArcadeControl::load) */
     IpicArchive archive(courseIpic);
-    archive.find(&ipic, label);
-    mpegClass->setIpic(&ipic);
+    mpegClass->setIpic(archive.find(&ipic, label) ? &ipic : nullptr);
 }
 
 /* "<class>_logo" of the player's class. */

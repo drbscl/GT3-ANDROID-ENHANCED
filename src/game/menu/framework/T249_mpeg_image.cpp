@@ -18,7 +18,9 @@
 #include "engine/pgl/G001_flare.h"                /* gfx_* / gs_* / pgl_* (the GS driver) */
 #include "engine/media/native/media_services.h"     /* PC: gt3m_movie_aspect */
 #include "game/app/pc_aspect.h"                 /* PC: pc_movie_fit */
+#ifdef _WIN32
 #include "game/app/pc_still.h"                  /* PC: the stills */
+#endif
 #include "game/menu/framework/render_base_internal.h"
 
 namespace gt2k_menu {
@@ -35,7 +37,9 @@ MpegImage::MpegImage(Tex1Image *tex)
     vh     = 1.0f;
     mirror = 0;
     pixels = NULL;
+#ifdef _WIN32
     pcStill = 0;                            /* PC */
+#endif
 }
 
 // FUNC 0x001CBEF0 gt2k_menu::MpegImage::MpegImage
@@ -48,7 +52,9 @@ MpegImage::MpegImage(MenuLayoutItem *res, PageLayout *layout)
     vh     = 1.0f;
     mirror = 0;
     pixels = NULL;
+#ifdef _WIN32
     pcStill = 0;                            /* PC */
+#endif
 }
 
 /* index.txt: gt2k_menu::MpegImage::virtual_0.  Frees the picture. */
@@ -68,7 +74,9 @@ MpegImage::~MpegImage()
 // FUNC 0x001CBFC8 gt2k_menu::MpegImage::setIpic
 void MpegImage::setIpic(Ipic *pic)
 {
+#ifdef _WIN32
     pcStill = 0;                            /* PC */
+#endif
     void *old = pixels;
     if (old != NULL) {
         pixels = NULL;
@@ -96,6 +104,7 @@ void MpegImage::setIpic(Ipic *pic)
     picHeight = pic->height;
 }
 
+#ifdef _WIN32
 /* PC (no original): see T249_mpeg_image.h. */
 int MpegImage::setStill(int slot, const char *name)
 {
@@ -105,6 +114,7 @@ int MpegImage::setStill(int slot, const char *name)
     pcStill = slot + 1;
     return 1;
 }
+#endif
 
 /* The texture coordinates of the movie frame: its buffer is the frame width
  * rounded up to 64, the texture texW x texH.
@@ -220,6 +230,7 @@ void MpegImage::drawMovie(f32 qw, f32 qh, u32 colorMask)
     pgl_draw_strip(verts, NULL, colors, uv, 4);
 }
 
+#ifdef _WIN32
 /* PC (no original): the still, its host image set as uploadGpu (T253) sets the
  * movie's and drawn as drawMovie: qw x qh about the item's centre, its colours
  * masked.  Its picture fills the TEX0's square, so u0 .. vh are the picture's
@@ -256,6 +267,7 @@ void MpegImage::drawStill(f32 qw, f32 qh, u32 colorMask)
     uv[3].v = v0 + vh;
     pgl_draw_strip(verts, NULL, colors, uv, 4);
 }
+#endif
 
 /* Slot 2, the draw (index.txt: gt2k_menu::MpegImage::virtual_2): the movie
  * frame (if the movie has one), else the picture, else the texture.
@@ -276,12 +288,14 @@ void MpegImage::virtual_2()
             drawMovie(w, h, 0xFF000000u);
         drawMovie(movieW, movieH, 0xFFFFFFFFu);
         g_002CDC10.release();
+#ifdef _WIN32
     } else if (pcStill != 0) {              /* PC */
         f32 stillW = w, stillH = h;
         const f32 aspect = pc_still_aspect(pcStill - 1);
         if (aspect > 0.0f && pc_movie_fit(aspect * uw / vh, &stillW, &stillH) != 0)
             drawStill(w, h, 0xFF000000u);
         drawStill(stillW, stillH, 0xFFFFFFFFu);
+#endif
     } else if (pixels != NULL) {
         drawIpic();
     } else if (texSet != NULL) {

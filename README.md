@@ -16,8 +16,8 @@ configure the settings, and play.
 
 ## Android
 
-The [Android launcher](android/README.md) is built separately from Windows.
-It can select and inspect GT3 ISOs; native game playback is not yet available.
+The [Android app](android/README.md) builds separately from Windows and launches
+the native game from a user-selected GT3 ISO.
 
 
 

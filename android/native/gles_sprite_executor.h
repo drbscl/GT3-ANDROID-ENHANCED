@@ -5,14 +5,13 @@
 #include <vector>
 
 #include "engine/pgl/native/pgl_commands.h"
+#include "engine/pgl/native/vif_model.h"
 #include "gles_render_target.h"
 #include "gles_sprites.h"
 #include "gs_texture.h"
 
-// Executes GS sprite command lists on a current GLES context. Returns false
-// on an unsupported command/state; the caller must not present that frame.
-// It does not implement models, target feedback, shared depth or
-// destination-alpha tests. GS state persists between submissions.
+// Executes GS command lists on a current GLES context. Returns false on an
+// unsupported command/state; the caller must not present that frame.
 class GlesSpriteExecutor {
 public:
     using Sublists = std::unordered_map<const void *, pglr::CmdList>;
@@ -23,6 +22,9 @@ public:
     };
     bool submit(const pglr::CmdList &list, const Sublists *sublists = nullptr);
     bool upload(const pglr::CmdUpload &image);
+    void model_written(const void *model);
+    void model_loaded(const void *model);
+    void modelset_loaded(const void *const *packets, int count);
     bool blit(uint32_t frameBlock, GLuint destination, GlesRenderTarget::Rect source,
               GlesRenderTarget::Rect output, GLenum filter) const;
     bool blit_display(uint32_t frameBlock, uint32_t psm, int x, int y, int w, int h,
@@ -35,8 +37,12 @@ private:
         uint32_t psm = 0;
         bool declared = false;
         bool needsClear = true;
-        GlesRenderTarget target;
-        int zBuffer = -1;
+        GlesRenderTarget target{false};
+    };
+    struct Depth {
+        GlesRenderTarget target{GlesRenderTarget::Format::Depth};
+        int width = 0, height = 0;
+        uint32_t psm = 0;
     };
     struct Texture {
         GlesGsTexture res;
@@ -44,18 +50,51 @@ private:
         uint64_t upload = 0;
         uint64_t palette = 0;
     };
+    struct ModelPart {
+        const void *data = nullptr;
+        uint16_t qwc = 0, tex = 0;
+        uint8_t mode = 0;
+        bool decoded = false;
+        gt3vif::Mesh mesh;
+    };
+    struct Model {
+        uint64_t used = 0;
+        unsigned overlay = 0;
+        std::vector<ModelPart> parts;
+        bool registeredSet = false;
+    };
 
     bool execute(const pglr::CmdList &list, const Sublists *sublists, unsigned depth);
     bool command(pglr::CmdType type, const void *payload);
     bool define_target(const pglr::CmdTarget &target);
     bool readback(const pglr::CmdReadback &read);
     bool half_blend(const pglr::CmdHalfBlend &cmd);
+    bool color_correct(const pglr::CmdPfxColor &cmd);
+    bool split_planes(const pglr::CmdPfxSplit &cmd);
+    bool post_aa(const pglr::CmdPostAa &cmd);
+    bool flare_query(const PglrFlareQuery &query);
+    bool gpu_section(int id);
+    bool snapshot(Frame &frame);
     static bool prepare(Frame &frame);
+    Depth *depth(uint32_t block, uint32_t psm, int width, int height, int nativeW, int nativeH);
+    bool copy_depth(Frame &frame, uint32_t block, const pgl::gs::DrawState &state, const pgl::gs::Regs &regs,
+                    const pgl::prim::GsVertex *vertices, int count);
     bool draw(const pglr::CmdPrim &prim);
+    void project_immediate(const pgl::prim::GsVertex *vertices, int count, pgl::gs::PrimType type,
+                           const GlesSprites::View &view);
+    struct ModelBatch {
+        const pglr::CmdModel &command;
+        const gt3vif::Mesh &mesh;
+        const gt3vif::Batch &batch;
+        unsigned overlay;
+        float flare;
+    };
     bool draw(uint32_t bits, const pgl::prim::GsVertex *vertices, int count,
-              const pglr::CmdStrip *strip = nullptr, const pglr::CmdTri16 *tri16 = nullptr);
+              const pglr::CmdStrip *strip = nullptr, const pglr::CmdTri16 *tri16 = nullptr,
+              const ModelBatch *model = nullptr);
     bool draw_strip(const pglr::CmdStrip &strip);
     bool draw_tri16(const pglr::CmdTri16 &tri16);
+    bool draw_model(const pglr::CmdModel &cmd);
     bool gif(const pglr::CmdGif &cmd);
     bool gif_write(unsigned reg, uint64_t value);
     bool gif_packed(unsigned reg, const uint8_t *word);
@@ -81,6 +120,7 @@ private:
     std::vector<uint8_t> transferData_;
     int clutBase_[2] = {-1, -1};
     std::unordered_map<uint32_t, Frame> targets_;
+    std::unordered_map<uint32_t, Depth> depths_;
     Texture texture_;
     gstex::TexSpace vram_;
     gstex::TexSpace sourceVram_;
@@ -91,10 +131,20 @@ private:
     GlesTextureStaging staging_;
     GlesSprites sprites_;
     GlesRenderTarget readbackTarget_{false};
+    GlesRenderTarget feedback_{false};
+    GlesRenderTarget depthFeedback_{GlesRenderTarget::Format::Depth};
+    std::vector<uint32_t> framePixels_;
+    std::vector<uint8_t> planePixels_;
     GlesRenderTarget halfSnapshot_{false};
     std::optional<uint32_t> halfBlock_;
     std::vector<GlesSprites::Vertex> projected_;
+    std::vector<uint32_t> immediateIndices_;
+    std::unordered_map<const void *, Model> models_;
+    gt3vif::Mesh transientModel_;
+    uint64_t submission_ = 0;
     float designX_ = 1.0f, designY_ = 1.0f;
+    float lineWidth_ = 1.0f;
     uint64_t uploadGeneration_ = 1;
     uint64_t paletteGeneration_ = 1;
+    bool sectionOpen_ = false;
 };

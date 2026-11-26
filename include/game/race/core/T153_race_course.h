@@ -24,6 +24,7 @@
 
 #include "game/game.h"
 #include <stddef.h>                         /* size_t */
+#include <stdint.h>
 #include "engine/pdistd/T471_unit_arena.h"           /* base _UnitArenaBase */
 #include "game/course/T457_runway.h"               /* RunwayTriFunc, RunwayPointFunc (the area walks) */
 
@@ -267,6 +268,10 @@ public:
     RigidBodyManager *rigid;                /* 0x08 (u044 rigidBodies) */
     ParticleManager  *particle;             /* 0x0C (u044 particles) */
     /*  vptr                                   0x10 */
+#if UINTPTR_MAX > UINT32_MAX
+private:
+    void *fileBlock = nullptr;              /* Arena unit borrowed by native course metadata. */
+#endif
 };
 EGCS_SIZE(RaceCourse, 0x14);
 

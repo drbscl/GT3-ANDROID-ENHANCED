@@ -136,12 +136,12 @@ EGCS_SIZE(gt2k_menu::CarGetControl, 0xED8);
 
 } /* namespace gt2k_menu */
 
-/* Loads car `code' of a prize set into buf (its model file, relocated) and
- * fills out: the colour is `color' if it is one of the model's colours,
+/* Loads car `code' of a prize set into buf and fills out its native view
+ * (the caller releases out->model). The colour is `color' if it is one of the model's colours,
  * else a random one (also for color 0xFFFFFFFF, none: unsigned, retail
  * compares it with a lui/ori 0xFFFFFFFF).  Returns code, or NULL if the car
  * does not exist. */
-const char *car_get_load_car(const char *code, CarModelFile *buf, u32 color,
+const char *car_get_load_car(const char *code, void *buf, u32 color,
                              gt2k_menu::CarGetEntry *out);  /* 0x0013E918 */
 /* The prize car screens of race `race' (arg: passed on to T419's
  * PrizeCarList).  0 if there is no prize set, a set has more than 4 cars or

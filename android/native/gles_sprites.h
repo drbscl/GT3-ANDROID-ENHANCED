@@ -1,12 +1,13 @@
 #pragma once
 
 #include <GLES3/gl3.h>
+#include "engine/pgl/native/pgl_commands.h"
 #include "engine/pgl/native/gs_tex_format.h"
 #include "engine/pgl/native/pgl_state_prim.h"
 #include "engine/pgl/native/pgl_state_gs.h"
 
-// Flat-colour or FST (fixed UV) GS sprite pairs. The caller owns depth,
-// scissor and the framebuffer, and keeps this object's context current.
+// GS sprite pairs and projected triangles. The caller owns depth, scissor
+// and the framebuffer, and keeps this object's context current.
 class GlesSprites {
 public:
     GlesSprites() = default;
@@ -29,41 +30,65 @@ public:
         bool useAlpha;            // TEX0.TCC
         bool fullColor;           // PRIM_FULL_COLOR
         bool linear;              // caller's base-level filter choice
+        int minFilter = -1;       // -1 uses the same filter for minification
+        int sourceW = 0, sourceH = 0; // render target's logical size (zero for an uploaded TEX0)
+        int texW = 0, texH = 0;        // full TEX0 size for target wrap modes
+        unsigned psm = 0;
+        gstex::Texa texa{};
     };
     struct Alpha {
         pgl::gs::AlphaGate gate = pgl::gs::AlphaGate::None;
         pgl::gs::Compare compare = pgl::gs::Compare::Always;
         uint8_t reference = 0;
         bool forceHighBit = false;
+        bool frame16 = false;
+        unsigned scanmask = 0;
+        float rowScale = 0, targetHeight = 0;
     };
     struct Blend {
         pgl::gs::Alpha equation;
         int left, bottom;
         bool opaqueDestination;
+        bool enabled = true;
+        int date = -1;
+        uint32_t fbmask = 0;
+        bool pabe = false;
     };
-    // Snapshot only the part of the current render target this sprite may
-    // touch. Its old bytes are the GS destination inputs to the blend.
+    // Snapshot only the part of the framebuffer touched by this primitive.
+    // The GS reads its old bytes for blending, DATE, and per-bit write masks.
     void capture(int left, int bottom, int width, int height);
     void draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, const View &view,
               const Texture *texture = nullptr, const Alpha *alpha = nullptr, const Blend *blend = nullptr);
 
     // Clip-space output of the VU1 primitive pipeline; ST is in texels.
-    struct Vertex { float xyzw[4], st[2]; uint32_t rgba; };
-    void load_triangles(const Vertex *vertices, GLsizei count);
+    struct Vertex { float xyzw[4], st[2]; uint32_t rgba; float fog = 255, hide = 0; };
+    void load_triangles(const Vertex *vertices, GLsizei count, const uint32_t *indices = nullptr,
+                        GLsizei indexCount = 0);
     void draw_triangles(GLenum mode, GLint first, GLsizei count, bool gouraud, const Texture *texture,
-                        const Alpha &alpha, const Blend *blend);
+                        const Alpha &alpha, const Blend *blend, bool indexed = false, const pgl::gs::FogCol *fog = nullptr);
+
+    bool color_correct(GLuint source, int width, int height, const pglr::CmdPfxColor &cmd);
+    bool antialias(GLuint source);
+    bool flare_result(GLuint source, const PglrFlareQuery &query, int sourceHeight, const float *wx, const float *wy);
 
 private:
+    bool begin_effect(GLuint source, int effect);
     void fragment_state(const Texture *texture, const Alpha *alpha, const Blend *blend);
     GLuint program_ = 0;
     GLuint vao_ = 0, triangleVao_ = 0;
-    GLuint buffer_ = 0;
+    GLuint buffer_ = 0, indexBuffer_ = 0;
     GLuint destination_ = 0;
     int destinationW_ = 0, destinationH_ = 0;
     GLint transform_ = -1;
     GLint designScale_ = -1;
     GLint pixelCenter_ = -1, textureMode_ = -1, clampU_ = -1, clampV_ = -1;
     GLint depthScale_ = -1, alphaTest_ = -1;
+    GLint targetShape_ = -1, targetFormat_ = -1, frame16_ = -1;
+    GLint scanmask_ = -1;
     GLint blendEquation_ = -1, blendFactor_ = -1, destinationOrigin_ = -1;
-    GLint projected_ = -1, gouraud_ = -1;
+    GLint destinationTest_ = -1, destinationMask_ = -1;
+    GLint projected_ = -1, gouraud_ = -1, fogColor_ = -1;
+    GLuint effect_ = 0, curve_ = 0;
+    GLint effectMode_ = -1, effectSize_ = -1, effectMatrix_ = -1, effectBox_ = -1, effectFlare_ = -1;
+    GLint effectWeightsX_ = -1, effectWeightsY_ = -1;
 };

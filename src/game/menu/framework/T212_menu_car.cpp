@@ -3,11 +3,11 @@
  *
  * setCar(car) picks the model file of the car (MenuCarSpec's body model
  * code) and restarts the loading; loadStep (each frame, from update) waits
- * until no other Car loads (g_00352560: one flag per player), loads the
+ * until it owns the single menu loader, then loads the
  * model file into the player's 0xA8000-byte buffer (shared by the Cars of a
  * player, reference counted, freed by a deferred call when the last one
- * goes), then the wheel file named by setWheel over the model's own wheel
- * file.  When the model is in, the body (CarModel) and the four tyres are
+ * goes), then any replacement wheel after the model's original bytes.
+ * When the model is in, the body (CarModel) and the four tyres are
  * set up from it; update fades the car in (slower in the presets 0..3 and
  * 9) and runs the camera springs; draw renders the car with CarRender, the
  * mirror pass first (drawMirror), blending from the previous colour after
@@ -27,6 +27,7 @@
 #include "game/camera/T412_simple_camera_base.h"
 #include "engine/io/T502_file_resolve.h"         /* PC: file_resolve (the buffer sizes) */
 #include "engine/io/T503_vol_thread.h"           /* PC: vol_device_object */
+#include "engine/io/file_loader_internal.h"     /* loader_idle */
 // DATA_START 0x00333BC0
 
 using namespace gt2k_menu;
@@ -34,15 +35,15 @@ using namespace gt2k_menu;
 /* max.s: egcs's >? operator (as the bootstrap's ee_maxf); GCC 14 has none. */
 #define CAR_MAXF(a, b) ((a) > (b) ? (a) : (b))
 
-/* The model buffers of the two players, their reference counts and the
- * "loading" flags (page_manager_internal.h).  Retail has them as zeros in T212's .sdata
- * (0x00352550..0x00352568, between T211's "menu" and u065's data): public
+/* The model buffers and reference counts of the two players
+ * (page_manager_internal.h). Retail has them as zeros in T212's .sdata,
+ * between T211's "menu" and u065's data: public
  * globals without an initialiser, which egcs writes as zeros into .sdata
  * (-G8, 8 bytes each) at the end of the file's output, in the order of
  * their first declaration (page_manager_internal.h's externs). */
 void *g_00352550[2];                        /* 0x00352550 gp-0x54A0 */
 int   g_00352558[2];                        /* 0x00352558 gp-0x5498 */
-int   g_00352560[2];                        /* 0x00352560 gp-0x5490 */
+static Car *s_loadingCar;
 
 // FUNC 0x001B8330 menu_car_alloc_buffer
 //   The model buffer of `player' (allocated on first use), one reference
@@ -83,20 +84,56 @@ static u32 menu_car_file_size(const char *path)
     return loc.size;
 }
 
+static u32 menu_car_storage_bytes(u32 model, u32 wheel)
+{
+    return ((model + 0x3F) & ~0x3Fu) + ((wheel + 0x3F) & ~0x3Fu) + 0x40 + MENU_CAR_TIRE_ROOM;
+}
+
+#if UINTPTR_MAX > UINT32_MAX
+static void menu_car_free_model(void *model, int)
+{
+    carmodelfile_release(static_cast<CarModelFile *>(model));
+}
+
+static void menu_car_free_wheel(void *wheel, int)
+{
+    wheel_file_release(static_cast<WheelFile2 *>(wheel));
+}
+#endif
+
+static void menu_car_clear_wheel(Car *car)
+{
+#if UINTPTR_MAX > UINT32_MAX
+    if (car->replacementWheel)
+        loader_defer(menu_car_free_wheel, car->replacementWheel, 0);
+#endif
+    car->replacementWheel = NULL;
+}
+
+static void menu_car_clear_file(Car *car)
+{
+    car->model.clearModel();
+    menu_car_clear_wheel(car);
+#if UINTPTR_MAX > UINT32_MAX
+    if (car->file)
+        loader_defer(menu_car_free_model, car->file, 0);
+#endif
+    car->file = NULL;
+}
+
 /* PC: see T212_menu_car.h. */
 u32 menu_car_buffer_need(const char *modelPath, const char *wheelPath)
 {
     u32 model = menu_car_file_size(modelPath);
     if (model == 0)
         return 0;
-    u32 wheel = menu_car_file_size(wheelPath);
-    return ((model + 0x3F) & ~0x3Fu) + ((wheel + 0x3F) & ~0x3Fu) + 0x40 + MENU_CAR_TIRE_ROOM;
+    return menu_car_storage_bytes(model, menu_car_file_size(wheelPath));
 }
 
 /* PC: makes the Car's buffer hold `need' bytes: a buffer of its own from
  * the main heap when it does not (the old own one freed as the shared one
- * is, deferred: the loader may still write into it).  Without memory the
- * load goes on into the buffer it has, as retail. */
+ * is, deferred: the loader may still write into it). On allocation failure
+ * the caller keeps the existing buffer and checks what fits. */
 static void menu_car_fit_buffer(gt2k_menu::Car *car, u32 need)
 {
     if (need <= car->bufferSize)
@@ -129,38 +166,49 @@ static void menu_car_release_buffer(int player)
         EI();
 }
 
+static bool menu_car_take_loader(Car *car)
+{
+    int intr = intr_suspend();
+    auto *loader = async_loader_get();
+    if (loader && !s_loadingCar) {
+        // AsyncLoader caches a path, not its destination. Do not claim
+        // completion of a read into the previous Car's buffer.
+        loader->forget();
+        s_loadingCar = car;
+    }
+    const bool owns = loader && s_loadingCar == car;
+    if (intr)
+        EI();
+    return owns;
+}
+
+static void menu_car_release_loader(Car *car, bool cancel)
+{
+    int intr = intr_suspend();
+    if (car && car == s_loadingCar) {
+        if (cancel) {
+            if (auto *loader = async_loader_get())
+                loader->reset();
+        }
+        s_loadingCar = NULL;
+    }
+    if (intr)
+        EI();
+}
+
 namespace gt2k_menu {
 
 // FUNC 0x001B8468 menu_car_clear_loading
-//   (Name not the original's: no symbol.)  Both players' "loading" flags
-//   off.  Called by T010 ArcadeControl::carSelect2P (0x00108710).
 void menu_car_clear_loading(void)
 {
-    for (int player = 1; player >= 0; player--)
-        g_00352560[player] = 0;
+    menu_car_release_loader(s_loadingCar, true);
 }
-
-} /* namespace gt2k_menu */
-
-// FUNC 0x001B8498 menu_car_any_loading
-//   1 if a Car of either player is loading.  The caller passes the Car
-//   (loadStep: a0 = this), which is not used.
-static int menu_car_any_loading(const Car *car)
-{
-    for (int player = 0; player < 2; player++)
-        if (g_00352560[player] != 0)
-            return 1;
-    return 0;
-}
-
-namespace gt2k_menu {
 
 // FUNC 0x001B84C8 gt2k_menu::Car::Car
 //   buffer: the model buffer to use (kept by the caller), NULL: the
 //   player's shared one.  The members' constructors: MenuCarCamera()
 //   (inline: mode and its springs 0), CarRender(spec, &camera), CarModel(),
-//   the four MenuTireModel(), MotionValue() for fade and blend.  Ends with
-//   the loader forgetting its file name (the next request loads again).
+//   the four MenuTireModel(), MotionValue() for fade and blend.
 //   The landing pads undo the members built so far (the tyres through their
 //   vtable, ~CarModel, GSBuffer::~GSBuffer of the render's two buffers,
 //   CameraBase::~CameraBase for the camera, ~Transitive).
@@ -191,10 +239,12 @@ Car::Car(Tex1Image *envImage, MenuCarSpec *carSpec, int carPlayer, void *carBuff
     bufferSize = buffer != 0 ? MENU_CAR_BUFFER_SIZE : 0;
     pcStickHold = 0;                        /* PC */
     pcRaceModel = 0;                        /* PC (2026-11-12) */
+    modelBytes = 0;
+    wheelBytes = 0;
+    replacementWheel = NULL;
     render.setEnvImage(envImage);
     modelPath[0] = '\0';
     wheelName[0] = '\0';
-    async_loader_get()->forget();
 }
 
 // FUNC 0x001B8868 gt2k_menu::Car::~Car
@@ -209,6 +259,8 @@ Car::Car(Tex1Image *envImage, MenuCarSpec *carSpec, int carPlayer, void *carBuff
 //   includes the register number of `this' (116 vs 84, MATCHING.md).
 Car::~Car()
 {
+    menu_car_release_loader(this, true);
+    menu_car_clear_file(this);
     if (ownBuffer == 0)
         menu_car_release_buffer(player);
     if (bigBuffer != 0)                     /* PC: its own buffer, deferred as the shared one */
@@ -229,6 +281,10 @@ void Car::setCar(const char *newCar)
     int intr = intr_suspend();
     ready = 0;
     tiresReady = 0;
+    menu_car_clear_file(this);
+    modelBytes = 0;
+    wheelBytes = 0;
+    tiresSet = 0;
     car = newCar;
     if (newCar != 0) {
         s64 code = spec->getCode();
@@ -239,8 +295,6 @@ void Car::setCar(const char *newCar)
             /* PC (2026-11-12): or the race model ([Debug] MenuRaceModel) */
             pcRaceModel = pc_menu_race_model();
             car_model_path(code, modelPath, pcRaceModel ? pc_menu_race_model_kind() : CAR_MODEL_MENU);
-            file = 0;
-            tiresSet = 0;
         }
     }
     color = 0;
@@ -249,7 +303,7 @@ void Car::setCar(const char *newCar)
     pcStickHold = 0;                        /* PC: a new car starts on its own spin */
     wheelName[0] = '\0';
     loadState = 0;
-    g_00352560[player] = 0;
+    menu_car_release_loader(this, true);
     if (intr)
         EI();
 }
@@ -292,9 +346,14 @@ void Car::setWheel(const char *name)
             return;
         wheelName[0] = '\0';
     }
+    u32 bytes = 0;
+    if (wheelName[0] != '\0') {
+        wheel_file_path(wheelPath, wheelName, pcRaceModel ? 0 : 1);
+        bytes = menu_car_file_size(wheelPath);
+    }
     int intr = intr_suspend();
-    if (wheelName[0] != '\0')
-        wheel_file_path(wheelPath, wheelName, pcRaceModel ? 0 : 1);    /* PC (2026-11-12): the race wheel */
+    menu_car_clear_wheel(this);
+    wheelBytes = bytes;
     tiresReady = 0;
     tiresSet = 0;
     if (intr)
@@ -328,28 +387,30 @@ void Car::setupTires(CarModelFile *modelFile)
 {
     if (tiresSet != 0)
         return;
-    void *work = carmodelfile_work_area(modelFile);
+    auto *work = static_cast<u8 *>(carmodelfile_work_area(modelFile));
+    if (replacementWheel != NULL)
+        work += (wheelBytes + 0x3F) & ~0x3Fu;
     for (int i = 0; i < 4; i++) {
         MenuTireModel *tire = &tires[i];
         int axle = i >> 1;
         tire->setPosition(i);
-        tire->setWheelFile(modelFile->wheel);
+        tire->setWheelFile(replacementWheel != NULL ? replacementWheel : modelFile->wheel);
         tire->setTireFile(modelFile->tire);
         tire->setWheelModel(modelFile->body);
         tire->setSizeProfile(spec->car.dyn.gear.tyreWidth[axle], spec->car.dyn.gear.tyreRadius[axle],
                              spec->car.dyn.gear.tyreSidewall[axle]);
-        work = tire->build(work, MENU_TIRE_SEGMENTS);
+        work = static_cast<u8 *>(tire->build(work, MENU_TIRE_SEGMENTS));
     }
     tiresSet = 1;
     tiresReady = 1;
 }
 
 // FUNC 0x001B8C30 gt2k_menu::Car::modelLoadedCallback
-//   The loader's callback for the model file (ctx = the Car): relocates it.
+//   Decode the raw file after the asynchronous loader finishes.
 void Car::modelLoadedCallback(void *ctx, void *data)
 {
-    carmodelfile_relocate((CarModelFile *)data);
-    ((Car *)ctx)->modelLoaded((CarModelFile *)data);
+    auto *car = static_cast<Car *>(ctx);
+    car->modelLoaded(carmodelfile_decode(data, car->modelBytes));
 }
 
 // FUNC 0x001B8C70 gt2k_menu::Car::modelLoaded
@@ -357,9 +418,15 @@ void Car::modelLoadedCallback(void *ctx, void *data)
 //   is set.
 void Car::modelLoaded(CarModelFile *modelFile)
 {
+    if (modelFile == NULL || modelFile->body == NULL || modelFile->tire == NULL || modelFile->wheel == NULL) {
+        printf("PC: menu car %s: unreadable or missing body, tyre, or wheel\n", modelPath);
+        carmodelfile_release(modelFile);
+        loadState = 3;
+        return;
+    }
     file = modelFile;
     model.setModel(modelFile->body, 0);
-    if (wheelName[0] == '\0')
+    if (wheelBytes == 0)
         setupTires(modelFile);
     ready = 1;
 }
@@ -374,45 +441,41 @@ void Car::wheelLoadedCallback(void *ctx, void *data)
 // FUNC 0x001B8CF0 gt2k_menu::Car::wheelLoaded
 void Car::wheelLoaded(void *wheelFile)
 {
-    wheel_file_relocate((WheelFile2 *)wheelFile);
+    replacementWheel = wheel_file_decode(wheelFile, wheelBytes);
+    if (replacementWheel == NULL)
+        printf("PC: menu wheel %s: unreadable wheel file, the car's own drawn\n", wheelPath);
     setupTires(file);
 }
 
 // FUNC 0x001B8D28 gt2k_menu::Car::loadStep
 //   (Name not the original's: no symbol.)  One frame of the loading
 //   (loadState 0: wait until no Car loads, then take the flag; 1: the model
-//   file into the buffer; 2: the wheel file over the model file's own
-//   wheel file; 3: done, the flag given back).  Without a car: no file.
+//   file into the buffer; 2: the wheel file after it; 3: done, the flag
+//   given back). Without a car: no file.
 void Car::loadStep()
 {
-    if (car == 0) {
-        file = 0;
+    if (car == 0)
         return;
-    }
+    if (loadState != 3 && !menu_car_take_loader(this))
+        return;
     switch (loadState) {
-    case 0: {
-        int intr = intr_suspend();
-        if (menu_car_any_loading(this) == 0) {
-            loadState = 1;
-            g_00352560[player] = 1;
+    case 0:
+        modelBytes = menu_car_file_size(modelPath);
+        if (modelBytes != 0) {
+            const u32 need = menu_car_storage_bytes(modelBytes, wheelBytes);
+            menu_car_fit_buffer(this, need);
+            loadState = need <= bufferSize ? 1 : 3;
+        } else {
+            loadState = 3;
         }
-        if (intr)
-            EI();
-        /* PC (ROADMAP 18): a buffer that holds the model file and the tyres
-         * (the loader reads a file whole; a wheel file over the model's own
-         * is sized in state 2, where its place is known) */
-        if (loadState == 1)
-            menu_car_fit_buffer(this, menu_car_buffer_need(modelPath, 0));
         break;
-    }
     case 1:
-        /* PC: with the buffer's capacity (nothing read past it) */
-        file = (CarModelFile *)async_loader_get()->poll(modelPath, buffer, (int)bufferSize,
-                                                        modelLoadedCallback, this);
-        if (file == 0)
+        if (async_loader_get()->poll(modelPath, buffer, (int)bufferSize, modelLoadedCallback, this) == NULL)
+            break;
+        if (loadState == 3) // The callback rejected the file.
             break;
         if (ready != 0) {
-            if (wheelName[0] != '\0' && tiresReady == 0)
+            if (wheelBytes != 0 && tiresReady == 0)
                 loadState = 2;
             else
                 loadState = 3;
@@ -423,42 +486,51 @@ void Car::loadStep()
             async_loader_get()->forget();
         }
         break;
-        break;
-    case 2:
-        /* PC (ROADMAP 18): a wheel file (set after the model was in) that,
-         * with the tyres, does not fit after the model: a bigger buffer and
-         * the load again from state 0 (without one: on, as retail) */
-        if (file != 0 &&
-            (u32)((u8 *)file->wheel - (u8 *)buffer) +
-            ((menu_car_file_size(wheelPath) + 0x3F) & ~0x3Fu) + 0x40 + MENU_CAR_TIRE_ROOM > bufferSize) {
-            menu_car_fit_buffer(this, menu_car_buffer_need(modelPath, wheelPath));
-            if (buffer != (void *)file) {   /* (the file is at the buffer's start) */
-                int intr = intr_suspend();
-                ready = 0;
-                tiresReady = 0;
-                tiresSet = 0;
-                file = 0;
-                loadState = 0;
-                g_00352560[player] = 0;
-                async_loader_get()->forget();
-                if (intr)
-                    EI();
+    case 2: {
+        if (file == NULL) {
+            loadState = 0;
+            break;
+        }
+        if (wheelBytes == 0) {
+            if (!loader_idle())
+                break;
+            setupTires(file);
+            loadState = 3;
+            break;
+        }
+        const u32 need = menu_car_storage_bytes(modelBytes, wheelBytes);
+        if (need > bufferSize) {
+            void *oldBuffer = buffer;
+            menu_car_fit_buffer(this, need);
+            if (buffer == oldBuffer) {
+                if (!loader_idle())
+                    break;
+                setupTires(file);
+                loadState = 3;
                 break;
             }
+            menu_car_clear_file(this);
+            ready = 0;
+            tiresReady = 0;
+            tiresSet = 0;
+            loadState = 1;
+            async_loader_get()->forget();
+            break;
         }
-        if (file != 0) {
-            /* PC: with the room left after the wheel part's start */
-            if (async_loader_get()->poll(wheelPath, file->wheel,
-                                         (int)(bufferSize - (u32)((u8 *)file->wheel - (u8 *)buffer)),
-                                         wheelLoadedCallback, this) != 0)
+        // The original wheel still borrows its raw bytes, so place the
+        // replacement after the car file, before the tyre packets.
+        void *dst = carmodelfile_work_area(file);
+        const int capacity = (wheelBytes + 0x3F) & ~0x3Fu;
+        if (async_loader_get()->poll(wheelPath, dst, capacity, wheelLoadedCallback, this) != NULL) {
+            if (tiresSet != 0)
                 loadState = 3;
-        } else {
-            loadState = 0;
+            else
+                async_loader_get()->forget();
         }
         break;
+    }
     case 3:
-        if (g_00352560[player] != 0)
-            g_00352560[player] = 0;
+        menu_car_release_loader(this, false);
         break;
     }
 }
@@ -521,12 +593,8 @@ void Car::virtual_1()
         camera.reset();
         fade.set(0.0f);
         /* Lupo 2 (L2 0x001BE52C / 0x001BE538): animation id 1, then 0 (each
-         * change rewinds that id's CLUT records).  Not in Lupo 2: only once
-         * the model is in (ready).  While a new car loads, model.model still
-         * points into the buffer the loader is filling (setCar does not
-         * clear it), and the rewind would walk and write a half-read model;
-         * the relocation at the load rewinds every record anyway, so only
-         * the id is set then. */
+         * change rewinds that id's CLUT records). Only rewind after the
+         * asynchronous loader has decoded the new model. */
         if (ready != 0) {
             model.setAnimSelect(1);
             model.setAnimSelect(0);

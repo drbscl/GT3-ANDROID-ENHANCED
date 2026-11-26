@@ -1,7 +1,7 @@
 /* pc_menu_tires.cpp - the race cars' menu tyres (pc_menu_tires.h).
  * No original: new PC code. */
 #include "game/app/pc_menu_tires.h"
-#include "game/car/model/T447_tire_model_base.h"    /* TireFile2, tire_file_path / _relocate */
+#include "game/car/model/T447_tire_model_base.h"
 #include "engine/io/file_loader_internal.h"
 #include "engine/io/T502_file_resolve.h"
 #include "engine/io/T503_vol_thread.h"
@@ -21,6 +21,7 @@ enum { kFiles = 64 };                       /* (the game has 39 tyres) */
 struct Shared {
     int number;
     TireFile2 *file;                        /* NULL: free */
+    void *bytes;
     u32 size;
     int users;
 };
@@ -52,14 +53,14 @@ TireFile2 *pc_menu_tire_acquire(int number, u32 *size)
         printf("PC: menu tyre %s: not found, the race tyre drawn\n", path);
         return NULL;
     }
-    TireFile2 *t = (TireFile2 *)file_read_blocking(path, NULL, 0, 1, &vol_device_object);
-    if (t == NULL || loc.size < 0x20 || memcmp(t, "GTTR", 4) != 0 || t->tex == NULL) {
+    void *bytes = file_read_blocking(path, NULL, 0, 1, &vol_device_object);
+    TireFile2 *t = tire_file_decode(bytes, loc.size);
+    if (t == NULL) {
         printf("PC: menu tyre %s: not read (or not a tyre file), the race tyre drawn\n", path);
-        if (t != NULL)
-            free(t);
+        free(bytes);
         return NULL;
     }
-    tire_file_relocate(t);
+    spare->bytes = bytes;
     spare->number = number;
     spare->file = t;
     spare->size = (u32)loc.size;
@@ -85,7 +86,9 @@ void pc_menu_tire_release(TireFile2 *t)
         if (s.file != t)
             continue;
         if (--s.users <= 0) {
-            free(s.file);
+            tire_file_release(s.file);
+            free(s.bytes);
+            s.bytes = NULL;
             s.file = NULL;
             s.users = 0;
         }

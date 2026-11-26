@@ -1,11 +1,14 @@
 #include "pgl_android.h"
 
+#include "platform_overlay_text.h"
 #include "egl_context.h"
 #include "gles_sprite_executor.h"
 #include "engine/pgl/G001_flare.h"
+#include "platform/frame_monitor.h"
 #include "platform/log.h"
 #include "platform/frame_pacing.h"
 #include "platform/scheduler.h"
+#include "platform/settings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -43,6 +46,7 @@ Output output;
 std::atomic<float> refreshRate{60.0f};
 std::atomic<bool> syncToDisplay{true};
 std::atomic<double> lastPresent, presentWait;
+double recordBegin;
 CmdList frame, ready;
 GlesSpriteExecutor::Sublists sublists;
 CmdList *recording = &frame;
@@ -51,6 +55,7 @@ Display display;
 float menuAspect, pictureAspect, readyAspect, displayedAspect;
 bool enabled = true;
 bool readyValid, submitted, initialized;
+bool nextFlareReadback;
 
 template <class T> void add(CmdType type, const T &data)
 {
@@ -91,6 +96,7 @@ bool render_current()
         window = pendingWindow;
         pendingWindow = nullptr;
     }
+    frame_monitor::reset_samples();
     const bool ok = window ? render->egl.attach(*window) : render->egl.detach();
     if (ok)
         render->swapInterval = -1;
@@ -112,6 +118,7 @@ void present()
     }
     if (enabled && !submitted)
         return;
+    const double outputBegin = sched::now_seconds();
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDisable(GL_SCISSOR_TEST);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -144,10 +151,14 @@ void present()
         s.end = sched::now_seconds();
     }, &swap);
     presentWait.store(presentWait.load(std::memory_order_relaxed) + swap.end - begin, std::memory_order_relaxed);
-    if (swap.success)
+    if (swap.success) {
         lastPresent.store(swap.end, std::memory_order_relaxed);
-    else
+        frame_monitor::add(frame_monitor::PART_OUTPUT, (begin - outputBegin) * 1000.0);
+        frame_monitor::add(frame_monitor::PART_PRESENT, (swap.end - begin) * 1000.0);
+        frame_monitor::presented();
+    } else {
         submitted = false;
+    }
 }
 }
 
@@ -177,6 +188,7 @@ bool frame_ok()
 
 void shutdown()
 {
+    const std::lock_guard<std::mutex> lock(executorMutex);
     render.reset(); // executor's GLES objects die before its EGL context
     {
         std::lock_guard<std::mutex> lock(windowMutex);
@@ -191,6 +203,7 @@ void shutdown()
     retired.clear();
     recording = &frame;
     initialized = readyValid = submitted = false;
+    nextFlareReadback = false;
     enabled = true;
     lastPresent.store(0, std::memory_order_relaxed);
     presentWait.store(0, std::memory_order_relaxed);
@@ -236,6 +249,7 @@ void pglr_init()
 {
     // gfx_init runs on the game thread; EGL is made current by the first
     // kick on the render thread, not on that game's bootstrap thread.
+    const std::lock_guard<std::mutex> lock(executorMutex);
     if (!render)
         render = std::make_unique<Render>();
     initialized = true;
@@ -252,6 +266,7 @@ uint64_t pglr_cycles()
 
 void pglr_begin_frame()
 {
+    recordBegin = sched::now_seconds();
     frame.clear();
     recording = &frame;
     pictureAspect = 0;
@@ -267,6 +282,7 @@ void pglr_end_frame()
     frame.clear();
     readyAspect = pictureAspect > 0.0f ? pictureAspect : menuAspect;
     readyValid = true;
+    frame_monitor::add(frame_monitor::PART_RECORD, (sched::now_seconds() - recordBegin) * 1000.0);
 }
 
 void pglr_kick()
@@ -274,8 +290,10 @@ void pglr_kick()
     if (!readyValid)
         return;
     readyValid = false;
+    const double begin = sched::now_seconds();
     const std::lock_guard<std::mutex> lock(executorMutex);
     submitted = initialized && render_current() && render->executor.submit(ready, &sublists);
+    frame_monitor::add(frame_monitor::PART_EXECUTE, (sched::now_seconds() - begin) * 1000.0);
     if (submitted)
         displayedAspect = readyAspect;
 }
@@ -288,6 +306,12 @@ void pglr_sync()
 }
 
 void pglr_set_picture_aspect(float aspect) { pictureAspect = std::isfinite(aspect) ? aspect : 0; }
+void pglr_set_picture_multi(int multi)
+{
+    static std::atomic_flag reported = ATOMIC_FLAG_INIT;
+    if (multi && !reported.test_and_set(std::memory_order_relaxed))
+        pclog::write("GLES: multi-display presentation requested; Android uses its single active surface");
+}
 void pglr_set_menu_aspect(float aspect) { menuAspect = std::isfinite(aspect) ? aspect : 0; }
 
 void pglr_set_design_scale(float kx, float ky)
@@ -304,6 +328,8 @@ void pglr_half_blend(int begin, uint32_t block, uint32_t fbw, uint32_t psm, int 
 void pglr_display(uint32_t block, uint32_t psm, uint32_t, int x, int y, int w, int h)
 {
     display = {block, psm, x, y, w, h};
+    // A visible GSBuffer flip selects a new display source, even after a blank buffer.
+    enabled = true;
     present();
 }
 
@@ -383,6 +409,33 @@ void pglr_tri16(const PglrVu1 *vu, uint32_t prim, const int16_t *xyzw, const int
         add(CMD_TRI16, CmdTri16{*vu, prim, xyzw, st, rgba, nTris, flags});
 }
 
+void pglr_model_part(const PglrVu1 *vu, const PglrModelPart *part, uint32_t flags)
+{
+    if (vu && part && part->model)
+        add(CMD_MODEL, CmdModel{*vu, *part, flags, 0, 0});
+}
+
+void pglr_model_written(const void *model)
+{
+    const std::lock_guard<std::mutex> lock(executorMutex);
+    if (render)
+        render->executor.model_written(model);
+}
+
+void pglr_model_loaded(const void *model)
+{
+    const std::lock_guard<std::mutex> lock(executorMutex);
+    if (render)
+        render->executor.model_loaded(model);
+}
+
+void pglr_modelset_loaded(const void *const *packets, int n)
+{
+    const std::lock_guard<std::mutex> lock(executorMutex);
+    if (render)
+        render->executor.modelset_loaded(packets, n);
+}
+
 void pglr_upload(uint32_t dbp, uint32_t dbw, uint32_t dpsm, int dx, int dy, int w, int h,
                  const void *data, int immediate)
 {
@@ -435,7 +488,50 @@ void pglr_texture_source(const void *tex1Image, uint32_t vramBase, uint64_t tex0
 void pglr_readback(uint32_t sbp, uint32_t sbw, uint32_t spsm, int sx, int sy, int w, int h,
                    void *dst, PglrReadbackFunc callback, uintptr_t madr, uint32_t arg)
 {
-    add(CMD_READBACK, CmdReadback{sbp, sbw, spsm, sx, sy, w, h, dst, callback, madr, arg, 0});
+    const uint32_t flags = nextFlareReadback ? READBACK_FLARE : 0;
+    nextFlareReadback = false;
+    add(CMD_READBACK, CmdReadback{sbp, sbw, spsm, sx, sy, w, h, dst, callback, madr, arg, flags});
+}
+
+void pglr_readback_flare() { nextFlareReadback = true; }
+
+void pglr_flare_query(const PglrFlareQuery *query)
+{
+    if (query)
+        add(CMD_FLARE_QUERY, *query);
+}
+
+void pglr_pfx_color_correction(uint32_t srcBlock, uint32_t dstBlock, uint32_t fbw, int w, int h,
+                               const uint8_t *curve, uint32_t colR, uint32_t colG, uint32_t colB)
+{
+    auto *cmd = new (recording->add(CMD_PFX_COLOR, sizeof(CmdPfxColor))) CmdPfxColor;
+    cmd->src = srcBlock;
+    cmd->dst = dstBlock;
+    cmd->fbw = fbw;
+    cmd->w = w;
+    cmd->h = h;
+    cmd->colR = colR;
+    cmd->colG = colG;
+    cmd->colB = colB;
+    std::memcpy(cmd->curve, curve, sizeof(cmd->curve));
+}
+
+void pglr_pfx_split_rgb(uint32_t srcBlock, uint32_t blockR, uint32_t blockG, uint32_t blockB, int w, int h)
+{
+    add(CMD_PFX_SPLIT, CmdPfxSplit{srcBlock, blockR, blockG, blockB, w, h});
+}
+
+void pglr_post_aa(uint32_t block, int w, int h)
+{
+    if (settings::anti_aliasing() == settings::AntiAliasing::fxaa)
+        add(CMD_POST_AA, CmdPostAa{block, w, h});
+}
+
+void pglr_gpu_section(int id) { add(CMD_GPU_SECTION, CmdSection{id}); }
+
+void pglr_set_line_width(float px)
+{
+    add(CMD_LINE_WIDTH, CmdLineWidth{std::isfinite(px) ? std::max(px, 1.0f) : 1.0f});
 }
 
 void pglr_sub_begin(const void *header)

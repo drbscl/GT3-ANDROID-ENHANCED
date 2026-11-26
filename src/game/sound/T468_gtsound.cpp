@@ -10,6 +10,7 @@
 #include "game/sound/gtsound_internal.h"
 #include "game/sound/T468_gtsound.h"
 #include "engine/sound/spu_memory.h"            /* PC: the sound trace, the memory's size */
+#include "engine/sound/sound_bank_file.h"
 #include "engine/io/file_missing.h"             /* PC: file_missing_wait (sound_bank_sizes) */
 #include "game/app/pc_volume.h"                 /* PC (2026-11-11): the player's level after the clamps */
 
@@ -231,7 +232,7 @@ int GTSOUNDINSTRUMENT::nextSpuAddr()
 // FUNC 0x0022BFE0 GTSOUNDINSTRUMENT::transfer
 void GTSOUNDINSTRUMENT::transfer(SoundBankHeader *file, int es)
 {
-    int size, samples, part;
+    int size, samples;
 
     if (file == NULL) {                     /* PC: not a bank, damaged, no memory (file_read_sound_bank's NULL) */
         printf("snd: the sound bank for SPU 0x%07X is not an ENGN / INST bank: not loaded\n", spuAddr);
@@ -239,11 +240,38 @@ void GTSOUNDINSTRUMENT::transfer(SoundBankHeader *file, int es)
         spuSize = 0;
         return;
     }
+#if UINTPTR_MAX > UINT32_MAX
+    if (file->magic != (es ? ENGN_MAGIC : INST_MAGIC)) {
+        if (file != header)
+            free(file);
+        headerSize = 0;
+        spuSize = 0;
+        return;
+    }
+    size = file->size;
+    samples = file->spuSize;
+    if (file != header) {
+        if (header && size <= headerCapacity) {
+            memcpy(header, file, size);
+            sound_bank_file::rebase(header, file);
+            free(file);
+        } else if (fixed) {
+            printf("snd: a bank header of %d bytes does not fit its fixed %d-byte buffer\n", size, headerCapacity);
+            free(file);
+            headerSize = 0;
+            spuSize = 0;
+            return;
+        } else {
+            header = file;
+            headerCapacity = size;
+        }
+    }
+#else
     /* PC: the file's block holds the header part: `samples' bytes, its
      * offset in the file before the setup relocates it (file_read_sound_bank
      * reads it into a block of that size, its own when the caller's buffer
      * was smaller) */
-    part = (int)(intptr_t)file->samples;
+    const int part = (int)(intptr_t)file->samples;
     if (es == 0)
         inst_relocate((InstBank *)file, spuAddr);   /* 0x00268630 */
     else
@@ -272,6 +300,7 @@ void GTSOUNDINSTRUMENT::transfer(SoundBankHeader *file, int es)
             engn_relocate((EngnBank *)header, spuAddr);
         free(file);
     }
+#endif
     headerSize = size;
     spuSize = samples;
     /* PC: the samples are in SPU memory already (file_read_sound_bank):
@@ -372,10 +401,28 @@ GtSoundVoice::GtSoundVoice()
 // FUNC 0x0022C280 GtSoundVoice::operator=
 GtSoundVoice &GtSoundVoice::operator=(const GtSoundVoice &o)
 {
+#if UINTPTR_MAX > UINT32_MAX
+    if (this == &o)
+        return *this;
+#else
     struct Raw { u8 b[0x30]; };
+#endif
 
     engine_stop(this);                      /* 0x00268278 */
+#if UINTPTR_MAX > UINT32_MAX
+    segs = o.segs;
+    nsegs = o.nsegs;
+    prio = o.prio;
+    unk_06 = o.unk_06;
+    rpm = o.rpm;
+    pitch = o.pitch;
+    volL = o.volL;
+    volR = o.volR;
+    layer[0] = o.layer[0];
+    layer[1] = o.layer[1];
+#else
     *(Raw *)this = *(const Raw *)&o;
+#endif
     layer[0].voice = -1;
     layer[1].voice = -1;
     return *this;
@@ -515,8 +562,6 @@ void sound_spu_window_free(int w, const void *owner)
  * address must be chosen first). */
 int sound_bank_sizes(const char *path, SoundBankSizes *out, int wait)
 {
-    alignas(64) u8 head[0x40];
-    const SoundBankHeader *h = (const SoundBankHeader *)head;
     FileLoc loc;
 
     while (file_resolve(path, &loc, &vol_device_object) == -1) {
@@ -524,6 +569,19 @@ int sound_bank_sizes(const char *path, SoundBankSizes *out, int wait)
             return SOUND_BANK_MISSING;
         file_missing_wait(path);
     }
+#if UINTPTR_MAX > UINT32_MAX
+    alignas(64) sound_bank_file::DiskHeader disk{};
+    if (!(loc.flags & 1) || loc.size < sizeof(disk) ||
+        !file_read_blocking(path, &disk, sizeof(disk), 0, &vol_device_object))
+        return SOUND_BANK_INVALID;
+    const int bytes = sound_bank_file::native_size(disk, loc.size);
+    if (!bytes)
+        return SOUND_BANK_INVALID;
+    out->header = bytes;
+    out->samples = disk.spuSize;
+#else
+    alignas(64) u8 head[0x40];
+    const SoundBankHeader *h = (const SoundBankHeader *)head;
     if (!(loc.flags & 1) || loc.size < sizeof(SoundBankHeader))
         return SOUND_BANK_INVALID;
     memset(head, 0, sizeof(head));
@@ -536,6 +594,7 @@ int sound_bank_sizes(const char *path, SoundBankSizes *out, int wait)
         return SOUND_BANK_INVALID;
     out->header = h->size;
     out->samples = h->spuSize;
+#endif
     return SOUND_BANK_OK;
 }
 

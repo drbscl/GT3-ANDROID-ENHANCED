@@ -111,9 +111,12 @@ void CarDataBase::loadStrings()
         free(this->strings);
     /* PC: the run's language's (database/paramstr_us.db in English (US);
      * platform/language.h), from its database when converted */
+#ifdef _WIN32
     this->strings = (StringsDataBase *)pc_param_db_file(1);
-    if (this->strings == NULL)
-        this->strings = (StringsDataBase *)readFile(language::car_database(1));
+    if (this->strings != NULL)
+        return;
+#endif
+    this->strings = (StringsDataBase *)readFile(language::car_database(1));
 }
 
 // FUNC 0x002313B8 CarDataBase::loadUniStrings
@@ -123,9 +126,12 @@ void CarDataBase::loadUniStrings()
         free(this->uniStrings);
     /* PC: from the run's database when converted, else the language's file
      * (was database/paramunistr_us.db) */
+#ifdef _WIN32
     this->uniStrings = (StringsDataBase *)pc_param_db_file(2);
-    if (this->uniStrings == NULL)
-        this->uniStrings = (StringsDataBase *)readFile(language::car_database(2));
+    if (this->uniStrings != NULL)
+        return;
+#endif
+    this->uniStrings = (StringsDataBase *)readFile(language::car_database(2));
 }
 
 /* The whole file (unpacked) in a 64-byte-aligned buffer of its size rounded
@@ -158,12 +164,14 @@ void CarDataBase::loadDataBase()
     if (this->db != NULL)
         free(this->db);
     /* PC: from the run's database when converted (game/app/pc_param_db.h) */
+#ifdef _WIN32
     buf = pc_param_db_file(0);
     if (buf != NULL) {
         this->db = (CarDataBaseHeader *)buf;
         getVersion();
         return;
     }
+#endif
     path = language::car_database(0);   /* PC: was database/paramdb_us.db (platform/language.h) */
     size = file_size_retry(path, 0, &vol_device_object);       /* PC: was 1, as readFile's */
     size = (size + 0x3F) & ~0x3F;

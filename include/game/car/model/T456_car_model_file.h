@@ -14,10 +14,9 @@ struct ModelSet;                                /* T451 (a class there) */
 struct TireFile2;                               /* T447 */
 struct WheelFile2;                              /* T447 */
 
-/* A loaded car model file (menu/cars/<name>, cars/day/<name>, ...).  The
- * pointers are stored as offsets from base; carmodelfile_relocate turns
- * them into pointers and sets base = the file.  The wheel file is the last
- * part; the free space after it is carmodelfile_work_area. */
+/* A car file's native view. On a 32-bit host it is relocated in place;
+ * on a wider host the metadata borrows its tables and payloads from the
+ * original file buffer. */
 typedef struct CarModelFile {
     struct CarModelFile *base;                  /* 0x00 the address the offsets are relative to */
     struct CarModelInfo *info;                  /* 0x04 (T455) */
@@ -25,12 +24,20 @@ typedef struct CarModelFile {
     struct TireFile2    *tire;                  /* 0x0C the tyre file (T447) */
     struct WheelFile2   *wheel;                 /* 0x10 the wheel file (T447) */
     void                *unk_14;                /* 0x14 an offset, relocated with the others */
+#if UINTPTR_MAX > UINT32_MAX
+    void                *workArea;
+#endif
 } CarModelFile;
 
-/* Relocates the file and its parts (always: no test of a zero delta). */
-void  carmodelfile_relocate(struct CarModelFile *f);            /* 0x002272B0 */
-/* The free space after the file: the end of the wheel file (its size at
- * +0x0C), 64-byte aligned. */
+/* Decode a bounded file, keeping bytes alive until the native view is released.
+ * Release only the view, not the caller's file buffer. */
+CarModelFile *carmodelfile_decode(void *bytes, size_t size);
+void          carmodelfile_release(CarModelFile *file);
+
+/* The original wheel file contained in unrelocated car bytes. */
+const void *carmodelfile_wheel_part(const void *bytes, size_t size, u32 *wheelSize);
+
+/* Start of the aligned scratch space after the file bytes. */
 void *carmodelfile_work_area(struct CarModelFile *f);           /* 0x00227358 */
 
 #endif /* GAME_T456_CAR_MODEL_FILE_H */

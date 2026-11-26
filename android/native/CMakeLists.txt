@@ -45,9 +45,11 @@ if(ANDROID)
     )
     target_link_libraries(gt3_android_kernel PRIVATE log)
 
-    add_library(gt3_android_settings STATIC settings.cpp)
+    add_library(gt3_android_settings STATIC settings.cpp
+        ../../src/platform/settings.cpp ../../src/platform/input_map.cpp ../../src/platform/ui_text.cpp)
     target_compile_features(gt3_android_settings PRIVATE cxx_std_17)
     target_include_directories(gt3_android_settings PRIVATE ../../src)
+    target_link_libraries(gt3_android_settings PRIVATE gt3_android_kernel android)
 
     add_library(gt3_android_language STATIC ../../src/platform/language.cpp)
     target_link_libraries(gt3_android_language PUBLIC gt3_android_disc PRIVATE gt3_android_settings gt3_android_kernel)
@@ -56,18 +58,24 @@ if(ANDROID)
     target_compile_features(gt3_android_pad PRIVATE cxx_std_17)
     target_include_directories(gt3_android_pad PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ../../src PRIVATE ../../include)
 
+    add_library(gt3_android_vif STATIC ../../src/engine/pgl/native/vif_model.cpp)
+    target_compile_features(gt3_android_vif PUBLIC cxx_std_17)
+    target_include_directories(gt3_android_vif PRIVATE ../../src)
+
     add_library(gt3_android_gpu STATIC
         egl_context.cpp
         gles_render_target.cpp
         gles_sprite_executor.cpp
         gles_sprite_gif.cpp
         pgl_android.cpp
+        ../../src/platform/frame_monitor.cpp
         gles_sprites.cpp
         gs_texture.cpp
     )
     target_compile_features(gt3_android_gpu PUBLIC cxx_std_17)
-    target_include_directories(gt3_android_gpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ../../src)
-    target_link_libraries(gt3_android_gpu PUBLIC gt3_android_gs PRIVATE gt3_android_kernel EGL GLESv3 android)
+    target_include_directories(gt3_android_gpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ../../include ../../src)
+    target_link_libraries(gt3_android_gpu PUBLIC gt3_android_gs PRIVATE
+        gt3_android_vif gt3_android_kernel gt3_android_settings EGL GLESv3 android)
 
     file(GLOB GT3_ANDROID_PGL CONFIGURE_DEPENDS ../../src/engine/pgl/pgl_*.cpp)
     add_library(gt3_android_pgl STATIC ${GT3_ANDROID_PGL})
@@ -173,11 +181,10 @@ if(ANDROID)
         ../../src/engine/gfx/T452_model_anim.cpp
         ../../src/game/car/model/T455_car_model_info.cpp
         ../../src/engine/pgl/vif_model_file.cpp
-        ../../src/engine/pgl/native/vif_model.cpp
     )
     target_compile_features(gt3_android_model_assets PUBLIC cxx_std_17)
     target_include_directories(gt3_android_model_assets PUBLIC ../../include ../../src)
-    target_link_libraries(gt3_android_model_assets PRIVATE gt3_android_fonts)
+    target_link_libraries(gt3_android_model_assets PUBLIC gt3_android_vif PRIVATE gt3_android_fonts)
     set_source_files_properties(
         ../../src/game/car/model/T455_car_model_info.cpp ../../src/game/course/T453_vision_list.cpp
         ../../src/engine/gfx/model_set_file.cpp ../../src/engine/gfx/T452_model_anim.cpp
@@ -249,6 +256,8 @@ if(ANDROID)
     target_compile_definitions(gt3_android_course_catalog PRIVATE GT3_PC=1)
     target_compile_options(gt3_android_course_catalog PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
     target_link_libraries(gt3_android_course_catalog PRIVATE gt3_android_volume gt3_android_format gt3_android_heap)
+
+    include(game_sources.cmake)
 
     option(GT3_ANDROID_TEST_KERNEL "Build the existing EE scheduler test for adb shell" OFF)
     if(GT3_ANDROID_TEST_KERNEL)

@@ -1,6 +1,10 @@
 /* osd.cpp - a short message over the picture (osd.h). */
 #include "platform/osd.h"
+#ifdef __ANDROID__
+#include "platform_overlay_text.h"
+#else
 #include "platform/overlay.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -26,11 +30,20 @@ void show(const char *text)
 {
     {
         std::lock_guard<std::mutex> hold(g_lock);
-        snprintf(g_text, sizeof(g_text), "%s", text);
+        snprintf(g_text, sizeof(g_text), "%s", text ? text : "");
     }
     g_shownUntil = (Clock::now() + kShownFor).time_since_epoch().count();
 }
 
+#ifdef __ANDROID__
+std::string overlay_text()
+{
+    if (Clock::now().time_since_epoch().count() >= g_shownUntil.load())
+        return {};
+    std::lock_guard<std::mutex> hold(g_lock);
+    return g_text;
+}
+#else
 void present(ID3D11RenderTargetView *bb)
 {
     using overlay::rgba;
@@ -53,5 +66,6 @@ void present(ID3D11RenderTargetView *bb)
     overlay::text(x + pad, y + pad, s, text, rgba(255, 200, 80, 255));
     overlay::end(bb);
 }
+#endif
 
 } // namespace osd

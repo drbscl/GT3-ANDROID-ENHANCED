@@ -1,5 +1,6 @@
 #include "pad.h"
 #include "libpad.h"
+#include "platform/debug_camera.h"
 #include "platform/pad_pc.h"
 
 #include <algorithm>
@@ -15,7 +16,7 @@ constexpr unsigned kPressureBits[]{5, 7, 4, 6, 12, 13, 14, 15, 10, 11, 8, 9};
 
 struct Port {
     gamepad::State state = kNeutral;
-    uint16_t pending = 0, readTaps = 0;
+    uint16_t pending = 0, readTaps = 0, lastButtons = 0;
     uint8_t align[6]{0, 1, 0xff, 0xff, 0xff, 0xff};
     android_pad::Motors motors{};
     bool connected = false, open = false, analog = true, pressure = true;
@@ -45,13 +46,15 @@ namespace android_pad {
 
 void submit(int port, const gamepad::State *state, bool replaceSource)
 {
+    if (port == 0 && !state)
+        reset_overlay_keys();
     const std::lock_guard lock(mutex);
     auto *p = lookup(port);
     if (!p)
         return;
     if (replaceSource || !state || !p->connected) {
         p->state = kNeutral;
-        p->pending = p->readTaps = 0;
+        p->pending = p->readTaps = p->lastButtons = 0;
         p->motors = {};
     }
     if (state) {
@@ -59,6 +62,13 @@ void submit(int port, const gamepad::State *state, bool replaceSource)
         p->state = *state;
     }
     p->connected = state != nullptr;
+}
+
+gamepad::State raw_state(int port)
+{
+    const std::lock_guard lock(mutex);
+    const auto *p = lookup(port);
+    return p && p->connected ? p->state : kNeutral;
 }
 
 Motors motors(int port)
@@ -89,7 +99,7 @@ void camera(int port, bool wheel, bool skipX, bool skipY, float *x, float *y)
     const std::lock_guard lock(mutex);
     const auto *p = lookup(port);
     *x = *y = 0;
-    if (!p || !p->connected || wheel)
+    if (!p || !p->connected || wheel || debug_camera::holds_input())
         return;
     const auto axis = [](uint8_t v) {
         return (v - 128) / (v < 128 ? 128.0f : 127.0f);
@@ -140,23 +150,28 @@ int scePadPortClose(int port, int slot)
 int scePadRead(int port, int slot, unsigned char *data)
 {
     const std::lock_guard lock(mutex);
-    const auto *p = lookup(port, slot);
+    auto *p = lookup(port, slot);
     if (!ready(port, p))
         return 0;
-    const uint16_t active = p->state.buttons | p->readTaps;
+    gamepad::State state = p->state;
+    state.buttons |= p->readTaps;
+    const unsigned pressed = state.buttons & ~p->lastButtons;
+    p->lastButtons = state.buttons;
+    android_pad::filter_overlays(port, state, pressed);
+    const uint16_t active = state.buttons;
     const uint16_t released = ~active;
     std::memset(data, 0, 32);
     data[1] = !p->analog ? 0x41 : p->pressure ? 0x79 : 0x73;
     data[2] = static_cast<uint8_t>(released);
     data[3] = static_cast<uint8_t>(released >> 8);
     if (p->analog)
-        std::copy_n(p->state.sticks, 4, data + 4);
+        std::copy_n(state.sticks, 4, data + 4);
     if (p->analog && p->pressure)
         for (unsigned i = 0; i < std::size(kPressureBits); ++i) {
             const uint16_t bit = 1u << kPressureBits[i];
             // Analog trigger pressure is meaningful (even below button
             // threshold); a completed short tap supplies full pressure.
-            const auto pressure = p->state.pressure[i];
+            const auto pressure = state.pressure[i];
             data[8 + i] = pressure ? pressure : active & bit ? 255 : 0;
         }
     return 32;

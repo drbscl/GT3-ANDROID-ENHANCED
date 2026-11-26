@@ -22,6 +22,8 @@
 #define GAME_T179_COURSE_DATA_H
 
 #include "game/game.h"
+#include <stddef.h>
+#include <stdint.h>
 
 class ModelSet;                             /* T451_model_set.h (pointers only) */
 struct VisionList;                          /* T453_vision_list.h */
@@ -46,6 +48,9 @@ class FlareClass;                           /* T159_flare.h */
  * &obj[0] to the rigid bodies (g_00352174, T130). */
 struct CourseObjTable {
     u32          base;                      /* 0x00 */
+#if UINTPTR_MAX > UINT32_MAX
+    u32          count;                     /* Native table length (from disk obj[0]). */
+#endif
     GadgetShape *obj[1];                    /* 0x04 [n] (NULL: none) */
 };
 EGCS_SIZE(CourseObjTable, 0x8);
@@ -102,10 +107,14 @@ public:
     CourseDriveParam *driveParam[4];        /* 0x94 (u085; u059 p94, p98, p9C, pA0) */
 };
 
-/* Relocates a loaded course in place (RaceCourse::load, after
- * course_read). */
+#if UINTPTR_MAX > UINT32_MAX
+/* Materialize native metadata while borrowing the original course arena. */
+CourseData *course_data_relocate(void *file, size_t bytes, const char *&error);
+#else
+/* Relocates a loaded course in place (RaceCourse::load, after course_read). */
 void course_data_relocate(CourseData *cd);                                /* 0x001A8D18 */
-/* Empty (RaceCourse::unload). */
+#endif
+/* Release native metadata; the 32-bit course has no separate allocation. */
 void F_001A9178(CourseData *cd);                                /* 0x001A9178 */
 /* RacePS2Base::virtual_8: the animated models reset, then the course
  * sound located on the runway (course_sound_locate). */

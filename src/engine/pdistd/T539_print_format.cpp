@@ -518,7 +518,12 @@ int PrintFormat(PrintFormatTargetBase *target, const char *format, va_list args)
              * same bits signed (later the biased exponent, then the
              * mantissa being divided down) */
             if (c != 'F') {
+#if defined(__ANDROID__)
+                const double value = va_arg(args, double);
+                memcpy(&uval, &value, sizeof(uval));
+#else
                 uval = va_arg(args, u64);       /* ld */
+#endif
                 mant = uval;
             } else {
                 /* raw IEEE single in the slot's low word -> double bits by hand:

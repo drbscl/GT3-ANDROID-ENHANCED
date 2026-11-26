@@ -34,6 +34,13 @@
 
 #include <stddef.h>
 #include <string>
+#ifdef __ANDROID__
+#include <string_view>
+#endif
+
+#ifdef __ANDROID__
+struct AAssetManager;
+#endif
 
 namespace ui_text {
 
@@ -65,9 +72,16 @@ const char *native_name(int lang);
 const char *native_upper(int lang);
 const wchar_t *native_name_w(int lang);
 
+#ifdef __ANDROID__
+/* Called before settings load, with Android's BCP 47 display locale tag. */
+void initialize_android(AAssetManager *assets, const char *localeTag);
+/* Standard UTF-8, including supplementary characters, for JNI NewString. */
+std::u16string utf16(std::string_view text);
+#else
 /* Windows' display language as one of these (kEnglish when it is none). */
 int windows_language();
-/* The language a setting stands for (kAuto: windows_language()). */
+#endif
+/* The language a setting stands for (kAuto: the platform display locale). */
 int resolve(int setting);
 
 /* This process's language from now on (its catalogue read once; any

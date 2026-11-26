@@ -122,13 +122,11 @@ enum { MENU_KEY_DECIDE = 0x40, MENU_KEY_CANCEL = 0x80 };
 
 /* The model buffers of the menu cars, one per player (0xA8000 bytes on the
  * menu heap, made by the first Car of the player, freed by a deferred call
- * when its last one goes), their reference counts, and the "loading" flags
- * (one Car loads at a time).  T212 .sdata, defined there (zeros: these
+ * when its last one goes) and their reference counts. T212 .sdata (zeros:
  * externs are their first declarations, which give egcs their order and
  * the $gp addressing). */
 extern void *g_00352550[2];                 /* 0x00352550 gp-0x54A0 */
 extern int   g_00352558[2];                 /* 0x00352558 gp-0x5498 */
-extern int   g_00352560[2];                 /* 0x00352560 gp-0x5490 */
 
 /* car_model_path's kind (T446: 0 day, 1 night, 2 menu, 3 eve). */
 enum { CAR_MODEL_MENU = 2 };                /* "menu/cars/<name>" */

@@ -44,6 +44,13 @@ struct WheelFile2 {
     ModelSet   *model;                      /* 0x1C the wheel model */
 };
 
+/* Views borrow the supplied file bytes. Release only standalone views, not
+ * the embedded parts owned by a CarModelFile or the caller's raw buffer. */
+TireFile2  *tire_file_decode(void *bytes, size_t size);
+void        tire_file_release(TireFile2 *tire);
+WheelFile2 *wheel_file_decode(void *bytes, size_t size);
+void        wheel_file_release(WheelFile2 *wheel);
+
 void  tire_file_relocate(TireFile2 *t);                         /* 0x0021F3F0 also relocates the texture */
 void  tire_file_load_texture(TireFile2 *t);                     /* 0x0021F430 makes tex resident (T513) */
 void  tire_file_send_texture(TireFile2 *t);                     /* 0x0021F458 sends tex's GS registers */

@@ -22,6 +22,7 @@
 #include "engine/io/file_missing.h"             /* PC: also io_path_join, io_once, IO_PATH_MAX */
 #include "engine/io/T503_vol_thread.h"
 #include "engine/sound/spu_memory.h"            /* PC: spu_memory_name (the sound trace) */
+#include "engine/sound/sound_bank_file.h"
 
 #define VOL_THREAD_PRIORITY     4
 #define VOL_INFLATE_PRIORITY    9
@@ -454,6 +455,42 @@ void *file_read_sound_bank(const char *path, int spuAddr, void *buf, int size)
     FileLoc loc;                                /* fp+0x000 */
     char hostName[IO_PATH_MAX];                 /* fp+0x010 (PC: was 0x100 bytes) */
     int openLsn;                                /* fp+0x114 */
+#if UINTPTR_MAX > UINT32_MAX
+    while (file_resolve(path, &loc, &vol_device_object) == -1)
+        file_missing_wait(path);
+    const char *bankName = path;
+    openLsn = loc.lsn;
+    char *bank = static_cast<char *>(buf);
+    vol_open_name(&vol_device_object, &path, &openLsn, 0, hostName, sizeof(hostName));
+    const int stream = pdipipe_open(openLsn, loc.packedSize, VOL_READ_CHUNK, path);
+    if (stream < 0)
+        return nullptr;
+    alignas(64) sound_bank_file::DiskHeader disk{};
+    pdipipe_read2(stream, &disk, sizeof(disk), 0);
+    const int nativeSize = sound_bank_file::native_size(disk, loc.packedSize);
+    if (!nativeSize) {
+        pdipipe_close(stream);
+        return nullptr;
+    }
+    if (!bank || size < nativeSize)
+        bank = static_cast<char *>(memalign(64, nativeSize));
+    if (!bank) {
+        pdipipe_close(stream);
+        return nullptr;
+    }
+    pdipipe_read2(stream, sound_bank_file::payload(bank), disk.samples - sizeof(disk), 0);
+    if (!sound_bank_file::decode(bank, disk, nativeSize, spuAddr)) {
+        if (bank != buf)
+            free(bank);
+        pdipipe_close(stream);
+        return nullptr;
+    }
+    spu_memory_name(static_cast<u32>(spuAddr), disk.spuSize, bankName);
+    pdipipe_read2(stream, reinterpret_cast<void *>(static_cast<uintptr_t>(static_cast<u32>(spuAddr))),
+                  disk.spuSize, 1);
+    pdipipe_close(stream);
+    return bank;
+#else
     // The file stores 32-bit offsets, not SoundBankHeader's native pointers.
     struct BankDiskHeader {
         u32 magic, self, size, spuBase, spuSize, samples, nPrograms, programs;
@@ -512,6 +549,7 @@ void *file_read_sound_bank(const char *path, int spuAddr, void *buf, int size)
     }
     pdipipe_close(stream);
     return buf;
+#endif
 }
 
 // FUNC 0x00241A68 vol_init

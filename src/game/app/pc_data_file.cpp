@@ -24,6 +24,7 @@ std::string host_path(const std::string &path)
     return "host:data/" + path;
 }
 
+#ifdef _WIN32
 /* <name>.sqlite3: read through SQLite (platform/sqlite_file.h). */
 bool is_database(const std::string &path)
 {
@@ -86,12 +87,14 @@ bool read_database(const std::string &path, const std::string &host, std::string
         wait_end(path);
     return true;
 }
+#endif
 
 /* Any other file: its bytes, once no other program holds it for writing. */
 bool read_plain(const std::string &path, const std::string &host, std::string *out)
 {
-    bool waited = false;
     int fd;
+#ifdef _WIN32
+    bool waited = false;
     host_file_quiet(1);
     for (;;) {
         fd = host_file_open(host.c_str());
@@ -112,6 +115,9 @@ bool read_plain(const std::string &path, const std::string &host, std::string *o
     if (waited)
         wait_end(path);
     host_file_quiet(0);
+#else
+    fd = host_file_open(host.c_str());
+#endif
     if (fd < 0)
         return false;
     const int64_t n = host_file_size(fd);
@@ -132,5 +138,9 @@ bool pc_data_file_read(const std::string &path, std::string *out)
     const std::string host = host_path(path);
     if (!host_file_present(host.c_str()))
         return false;
-    return is_database(path) ? read_database(path, host, out) : read_plain(path, host, out);
+#ifdef _WIN32
+    if (is_database(path))
+        return read_database(path, host, out);
+#endif
+    return read_plain(path, host, out);
 }

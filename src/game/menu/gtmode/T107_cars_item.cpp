@@ -85,7 +85,7 @@ inline void TheCar::selectSpec()
     menu_car_spec()->setCar(code);
 }
 
-/* Takes the loaded model file of car `code' (relocates it), sets up the
+/* Takes the decoded model file of car `code`, sets up the
  * body and the four tyres (sizes from the car's MenuCarSpec, front pair
  * then rear pair: tyre width, radius, sidewall; their packets built after
  * the file) and the colour. */
@@ -95,8 +95,7 @@ void TheCar::setup(const char *code, CarModelFile *model, int color)
     this->code = code;
     this->model = model;
     CarModel *b = &body;                    /* (kept in a register for the colour) */
-    carmodelfile_relocate(model);
-    b->setModel(this->model->body, 1);
+    b->setModel(this->model->body, 0);
     selectSpec();                           /* implicit: setCar (TheCar::selectSpec, inline) */
     void *work = carmodelfile_work_area(this->model);
     for (int wheel = 0; wheel < 4; wheel++) {
@@ -263,7 +262,6 @@ CarsItem::CarsItem(int n, MenuLayoutItem *res, MenuTexture *tex, PageManager *pa
     fade = 0.0f;
     drop = 0.0f;
     highlight = 1.0f;
-    tex1_relocate(this->tex);
     this->pages->setFreeze(1);
     camera.setType(MENU_CAMERA_MODE_PRIZE);
 }

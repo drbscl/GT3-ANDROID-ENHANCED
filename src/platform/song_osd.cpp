@@ -1,11 +1,14 @@
 /* song_osd.cpp - the race's song changer's panel (song_osd.h). */
 #include "platform/song_osd.h"
+#ifdef __ANDROID__
+#include "platform_overlay_text.h"
+#else
 #include "platform/hotkey_hint.h"               /* PC (2026-11-08): control_text */
 #include "platform/input_map.h"
 #include "platform/overlay.h"
-#include "platform/ui_text.h"                  /* PC (2026-11-16): the interface's languages */
-
 #include <windows.h>
+#endif
+#include "platform/ui_text.h"                  /* PC (2026-11-16): the interface's languages */
 
 #include <algorithm>
 #include <atomic>
@@ -41,6 +44,7 @@ bool live()
                             std::chrono::duration_cast<Clock::duration>(kLive).count();
 }
 
+#ifndef __ANDROID__
 /* The game's text (the ANSI code page) in the panel font's characters: the
  * accents left off (Unicode's decomposition: e from e-acute), a few letters
  * and signs spelled out, anything else '?'. */
@@ -120,6 +124,7 @@ std::string fit(const std::string &text, float width, int s)
     return out + "...";
 }
 
+#endif
 } // namespace
 
 void toggle()
@@ -160,14 +165,41 @@ void race_end()
 
 void set_song(const char *title, const char *artist, int number, int count)
 {
+#ifdef __ANDROID__
+    std::lock_guard<std::mutex> hold(g_lock);
+    g_title = title != nullptr ? title : "";
+    g_artist = artist != nullptr ? artist : "";
+#else
     std::string t = fold(title), a = fold(artist);
     std::lock_guard<std::mutex> hold(g_lock);
     g_title = title != nullptr ? (t.empty() ? std::string("?") : t) : std::string();
     g_artist = a;
+#endif
     g_number = number;
     g_count = count;
 }
 
+#ifdef __ANDROID__
+bool controls_available(bool stepping)
+{
+    return live() && (!stepping || g_open.load());
+}
+
+std::string overlay_text()
+{
+    if (!controls_available(true))
+        return {};
+    std::lock_guard<std::mutex> hold(g_lock);
+    std::string text = g_count > 0 ? trf("RACE SONGS  %d / %d", g_number, g_count) : tr("RACE SONGS");
+    text += '\n';
+    text += g_title.empty() ? tr("NO SONG PLAYING") : g_title;
+    if (!g_artist.empty()) {
+        text += '\n';
+        text += g_artist;
+    }
+    return text;
+}
+#else
 void present(ID3D11RenderTargetView *bb)
 {
     using overlay::rgba;
@@ -230,5 +262,6 @@ void present(ID3D11RenderTargetView *bb)
     }
     overlay::end(bb);
 }
+#endif
 
 } // namespace song_osd

@@ -74,9 +74,8 @@ public:
     void release();                                     /* 0x001A9F78 */
     /* Unless a model is there: a block, the file read over it. */
     void load(const char *path);                        /* 0x001A9FC8 */
-    /* The loaded car file (NULL: the read failed) relocated in place, its
-     * body given to the CarModel. */
-    void setData(CarModelFile *f);                      /* 0x001AA048 */
+    /* Decode the loaded bytes and give the native body to CarModel. */
+    void setData(void *bytes);                         /* 0x001AA048 */
     /* The tyre file of the car's tyre part parts[0] (flag: the second
      * table of carmodelinfo_tire), unless it is the car's default. */
     void loadTire(const int *parts, int flag);          /* 0x001AA0A8 */
@@ -210,10 +209,13 @@ public:
      * overran; the car file keeps its own, setupTires picks the loaded one)
      * and the tyres' work space (setupTires; was the room after the car
      * file's wheel part). */
-    u32            pcFileSize;              /* data's block, bytes (copyFrom copies them) */
-    void          *pcTireFile;              /* the tyre file loadTire read (NULL: the car file's) */
+    void          *pcFileBytes;             /* car payload kept for the model and copyFrom */
+    u32            pcFileSize;
+    void          *pcTireBytes;             /* replacement payload (NULL: the car file's) */
+    TireFile2     *pcTireFile;
     u32            pcTireSize;
-    void          *pcWheelFile;             /* the wheel file loadWheel read (NULL: the car file's) */
+    void          *pcWheelBytes;
+    WheelFile2    *pcWheelFile;
     u32            pcWheelSize;
     void          *pcTireWork;              /* RACE_TIRE_WORK_SIZE bytes (T180) */
     /* ---- PC (2026-11-11, no original): the cockpit camera's menu model
@@ -226,6 +228,7 @@ public:
      * pcMenuDraw (the cockpit view's own car, RacePS2Base::drawCars): the
      * CarModel's state - colour, lamps, dirt, switches - stays the car's. */
     CarModelFile  *pcMenuFile;
+    void          *pcMenuBytes;
     int            pcMenuColors;            /* its body's colour count (CarModel::setModel's) */
     u8             pcMenuState;             /* 0 not read yet, 1 read, 2 none (missing, no memory) */
     u8             pcMenuDraw;
@@ -240,7 +243,8 @@ public:
      * virtual_3 when it is turned on in a race), kept until release().
      * drawTires gives it to the tyres while the wheel is slow
      * (pcMenuWheelFast). */
-    void          *pcMenuWheel;             /* a WheelFile2; NULL: none */
+    WheelFile2    *pcMenuWheel;
+    void          *pcMenuWheelBytes;
     u32            pcMenuWheelSize;
     u8             pcMenuWheelState;        /* 0 not read yet, 1 read, 2 none (missing, no memory) */
     u8             pcMenuWheelFast[4];      /* per wheel: its race wheel has taken over (pc_menu_wheel_fast) */

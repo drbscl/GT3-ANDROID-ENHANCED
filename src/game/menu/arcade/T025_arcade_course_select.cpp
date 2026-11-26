@@ -125,14 +125,16 @@ void ArcadeControl::loadCourseImage()
     ProductConfig *config = product_config();
     int index = course.value;
     const char *name = config->courseName(index, getModeName());
-    /* PC (the Japanese menus may have no such item: their code has no still) */
-    if (mpegCourse != NULL && mpegCourse->setStill(PC_STILL_COURSE, name) != 0)
+    if (!mpegCourse)
+        return;                             /* the Japanese menus may have no still item */
+#ifdef _WIN32
+    if (mpegCourse->setStill(PC_STILL_COURSE, name) != 0)
         return;
+#endif
     if (courseIpic == NULL)
         return;                             /* PC: no course stills (ArcadeControl::load) */
     IpicArchive archive((const IpicArchiveData *)courseIpic);
-    archive.find(&ipic, name);
-    mpegCourse->setIpic(&ipic);
+    mpegCourse->setIpic(archive.find(&ipic, name) ? &ipic : nullptr);
 }
 
 /* Empty.  Also called by classSelect (T022). */

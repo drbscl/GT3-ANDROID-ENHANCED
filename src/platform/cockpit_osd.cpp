@@ -1,11 +1,15 @@
 /* cockpit_osd.cpp - the cockpit camera's calibration panel (cockpit_osd.h). */
 #include "platform/cockpit_osd.h"
+#ifdef __ANDROID__
+#include "platform_overlay_text.h"
+#else
 #include "platform/gamepad.h"                   /* button_names */
 #include "platform/gpu.h"                       /* the second monitor's screen (two players) */
 #include "platform/hotkey_hint.h"
 #include "platform/input_map.h"
 #include "platform/overlay.h"
 #include "platform/settings.h"                  /* split_screen: the panel over the player's half */
+#endif
 #include "platform/ui_text.h"                   /* PC (2026-11-16): the interface's languages */
 
 #include <algorithm>
@@ -96,6 +100,8 @@ void ask(int action)
         g_action = action;
 }
 
+#ifndef __ANDROID__
+
 /* text cut to `width' pixels at scale s ("..." at its end; PC 2026-11-16:
  * whole UTF-8 characters, counted in cells - a Japanese one two) */
 std::string fit(const std::string &text, float width, int s)
@@ -150,10 +156,12 @@ std::string pair_text(int a, int b, const char *padA, const char *padB, const ch
         return keys + " " + what;
     return devs + (keys.empty() ? "" : " (" + keys + ")") + " " + what;
 }
+#endif
 
 /* The mode on, as `mode' (PC 2026-11-14), or off. */
 bool turn(bool on, int mode)
 {
+    g_lastFrame = 0;
     g_action = kNone;
     g_steps = 0;
     g_axis = 0;
@@ -329,7 +337,10 @@ int race_frame(const char *title, const char *head, const Row *rows, int count)
         std::lock_guard<std::mutex> hold(g_lock);
         g_title = title != nullptr ? title : "";
         g_head = head != nullptr ? head : "";
-        g_rows.assign(rows, rows + count);
+        if (count > 0)
+            g_rows.assign(rows, rows + count);
+        else
+            g_rows.clear();
     }
     if (count > 0)
         g_rowCount = count;
@@ -338,6 +349,43 @@ int race_frame(const char *title, const char *head, const Row *rows, int count)
     return g_action.exchange(kNone);
 }
 
+#ifdef __ANDROID__
+std::string overlay_text()
+{
+    if (!active() || !live())
+        return {};
+    std::lock_guard<std::mutex> hold(g_lock);
+    std::string text = g_title;
+    text += '\n';
+    if (two_players()) {
+        text += player() == 1 ? tr("PLAYER 2") : tr("PLAYER 1");
+        text += "   ";
+    }
+    text += g_head;
+    const int count = static_cast<int>(g_rows.size());
+    const int selected = std::min(axis(), count - 1);
+    // Keep the selected row visible on short landscape surfaces.
+    constexpr int visibleRows = 9;
+    const int first = std::clamp(selected - visibleRows / 2, 0, std::max(0, count - visibleRows));
+    const int end = std::min(count, first + visibleRows);
+    if (first > 0)
+        text += "\n…";
+    for (int i = first; i < end; ++i) {
+        const Row &row = g_rows[i];
+        if (row.caption[0] != '\0') {
+            text += '\n';
+            text += row.caption;
+        }
+        text += i == selected ? "\n› " : "\n  ";
+        text += row.name;
+        text += "  ";
+        text += row.value;
+    }
+    if (end < count)
+        text += "\n…";
+    return text;
+}
+#else
 void present(ID3D11RenderTargetView *bb)
 {
     using overlay::rgba;
@@ -484,5 +532,6 @@ void present(ID3D11RenderTargetView *bb)
     }
     overlay::end(target);
 }
+#endif
 
 } // namespace cockpit_osd

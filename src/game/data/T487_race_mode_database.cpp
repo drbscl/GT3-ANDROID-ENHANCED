@@ -76,6 +76,7 @@ int RaceModeDatabase::load()
 
     if (modes != NULL)
         free(modes);
+#ifdef _WIN32
     /* PC: both built from database/common.sqlite3 when converted
      * (game/app/pc_param_db.h) */
     modes = (DataBlock *)pc_common_db_file(PC_COMMON_RACE_MODES);
@@ -85,6 +86,7 @@ int RaceModeDatabase::load()
         details = (DataBlock *)pc_common_db_file(PC_COMMON_RACE_DETAILS);
         return details != NULL;
     }
+#endif
     size = race_mode_buffer_size("database/racemode.db", 0x2000);  /* PC: was 0x2000 (a bigger file was cut) */
     buf = memalign(0x40, size);
     modes = (DataBlock *)loadFile("database/racemode.db", buf, size);

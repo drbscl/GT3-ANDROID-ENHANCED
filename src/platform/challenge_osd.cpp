@@ -1,7 +1,11 @@
 /* challenge_osd.cpp - the challenge modes' panel (challenge_osd.h).  No
  * original: new PC code. */
 #include "platform/challenge_osd.h"
+#ifdef __ANDROID__
+#include "platform_overlay_text.h"
+#else
 #include "platform/overlay.h"
+#endif
 #include "platform/settings.h"
 #include "platform/ui_text.h"                  /* PC (2026-11-16): the interface's languages */
 
@@ -42,6 +46,29 @@ void set_shown(bool shown)
     g_shown = shown;
 }
 
+#ifdef __ANDROID__
+std::string overlay_text()
+{
+    if (!g_shown.load())
+        return {};
+    std::string text;
+    std::lock_guard<std::mutex> hold(g_lock);
+    for (int c = 0; c < settings::kChallengeCount; ++c) {
+        if (!settings::challenge(static_cast<settings::Challenge>(c)))
+            continue;
+        if (text.empty())
+            text = g_title.empty() ? tr("CHALLENGE MODES") : g_title;
+        text += '\n';
+        text += trf("%s ACTIVE", tr(kNames[c]));
+        for (const auto &line : g_status[c])
+            if (!line.empty()) {
+                text += "\n  ";
+                text += line;
+            }
+    }
+    return text;
+}
+#else
 void present(ID3D11RenderTargetView *bb)
 {
     using overlay::rgba;
@@ -98,5 +125,6 @@ void present(ID3D11RenderTargetView *bb)
     }
     overlay::end(bb);
 }
+#endif
 
 } // namespace challenge_osd

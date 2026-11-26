@@ -23,4 +23,7 @@
     <string name="language_es">Spanish</string>
     <string name="skip_intro">Skip intro movie</string>
     <string name="runtime_unavailable">Game playback is not available in this build.</string>
+    <string name="play">Play</string>
+    <string name="game_start_error">Could not start Gran Turismo 3</string>
+    <string name="game_save_busy">Memory card is busy. Try again after saving finishes.</string>
 </resources>

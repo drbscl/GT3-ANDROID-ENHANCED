@@ -99,7 +99,9 @@ ProductConfig::ProductConfig(const char *path)
     /* PC: the config's database when there (gameconf/<config>.sqlite3: built
      * into the .gcf's layout, game/app/pc_product_config.h), else the file */
     size_t size = 0;
+#ifdef _WIN32
     buf = pc_product_config_load(path, &size);
+#endif
     if (buf == 0) {
 #if UINTPTR_MAX > UINT32_MAX
         const int bytes = file_read_payload_size(path, 1);

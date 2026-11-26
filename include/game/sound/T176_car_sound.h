@@ -65,14 +65,16 @@ public:
      * virtual_1; h09). */
     virtual void onTransfer();              /* [1] +0x14 0x001A6500 */
     /* memcpy(buf, src->header, src->headerSize); returns this (CarSound::
-     * load: bank 2 from the road noise bank g_roadNoiseBank, T469). */
+     * load: bank 2 from the road noise bank g_roadNoiseBank, T469). On wide
+     * hosts, rebases the copied native header's pointers. */
     EngineSound *copyHeader(const GTSOUNDINSTRUMENT *src);      /* 0x001A6538 */
     /* The copy assignment: buf = o.buf only (a doubleword or unaligned-
      * doubleword struct copy), returns *this; the base's words and link
      * stay the target's own (bank 0's link to its own bank 1).  CarSound's
      * compiler-generated operator= (T121, 0x00179230) calls it for each
      * engine (u042; the first pass took it for a copy constructor's stand-in
-     * and named it copyBuffer). */
+     * and named it copyBuffer). On wide hosts, copies and rebases only
+     * the used native header bytes. */
     EngineSound &operator=(const EngineSound &o);               /* 0x001A6570 */
     void setLink(GTSOUNDINSTRUMENT *next);  /* 0x001A7788 link = next */
     /* PC: not the game's.  The header buffer holds `size' bytes: buf, or
@@ -81,7 +83,7 @@ public:
     int  setHeaderRoom(int size);
 
     GTSOUNDINSTRUMENT *link;                /* 0x020 the bank placed after this one */
-    Buffer             buf;                 /* 0x024 the header */
+    alignas(EngnBank) Buffer buf;           /* 0x024 the header */
 };
 EGCS_SIZE(EngineSound, 0x124);
 
@@ -105,6 +107,9 @@ EGCS_SIZE(CarSoundPan, 0x14);
 
 /* An engine voice and its bank, 0x168 bytes (CarSound +0x14 + i x 0x168). */
 struct CarSoundEngine {
+#if UINTPTR_MAX > UINT32_MAX
+    CarSoundEngine &operator=(const CarSoundEngine &o);
+#endif
     CarSoundPan  pan;                       /* 0x000 */
     GtSoundVoice voice;                     /* 0x014 */
     EngineSound  bank;                      /* 0x044 */

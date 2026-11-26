@@ -4,7 +4,15 @@
 #include "platform/log.h"
 #include "platform/ui_text_check.h"           /* the rule a translation keeps (tools/lang_sync's too) */
 
+#ifdef __ANDROID__
+#include <android/asset_manager.h>
+#include <strings.h>
+#include <cerrno>
+#include <cstdint>
+#include <cwchar>
+#else
 #include <windows.h>
+#endif
 
 #include <atomic>
 #include <cctype>
@@ -18,25 +26,87 @@
 #include <string_view>
 #include <unordered_map>
 
+#ifdef __ANDROID__
+namespace {
+
+/* Consume a Unicode scalar from standard UTF-8. Replace malformed input
+ * (including a string cut short by a fixed game buffer) instead of passing
+ * invalid code units to the Android UI. */
+uint32_t next_utf8(std::string_view &s)
+{
+    constexpr uint32_t replacement = 0xfffd;
+    const auto lead = static_cast<unsigned char>(s.front());
+    s.remove_prefix(1);
+    if (lead < 0x80)
+        return lead;
+    if (lead < 0xc2 || lead > 0xf4)
+        return replacement;
+    const unsigned count = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+    uint32_t scalar = lead & (0x7f >> (count + 1));
+    for (unsigned i = 0; i < count; ++i) {
+        if (s.empty())
+            return replacement;
+        const auto byte = static_cast<unsigned char>(s.front());
+        if ((byte & 0xc0) != 0x80 ||
+            (i == 0 && ((lead == 0xe0 && byte < 0xa0) || (lead == 0xed && byte >= 0xa0) ||
+                        (lead == 0xf0 && byte < 0x90) || (lead == 0xf4 && byte >= 0x90))))
+            return replacement;
+        s.remove_prefix(1);
+        scalar = (scalar << 6) | (byte & 0x3f);
+    }
+    return scalar;
+}
+
+} // namespace
+
+namespace ui_text {
+
+std::u16string utf16(std::string_view text)
+{
+    std::u16string result;
+    result.reserve(text.size());
+    while (!text.empty()) {
+        uint32_t scalar = next_utf8(text);
+        if (scalar > 0xffff) {
+            scalar -= 0x10000;
+            result += static_cast<char16_t>(0xd800 | (scalar >> 10));
+            scalar = 0xdc00 | (scalar & 0x3ff);
+        }
+        result += static_cast<char16_t>(scalar);
+    }
+    return result;
+}
+
+} // namespace ui_text
+#endif
+
 namespace ui_text {
 namespace {
 
 struct Lang {
     const char *value, *code, *native, *upper;
     const wchar_t *nativeW;
+#ifndef __ANDROID__
     WORD primary;                               /* Windows' primary language id */
+#endif
 };
+#ifdef __ANDROID__
+#define UI_LANG_PRIMARY(id)
+#else
+#define UI_LANG_PRIMARY(id) , LANG_ ## id
+#endif
 const Lang kLangs[kCount] = {
-    {"english", "en", "English", "ENGLISH", L"English", LANG_ENGLISH},
-    {"french", "fr", "Français", "FRANÇAIS", L"Français", LANG_FRENCH},
-    {"german", "de", "Deutsch", "DEUTSCH", L"Deutsch", LANG_GERMAN},
-    {"italian", "it", "Italiano", "ITALIANO", L"Italiano", LANG_ITALIAN},
-    {"spanish", "es", "Español", "ESPAÑOL", L"Español", LANG_SPANISH},
-    {"japanese", "ja", "日本語", "日本語", L"日本語", LANG_JAPANESE},
-    {"russian", "ru", "Русский", "РУССКИЙ", L"Русский", LANG_RUSSIAN},
-    {"portuguese_br", "pt_BR", "Português (Brasil)", "PORTUGUÊS (BRASIL)", L"Português (Brasil)", LANG_PORTUGUESE},
-    {"polish", "pl", "Polski", "POLSKI", L"Polski", LANG_POLISH},
+    {"english", "en", "English", "ENGLISH", L"English" UI_LANG_PRIMARY(ENGLISH)},
+    {"french", "fr", "Français", "FRANÇAIS", L"Français" UI_LANG_PRIMARY(FRENCH)},
+    {"german", "de", "Deutsch", "DEUTSCH", L"Deutsch" UI_LANG_PRIMARY(GERMAN)},
+    {"italian", "it", "Italiano", "ITALIANO", L"Italiano" UI_LANG_PRIMARY(ITALIAN)},
+    {"spanish", "es", "Español", "ESPAÑOL", L"Español" UI_LANG_PRIMARY(SPANISH)},
+    {"japanese", "ja", "日本語", "日本語", L"日本語" UI_LANG_PRIMARY(JAPANESE)},
+    {"russian", "ru", "Русский", "РУССКИЙ", L"Русский" UI_LANG_PRIMARY(RUSSIAN)},
+    {"portuguese_br", "pt_BR", "Português (Brasil)", "PORTUGUÊS (BRASIL)", L"Português (Brasil)" UI_LANG_PRIMARY(PORTUGUESE)},
+    {"polish", "pl", "Polski", "POLSKI", L"Polski" UI_LANG_PRIMARY(POLISH)},
 };
+#undef UI_LANG_PRIMARY
 
 /* A language's translations, read once and never freed (a string tr gave
  * out stays valid while another language is chosen). */
@@ -53,14 +123,28 @@ std::mutex g_load;
 std::atomic<const Catalogue *> g_cur{nullptr};
 std::atomic<int> g_lang{kEnglish};
 
+#ifdef __ANDROID__
+AAssetManager *g_assets;                      // initialized under g_load before settings are read
+std::atomic<int> g_androidLanguage{kEnglish};
+#endif
+
 std::wstring widen(const std::string &s)
 {
+#ifdef __ANDROID__
+    std::string_view text(s);
+    std::wstring w;
+    w.reserve(s.size());
+    while (!text.empty())
+        w += static_cast<wchar_t>(next_utf8(text));
+    return w;
+#else
     if (s.empty())
         return std::wstring();
     const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
     std::wstring w((size_t)n, L'\0');
     MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
     return w;
+#endif
 }
 
 /* A quoted .po string's text (C escapes) appended to out; false: no string. */
@@ -140,19 +224,19 @@ void parse(Catalogue &c, const char *data, size_t size, const char *code)
                 finish();
             if (e - q >= 2 && q[1] == ',' && std::string_view(q, (size_t)(e - q)).find("fuzzy") != std::string_view::npos)
                 fuzzy = true;
-        } else if (strncmp(q, "msgctxt", 7) == 0) {
+        } else if (e - q >= 7 && memcmp(q, "msgctxt", 7) == 0) {
             if (field == 2)
                 finish();
             ctxt = true;
             field = 3;
-        } else if (strncmp(q, "msgid_plural", 12) == 0) {
+        } else if (e - q >= 12 && memcmp(q, "msgid_plural", 12) == 0) {
             field = 3;
-        } else if (strncmp(q, "msgid", 5) == 0) {
+        } else if (e - q >= 5 && memcmp(q, "msgid", 5) == 0) {
             if (field == 2)
                 finish();
             field = 1;
             unquote(q + 5, e, id);
-        } else if (strncmp(q, "msgstr", 6) == 0) {
+        } else if (e - q >= 6 && memcmp(q, "msgstr", 6) == 0) {
             field = 2;
             const char *s = q + 6;
             if (s < e && *s == '[')         /* msgstr[0] of a plural: not used */
@@ -165,7 +249,7 @@ void parse(Catalogue &c, const char *data, size_t size, const char *code)
             else if (field == 2)
                 unquote(q, e, str);
         }
-        p = eol + 1;
+        p = eol == end ? end : eol + 1;
     }
     if (field == 2)
         finish();
@@ -178,6 +262,19 @@ const Catalogue *load(int lang)
         return g_cats[lang];
     Catalogue *c = new Catalogue;
     const char *code = kLangs[lang].code;
+#ifdef __ANDROID__
+    if (g_assets && lang != kEnglish) {
+        const std::string path = std::string("lang/") + code + ".po";
+        if (AAsset *file = AAssetManager_open(g_assets, path.c_str(), AASSET_MODE_BUFFER)) {
+            if (const void *data = AAsset_getBuffer(file)) {
+                parse(*c, static_cast<const char *>(data), AAsset_getLength(file), code);
+                c->present = true;
+            }
+            AAsset_close(file);
+        }
+        pclog::write("ui_text: %s: %d translations%s", code, c->count, c->present ? "" : " (no catalogue built in)");
+    }
+#else
     char dir[MAX_PATH];
     const DWORD n = GetEnvironmentVariableA("GT3PC_LANG_DIR", dir, sizeof(dir));
     if (n > 0 && n < sizeof(dir)) {
@@ -212,6 +309,7 @@ const Catalogue *load(int lang)
         }
         pclog::write("ui_text: %s: %d translations%s", code, c->count, c->present ? "" : " (no catalogue built in)");
     }
+#endif
     g_cats[lang] = c;
     return c;
 }
@@ -219,7 +317,11 @@ const Catalogue *load(int lang)
 int from_value_a(const char *v)
 {
     for (int i = 0; i < kCount; i++)
+#ifdef __ANDROID__
+        if (strcasecmp(v, kLangs[i].value) == 0)
+#else
         if (_stricmp(v, kLangs[i].value) == 0)
+#endif
             return i;
     return kAuto;
 }
@@ -266,6 +368,24 @@ const wchar_t *native_name_w(int lang)
     return lang >= 0 && lang < kCount ? kLangs[lang].nativeW : L"";
 }
 
+#ifdef __ANDROID__
+void initialize_android(AAssetManager *assets, const char *localeTag)
+{
+    std::lock_guard<std::mutex> hold(g_load);
+    g_assets = assets;
+    const std::string_view tag = localeTag ? localeTag : "";
+    const auto primary = tag.substr(0, tag.find_first_of("-_"));
+    g_androidLanguage = kEnglish;
+    for (int i = 0; i < kCount; ++i) {
+        const std::string_view code = kLangs[i].code;
+        const auto lang = code.substr(0, code.find('_'));
+        if (primary.size() == lang.size() && strncasecmp(primary.data(), lang.data(), lang.size()) == 0) {
+            g_androidLanguage = i;
+            break;
+        }
+    }
+}
+#else
 int windows_language()
 {
     const WORD primary = PRIMARYLANGID(GetUserDefaultUILanguage());
@@ -274,10 +394,17 @@ int windows_language()
             return i;
     return kEnglish;
 }
+#endif
 
 int resolve(int setting)
 {
-    return setting >= 0 && setting < kCount ? setting : windows_language();
+    if (setting >= 0 && setting < kCount)
+        return setting;
+#ifdef __ANDROID__
+    return g_androidLanguage.load(std::memory_order_relaxed);
+#else
+    return windows_language();
+#endif
 }
 
 void set_language(int lang)
@@ -327,7 +454,11 @@ std::string trf(const char *english, ...)
     const char *f = ui_text::tr(english);
     va_list ap;
     va_start(ap, english);
+#ifdef __ANDROID__
+    const int n = vsnprintf(nullptr, 0, f, ap);
+#else
     const int n = _vscprintf(f, ap);
+#endif
     va_end(ap);
     if (n <= 0)
         return std::string();
@@ -341,6 +472,44 @@ std::string trf(const char *english, ...)
 std::wstring trf(const wchar_t *english, ...)
 {
     const wchar_t *f = ui_text::tr(english);
+#ifdef __ANDROID__
+    // The shared interface follows MSVC's wide printf conventions: %s/%c
+    // take wide arguments, while %S/%C (and h-prefixed forms) take narrow.
+    std::wstring format;
+    for (const wchar_t *p = f; *p; ++p) {
+        format += *p;
+        if (*p != L'%' || !p[1])
+            continue;
+        const wchar_t *first = ++p;
+        p += wcsspn(p, L"0123456789$+- #0'.*");
+        format.append(first, p);
+        if (!*p)
+            break;
+        if (*p == L's' || *p == L'c')
+            format += L'l';
+        else if (*p == L'S' || *p == L'C') {
+            format += *p == L'S' ? L's' : L'c';
+            continue;
+        } else if (*p == L'h' && (p[1] == L's' || p[1] == L'c'))
+            ++p;
+        format += *p;
+    }
+    for (size_t size = 128; size <= 1024 * 1024; size *= 2) {
+        std::wstring out(size, L'\0');
+        va_list ap;
+        va_start(ap, english);
+        errno = 0;
+        const int n = vswprintf(out.data(), size, format.c_str(), ap);
+        va_end(ap);
+        if (n >= 0 && static_cast<size_t>(n) < size) {
+            out.resize(n);
+            return out;
+        }
+        if (errno == EINVAL || errno == EILSEQ)
+            break;
+    }
+    return {};
+#else
     va_list ap;
     va_start(ap, english);
     const int n = _vscwprintf(f, ap);
@@ -352,4 +521,5 @@ std::wstring trf(const wchar_t *english, ...)
     vswprintf(&out[0], (size_t)n + 1, f, ap);
     va_end(ap);
     return out;
+#endif
 }

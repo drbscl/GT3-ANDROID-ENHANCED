@@ -48,10 +48,13 @@ CarColorDataBase::~CarColorDataBase()
 int CarColorDataBase::load()
 {
     int size;
+#ifdef _WIN32
     void *buf;
+#endif
 
     if (db != NULL)
         free(db);
+#ifdef _WIN32
     /* PC: both built from database/common.sqlite3 when converted
      * (game/app/pc_param_db.h), in loadFiles' layout */
     buf = pc_common_db_file(PC_COMMON_CAR_COLORS);
@@ -60,6 +63,7 @@ int CarColorDataBase::load()
         strings = (StringsDataBase *)((u8 *)buf + ((db->size + 0x3F) & ~0x3F));
         return 1;
     }
+#endif
     size = car_color_file_size("database/carcolor.db") + car_color_file_size("database/carcolor.sdb");
     if (size < CAR_COLOR_BUFFER_MIN)
         size = CAR_COLOR_BUFFER_MIN;

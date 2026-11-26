@@ -2,7 +2,11 @@
 #include "platform/input_map.h"
 #include "platform/ui_text.h"                  /* PC (2026-11-16): the interface's languages */
 
+#ifdef __ANDROID__
+#include "platform/settings_ini.h"
+#else
 #include <windows.h>
+#endif
 
 #include <atomic>
 #include <ctype.h>
@@ -13,7 +17,37 @@
 #include <vector>
 
 namespace input_map {
+#ifdef __ANDROID__
+using settings_ini::GetPrivateProfileStringA;
+using settings_ini::GetPrivateProfileIntA;
+using settings_ini::WritePrivateProfileStringA;
+using settings_ini::_stricmp;
+using settings_ini::_strnicmp;
+#endif
+
 namespace {
+
+#ifdef __ANDROID__
+// The INI grammar (including raw 0xNN bindings) uses Windows virtual-key
+// numbers. Keep those serialized values independent of Android key events.
+enum VirtualKey {
+    VK_LBUTTON = 0x01, VK_RBUTTON, VK_MBUTTON = 0x04, VK_XBUTTON1, VK_XBUTTON2,
+    VK_BACK = 0x08, VK_TAB, VK_RETURN = 0x0d,
+    VK_SHIFT = 0x10, VK_CONTROL, VK_MENU, VK_PAUSE, VK_CAPITAL,
+    VK_ESCAPE = 0x1b,
+    VK_SPACE = 0x20, VK_PRIOR, VK_NEXT, VK_END, VK_HOME, VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN,
+    VK_SNAPSHOT = 0x2c, VK_INSERT, VK_DELETE,
+    VK_LWIN = 0x5b, VK_RWIN, VK_APPS,
+    VK_NUMPAD0 = 0x60, VK_NUMPAD1, VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD4,
+    VK_NUMPAD5, VK_NUMPAD6, VK_NUMPAD7, VK_NUMPAD8, VK_NUMPAD9,
+    VK_MULTIPLY, VK_ADD, VK_SEPARATOR, VK_SUBTRACT, VK_DECIMAL, VK_DIVIDE,
+    VK_F1 = 0x70, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_F11, VK_F12,
+    VK_F24 = 0x87, VK_NUMLOCK = 0x90, VK_SCROLL,
+    VK_LSHIFT = 0xa0, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU,
+    VK_OEM_1 = 0xba, VK_OEM_PLUS, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_2, VK_OEM_3,
+    VK_OEM_4 = 0xdb, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_102 = 0xe2,
+};
+#endif
 
 const char *const kSections[kProfileCount] = {"Controller1", "Controller2", "Wheel1",   "Wheel2",
                                               "DebugCamera", "HShifter1",   "HShifter2"};
@@ -693,6 +727,7 @@ static void describe_input(const Binding &b, char *out, size_t n)
             snprintf(out, n, "%s", tr(kMouseLabels[m]));
             return;
         }
+#ifndef __ANDROID__
         /* the key's name in the keyboard's layout (extended keys: bit 24) */
         const UINT vk = b.index;
         const UINT sc = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
@@ -708,6 +743,7 @@ static void describe_input(const Binding &b, char *out, size_t n)
         if (sc != 0 && GetKeyNameTextW((LONG)((sc << 16) | (ext ? 1u << 24 : 0)), w, 64) > 0 &&
             WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)n, nullptr, nullptr) > 0)
             return;
+#endif
         key_name(b.index, out, n);
         return;
     }

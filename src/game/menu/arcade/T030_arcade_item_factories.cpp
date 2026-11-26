@@ -307,7 +307,7 @@ Transitive *arcade_create_course_name(void *ctx, PageLayout *layout, Object *par
  * on the landing pad. */
 // FUNC 0x00110A00 arcade_create_clear_mark
 Transitive *arcade_create_clear_mark(void *ctx, PageLayout *layout, Object *parent,
-                                     MenuLayoutItem *item, int course, int difficulty,
+                                     MenuLayoutItem *item, intptr_t course, intptr_t difficulty,
                                      intptr_t p10, intptr_t p14)
 {
     const char *picture = NULL;
@@ -354,7 +354,7 @@ Transitive *arcade_create_clear_mark(void *ctx, PageLayout *layout, Object *pare
  * loop's entry test on the parameter and the code differs. */
 // FUNC 0x00110BB8 arcade_create_prize_item
 Transitive *arcade_create_prize_item(void *ctx, PageLayout *layout, Object *parent,
-                                     MenuLayoutItem *item, int course, int end, int difficulty,
+                                     MenuLayoutItem *item, intptr_t course, intptr_t end, intptr_t difficulty,
                                      intptr_t p14)
 {
     const char *picture = NULL;

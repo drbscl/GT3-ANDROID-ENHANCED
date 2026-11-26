@@ -6,6 +6,7 @@
 #include "platform/settings.h"              /* PC: the player's menu music volume */
 #if UINTPTR_MAX > UINT32_MAX
 #include "game/sound/sound_archive.h"
+#include "platform/log.h"
 #endif
 
 /* The data, in retail's order: initialised words are written where they are
@@ -44,7 +45,11 @@ MusicGroupName g_musicGroups[MUSIC_GROUP_COUNT] = {   /* 0x002E8A88 */
 int        g_musicThreadQuit = 0;               /* 0x00352B58 */
 int        g_musicVblankHandler = -1;           /* 0x00352B5C */
 int        g_musicVblankSema = -1;              /* 0x00352B60 */
+#if UINTPTR_MAX > UINT32_MAX
+static SeqgArchive *g_musicSeqBank;            /* widened entries backed by music/music.seq */
+#else
 static SeqgBank  *g_musicSeqBank;               /* 0x00353260 music/music.seq */
+#endif
 static ThreadCtx  g_musicThread;                /* 0x00353268 the music thread */
 static Sequence   g_musicSequence;              /* 0x0049D1B0 the sequence player (0x2A8 bytes) */
 /* (16-aligned: retail's 0x0049D460 follows the sequence's end 0x0049D458) */
@@ -275,6 +280,16 @@ void music_load(void)
     WaitSema(g_musicSema);
     if (g_musicBank == NULL) {
         SoundBankSizes sz;                  /* PC */
+#if UINTPTR_MAX > UINT32_MAX
+        if (sound_bank_sizes("music/music.ins", &sz, 1) != SOUND_BANK_OK)
+            pclog::fatal("Could not size required sound bank 'music/music.ins'");
+        // The volume reader returns a native bank with samples placed in SPU RAM.
+        g_musicBank = static_cast<InstBank *>(
+            file_read_sound_bank("music/music.ins", music_spu_place(sz.samples), NULL, 0));
+        if (g_musicBank == NULL || g_musicBank->magic != INST_MAGIC)
+            pclog::fatal("Could not load required sound bank 'music/music.ins'");
+        g_musicSeqBank = sound_load_sequence_archive("music/music.seq");
+#else
         int headerSize = 0x4000;
         int spu = SOUND_SPU_MUSIC;
 
@@ -292,6 +307,7 @@ void music_load(void)
                                                             &vol_device_object);
             seqg_relocate(g_musicSeqBank);  /* 0x00268718 */
         }
+#endif
     }
     signal_sema_helper(g_musicSema);
 }
@@ -302,7 +318,11 @@ void music_unload(void)
     WaitSema(g_musicSema);
     music_seq_stop();
     if (g_musicBank != NULL) {
+#if UINTPTR_MAX > UINT32_MAX
+        free(g_musicSeqBank->archive);
+#endif
         free(g_musicSeqBank);
+        g_musicSeqBank = NULL;
         free(g_musicBank);
         g_musicBank = NULL;
         sound_spu_window_free(SOUND_SPU_WINDOW_MUSIC, &g_musicBank);   /* PC: music_spu_place's area */
@@ -320,9 +340,19 @@ void music_play(int group, int track, f32 volume, int arg)
     if (g_musicBank != NULL) {
         BgmTrackList list = music_get_tracks(group);
 
+#if UINTPTR_MAX > UINT32_MAX
+        if (list.count == 0) {
+            signal_sema_helper(g_musicSema);
+            return;
+        }
+#endif
         if (track == BGM_TRACK_RANDOM)
             track = (u32)rand() % list.count;
         track = list.tracks[track % list.count].seq;    /* now the sequence (retail: one register) */
+#if UINTPTR_MAX > UINT32_MAX
+        if ((u32)track >= g_musicSeqBank->count)
+            pclog::fatal("Invalid sequence index %d in 'music/music.inf'", track);
+#endif
         music_set_volume(volume);
         seq_start(&g_musicSequence, &g_musicSeqBank->entries[track], g_musicBank);  /* 0x00268AB0 */
         seq_restart(&g_musicSequence);      /* 0x002688A8 */

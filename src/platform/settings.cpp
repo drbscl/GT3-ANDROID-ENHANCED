@@ -3,10 +3,17 @@
 #include "platform/hud_colors.h"
 #include "platform/input_map.h"
 #include "platform/log.h"
-#include "platform/paths.h"
-#include "platform/ui_text.h"                  /* PC (2026-11-16): [Interface] Language */
+#include "platform/language.h"
+#include "platform/ui_text.h"                  /* [Interface] Language */
 
+#ifdef __ANDROID__
+#include "platform/settings_ini.h"
+namespace host_paths = settings_ini;
+#else
+#include "platform/paths.h"
 #include <windows.h>
+namespace host_paths = paths;
+#endif
 
 #include <atomic>
 #include <limits.h>
@@ -19,6 +26,14 @@
 #include <vector>
 
 namespace settings {
+#ifdef __ANDROID__
+using settings_ini::GetPrivateProfileStringA;
+using settings_ini::GetPrivateProfileIntA;
+using settings_ini::GetPrivateProfileSectionA;
+using settings_ini::WritePrivateProfileStringA;
+using settings_ini::_stricmp;
+#endif
+
 namespace {
 
 const char kSection[] = "Display";
@@ -119,17 +134,23 @@ double clamp_buffer(double ms)
 }
 /* the volumes ([Audio] MenuBgm .. ReplaySe, percent) */
 const char *const kVolumeKeys[kVolumeCount] = {"MenuBgm", "RaceBgm", "ReplayBgm", "MenuSe", "RaceSe", "ReplaySe"};
-std::atomic<int> g_volume[kVolumeCount] = {{100}, {50}, {50}, {100}, {100}, {100}};
+std::atomic<int> g_volume[kVolumeCount] = {
+    {kVolumeDefaults[0]}, {kVolumeDefaults[1]}, {kVolumeDefaults[2]},
+    {kVolumeDefaults[3]}, {kVolumeDefaults[4]}, {kVolumeDefaults[5]}
+};
 
 int clamp_volume(int percent)
 {
     return percent < 0 ? 0 : (percent > 100 ? 100 : percent);
 }
 const char kGame[] = "Game";
-constexpr int kLanguages = 7;
+constexpr int kLanguages = ::language::kCount;
 const char *const kLanguageNames[kLanguages] = {"japanese", "english_us", "english_uk", "french",
                                                 "german",   "italian",    "spanish"};
 std::atomic<int> g_language{kLanguageAuto};
+#ifdef __ANDROID__
+std::atomic<bool> g_skipIntro{false};
+#endif
 std::atomic<int> g_interfaceLanguage{ui_text::kAuto};  /* PC (2026-11-16): [Interface] Language */
 
 CarKind g_carKinds[32];
@@ -159,6 +180,15 @@ std::atomic<bool> g_menuRaceModel{false};
 std::atomic<int> g_menuRaceModelLod{-1};
 /* PC (2026-11-13): [Textures] (the folders: read once, at load) */
 const char kTextures[] = "Textures";
+#ifdef __ANDROID__
+constexpr char kTextureRoot[] = "tex_replacements/";
+constexpr char kTextureCache[] = "cache/textures/";
+constexpr size_t kPackPathCapacity = PATH_MAX;
+#else
+constexpr char kTextureRoot[] = "tex_replacements\\";
+constexpr char kTextureCache[] = "cache\\textures\\";
+constexpr size_t kPackPathCapacity = MAX_PATH * 2;
+#endif
 std::atomic<bool> g_texReplace{true}, g_texPrecache{true}, g_texCompress{true};
 std::atomic<int> g_texDump{(int)TextureDump::off};
 const char *const kTextureDumpNames[kTextureDumpCount] = {"off", "select", "all"};
@@ -223,7 +253,7 @@ int clamp_surface_tune(SurfaceTune t, int v)
     return v < lo ? lo : v > hi ? hi : v;
 }
 
-std::string ini_path();
+const std::string &ini_path();
 
 /* an ini value: the raw value ("0.60"), or missing / "auto": the own */
 int read_surface_tune(const std::string &key, SurfaceTune t)
@@ -267,8 +297,6 @@ const char *const kTorqueUnitNames[kTorqueUnits] = {"kgfm", "ftlb", "nm"};
 std::atomic<int> g_speedUnit{kUnitAuto}, g_powerUnit{kUnitAuto}, g_torqueUnit{kUnitAuto};
 std::atomic<int> g_unitsGen{0};
 
-std::string ini_path();
-
 int read_unit(const char *key, const char *const *names, int count)
 {
     char v[16] = "";
@@ -289,9 +317,9 @@ void write_unit(std::atomic<int> &cur, int u, const char *key, const char *const
     pclog::write("settings: %s %s", key, u == kUnitAuto ? "auto" : names[u]);
 }
 
-std::string ini_path()
+const std::string &ini_path()
 {
-    return paths::ini_path();               /* PC (2026-11-14): the shared one with --shared (paths.h) */
+    return host_paths::ini_path();
 }
 
 /* s without the spaces and tabs at both ends, into dst (size n) */
@@ -314,7 +342,7 @@ void copy_trimmed(char *dst, size_t n, const char *s, size_t len)
 void load_car_kinds()
 {
     char buf[4096];
-    DWORD got = GetPrivateProfileSectionA("CarKinds", buf, sizeof(buf), ini_path().c_str());
+    const size_t got = GetPrivateProfileSectionA("CarKinds", buf, sizeof(buf), ini_path().c_str());
     g_carKindCount = 0;
     for (const char *p = buf; p < buf + got && *p; p += strlen(p) + 1) {
         const char *eq = strchr(p, '=');
@@ -428,6 +456,13 @@ void load()
         g_language = v;
         pclog::write("settings: language %s", language_name(v));
     }
+#ifdef __ANDROID__
+    {
+        char skip[16] = "";
+        GetPrivateProfileStringA(kGame, "SkipIntro", "off", skip, sizeof(skip), ini_path().c_str());
+        g_skipIntro = _stricmp(skip, "on") == 0 || strcmp(skip, "1") == 0;
+    }
+#endif
     {
         /* PC (2026-11-16): GT3 PC's own text (platform/ui_text.h) */
         char lang[32] = "";
@@ -753,7 +788,7 @@ void load()
         g_texPacks.clear();
         const int count = (int)GetPrivateProfileIntA(kTextures, "Count", 0, ini_path().c_str());
         for (int i = 1; i <= count && i <= 4096; i++) {
-            char key[32], folder[MAX_PATH * 2] = "";
+            char key[32], folder[kPackPathCapacity] = "";
             snprintf(key, sizeof(key), "Pack%dOn", i);
             if (!on_off(key, true))
                 continue;
@@ -1407,13 +1442,13 @@ void texture_pack(int i, char *out, int n)
 void texture_root(char *out, int n)
 {
     if (n > 0)
-        snprintf(out, (size_t)n, "%stex_replacements\\", paths::game_dir().c_str());
+        snprintf(out, (size_t)n, "%s%s", host_paths::game_dir().c_str(), kTextureRoot);
 }
 
 void texture_cache(char *out, int n)
 {
     if (n > 0)
-        snprintf(out, (size_t)n, "%scache\\textures\\", paths::game_dir().c_str());
+        snprintf(out, (size_t)n, "%s%s", host_paths::game_dir().c_str(), kTextureCache);
 }
 
 void set_menu_race_model_lod(int level)
@@ -2376,6 +2411,19 @@ const char *language_name(int lang)
 {
     return lang >= 0 && lang < kLanguages ? kLanguageNames[lang] : "auto";
 }
+
+#ifdef __ANDROID__
+bool skip_intro()
+{
+    return g_skipIntro.load(std::memory_order_relaxed);
+}
+
+void set_skip_intro(bool skip)
+{
+    if (g_skipIntro.exchange(skip) != skip)
+        WritePrivateProfileStringA(kGame, "SkipIntro", skip ? "on" : "off", ini_path().c_str());
+}
+#endif
 
 /* PC (2026-11-16): [Interface] Language */
 int interface_language()

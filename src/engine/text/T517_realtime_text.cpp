@@ -28,7 +28,10 @@ void realtime_load(void)
         return;
     constexpr const char *path = "text/realtime.dat";
     size_t size = 0;
-    void *data = pc_realtime_db_file(&size);
+    void *data = nullptr;
+#ifdef _WIN32
+    data = pc_realtime_db_file(&size);
+#endif
     if (!data) {
         const int bytes = file_read_payload_size(path, 1);
         if (bytes > 0) {

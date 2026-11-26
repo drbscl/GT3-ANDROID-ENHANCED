@@ -5,10 +5,8 @@
  * (T411), a CarRender (T245), the body CarModel (T446) and four
  * MenuTireModels (T450).  The model file of the car and its wheel file are
  * loaded asynchronously (T507) into a 0xA8000-byte buffer per player (on the
- * menu heap, shared and reference counted: g_00352550 / g_00352558, the
- * loading flags g_00352560, and the file-local menu_car_alloc_buffer
- * 0x001B8330 / menu_car_free_buffer 0x001B83C0 / menu_car_release_buffer
- * 0x001B83F0 / menu_car_any_loading 0x001B8498).  The car fades in once the
+ * menu heap, shared and reference counted: g_00352550 / g_00352558).
+ * One Car owns the asynchronous loader at a time. The car fades in once the
  * model (and the tyres) are in; colour changes blend from the colour shown.
  */
 #ifndef GAME_T212_MENU_CAR_H
@@ -24,6 +22,7 @@
 
 struct MenuCarSpec;                         /* T232 (pointers only) */
 struct CarModelFile;                        /* T456: a loaded car model file */
+struct WheelFile2;
 struct Tex1Image;                           /* G001 */
 
 /* Declared inline in CarRender (T245); defined here, where MenuCarCamera
@@ -132,11 +131,12 @@ public:
      * wheel/: [Debug] MenuRaceModel, game/app/pc_menu_race_model.h); the
      * setting changed: the car loaded again (update) */
     int           pcRaceModel;
+    u32           modelBytes, wheelBytes;
+    WheelFile2   *replacementWheel;
     void pcCheckRaceModel();
 };
 
-/* Clears the two "loading" flags (g_00352560).  Called by T010
- * ArcadeControl::carSelect2P (0x00108710). */
+/* Cancel any outstanding showroom load before entering two-player car select. */
 void menu_car_clear_loading(void);          /* 0x001B8468 */
 
 } /* namespace gt2k_menu */
@@ -146,7 +146,7 @@ void menu_car_clear_loading(void);          /* 0x001B8468 */
 #define MENU_CAR_BUFFER_SIZE  0xA8000       /* the largest model file (car_model_load) */
 
 /* PC (ROADMAP 18): the bytes a menu car buffer needs for model file
- * modelPath with wheel file wheelPath loaded over its own (NULL: none):
+ * modelPath with the optional wheelPath loaded after it (NULL: none):
  * both files (64-aligned) and the four tyre packets built after them; 0 when
  * the model file is not there.  The callers keep their retail size as the
  * least (T212's buffers, T061's prize cars). */

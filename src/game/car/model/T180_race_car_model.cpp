@@ -46,7 +46,7 @@ CarModel *F_00179460(CarModel *m);          /* 0x00179460 (T121_race_entry.h: T1
 #include "game/car/physics/T295_tyre_heat.h"            /* car_brake_heat_sq */
 #include "game/car/physics/T302_car_state.h"            /* RaceCarState and its car_* accessors */
 #include "game/car/model/T455_car_model_info.h"       /* CarModelInfo, CarAxleSpec, carmodelinfo_tire */
-#include "game/car/model/T456_car_model_file.h"       /* CarModelFile, carmodelfile_relocate / _work_area */
+#include "game/car/model/T456_car_model_file.h"       /* native car file and embedded parts */
 #include "engine/io/T504_file_queue.h"           /* file_req_alloc */
 #include "engine/io/T502_file_resolve.h"         /* PC: file_size_retry (the files' own sizes); file_resolve */
 #include "game/car/model/T446_car_model.h"       /* PC (2026-11-11): car_model_path / car_model_load (the menu model) */
@@ -80,8 +80,8 @@ const int g_00330B48[4] = { 0, 16, -1, 0 };    /* 0x00330B48 */
 static void *race_model_file_alloc(const char *what, const char *path, u32 room,
                                    const char *roomName, u32 *size)
 {
-    u32 bytes = (file_size_retry(path, 0, &vol_device_object) + 0x3F) & ~0x3Fu;
-    u32 alloc = bytes;
+    const u32 bytes = file_size_retry(path, 0, &vol_device_object);
+    u32 alloc = (bytes + 0x3F) & ~0x3Fu;
     u32 pathBytes = ((u32)strlen(path) + 1 + 0x3F) & ~0x3Fu;
     if (alloc < pathBytes)
         alloc = pathBytes;
@@ -91,9 +91,8 @@ static void *race_model_file_alloc(const char *what, const char *path, u32 room,
     void *buf = memalign(0x40, alloc);
     if (buf == NULL) {
         printf("PC: %s %s: no memory for %u bytes, not loaded\n", what, path, alloc);
-        alloc = 0;
     }
-    *size = alloc;
+    *size = buf ? bytes : 0;
     return buf;
 }
 
@@ -117,27 +116,30 @@ static void *race_model_copy_part(const char *what, const void *src, u32 size)
  * car file (the replacement tyre / wheel files, the tyres' work space). */
 static void race_model_free_parts(RaceCarModel *m)
 {
-    if (m->pcTireFile != NULL)
-        free(m->pcTireFile);
-    if (m->pcWheelFile != NULL)
-        free(m->pcWheelFile);
-    if (m->pcTireWork != NULL)
-        free(m->pcTireWork);
+    tire_file_release(m->pcTireFile);
+    wheel_file_release(m->pcWheelFile);
+    free(m->pcTireBytes);
+    free(m->pcWheelBytes);
+    free(m->pcTireWork);
+    m->pcTireBytes = NULL;
+    m->pcWheelBytes = NULL;
     m->pcTireFile = NULL;
     m->pcTireSize = 0;
     m->pcWheelFile = NULL;
     m->pcWheelSize = 0;
     m->pcTireWork = NULL;
     /* PC (2026-11-11): the cockpit camera's menu model (pcLoadMenu) */
-    if (m->pcMenuFile != NULL)
-        free(m->pcMenuFile);
+    carmodelfile_release(m->pcMenuFile);
+    free(m->pcMenuBytes);
+    m->pcMenuBytes = NULL;
     m->pcMenuFile = NULL;
     m->pcMenuColors = 0;
     m->pcMenuState = 0;
     m->pcMenuDraw = 0;
     /* PC (2026-11-12): the menu wheel (pcLoadMenuWheel) */
-    if (m->pcMenuWheel != NULL)
-        free(m->pcMenuWheel);
+    wheel_file_release(m->pcMenuWheel);
+    free(m->pcMenuWheelBytes);
+    m->pcMenuWheelBytes = NULL;
     m->pcMenuWheel = NULL;
     m->pcMenuWheelSize = 0;
     m->pcMenuWheelState = 0;
@@ -161,7 +163,7 @@ static void race_model_free_parts(RaceCarModel *m)
 //   The car file's file_req_alloc callback: setData(buf).
 void RaceCarModel::onModelLoaded(void *self, void *buf)
 {
-    ((RaceCarModel *)self)->setData((CarModelFile *)buf);
+    ((RaceCarModel *)self)->setData(buf);
 }
 
 // FUNC 0x001A9BB0 RaceCarModel::onTireLoaded
@@ -228,6 +230,11 @@ RaceCarModel::RaceCarModel()
     blinkPhase[0] = 0.0f;
     blinkPhase[1] = 0.0f;
     /* PC: no buffer of its own yet (ROADMAP 18) */
+    pcFileBytes = NULL;
+    pcTireBytes = NULL;
+    pcWheelBytes = NULL;
+    pcMenuBytes = NULL;
+    pcMenuWheelBytes = NULL;
     pcFileSize = 0;
     pcTireFile = NULL;
     pcTireSize = 0;
@@ -269,56 +276,36 @@ RaceCarModel::~RaceCarModel()
 //   RaceEntryCar::copyFrom / applyPendingModel (u042).
 RaceCarModel &RaceCarModel::copyFrom(const RaceCarModel &src)
 {
+    if (&src == this)
+        return *this;
     release();
-    tireLoaded = src.tireLoaded;
     state = src.state;
     colorIndex = src.colorIndex;
-    wheelLoaded = src.wheelLoaded;
-    /* PC: a block of src's size (was a 0xA8000-byte block of g_002C2F50,
-     * all of it copied) */
-    u32 size = src.pcFileSize;              /* in a variable: retail calls memcpy */
-    CarModelFile *file = (CarModelFile *)memalign(0x40, size);
-    data = file;
-    if (file == NULL) {
-        printf("PC: car model copy: no memory for %u bytes\n", size);
-        tireLoaded = 0;
-        wheelLoaded = 0;
+    if (src.data == NULL)
         return *this;
-    }
-    pcFileSize = size;
-    memcpy(file, src.data, size);
-    setData(file);
-    /* PC: src's loaded tyre / wheel files are its own buffers (the car file
-     * keeps its parts): copied, each relocated by itself (they hold where
-     * they were) */
+    pcFileSize = src.pcFileSize;
+    pcFileBytes = race_model_copy_part("car model", src.pcFileBytes, pcFileSize);
+    setData(pcFileBytes);
+    if (data == NULL)
+        return *this;
     if (src.tireLoaded != 0) {
-        pcTireFile = race_model_copy_part("tyre", src.pcTireFile, src.pcTireSize);
-        if (pcTireFile != NULL) {
-            pcTireSize = src.pcTireSize;
-            tire_file_relocate((TireFile2 *)pcTireFile);
-        } else {
-            tireLoaded = 0;
-        }
+        pcTireSize = src.pcTireSize;
+        pcTireBytes = race_model_copy_part("tyre", src.pcTireBytes, pcTireSize);
+        setTireData(pcTireBytes);
     }
     if (src.wheelLoaded != 0) {
-        pcWheelFile = race_model_copy_part("wheel", src.pcWheelFile, src.pcWheelSize);
-        if (pcWheelFile != NULL) {
-            pcWheelSize = src.pcWheelSize;
-            wheel_file_relocate((WheelFile2 *)pcWheelFile);
-        } else {
-            wheelLoaded = 0;
-        }
+        pcWheelSize = src.pcWheelSize;
+        pcWheelBytes = race_model_copy_part("wheel", src.pcWheelBytes, pcWheelSize);
+        setWheelData(pcWheelBytes);
     }
     /* PC (2026-11-12): src's menu wheel (a buffer of its own, relocated by
      * itself as the wheel file above) and its wheel's name */
     memcpy(pcWheelName, src.pcWheelName, sizeof(pcWheelName));
     if (src.pcMenuWheel != NULL) {
-        pcMenuWheel = race_model_copy_part("menu wheel", src.pcMenuWheel, src.pcMenuWheelSize);
-        if (pcMenuWheel != NULL) {
-            pcMenuWheelSize = src.pcMenuWheelSize;
-            pcMenuWheelState = 1;
-            wheel_file_relocate((WheelFile2 *)pcMenuWheel);
-        }
+        pcMenuWheelSize = src.pcMenuWheelSize;
+        pcMenuWheelBytes = race_model_copy_part("menu wheel", src.pcMenuWheelBytes, pcMenuWheelSize);
+        pcMenuWheel = wheel_file_decode(pcMenuWheelBytes, pcMenuWheelSize);
+        pcMenuWheelState = pcMenuWheel != NULL ? 1 : 2;
     }
     /* PC (2026-11-13): src's tyre number and its menu tyre (the shared
      * file: one more user; setupTires builds the packets) */
@@ -339,10 +326,10 @@ RaceCarModel &RaceCarModel::copyFrom(const RaceCarModel &src)
 //   Callers: the destructor, copyFrom, RaceEntryCar::unloadModel (u042).
 void RaceCarModel::release()
 {
-    if (data != NULL) {
-        carModel.clearModel();
-        free(data);                         /* PC: its own block (was g_002C2F50.release) */
-    }
+    carModel.clearModel();
+    carmodelfile_release(data);
+    free(pcFileBytes);
+    pcFileBytes = NULL;
     data = NULL;
     tireLoaded = 0;
     wheelLoaded = 0;
@@ -357,34 +344,34 @@ void RaceCarModel::release()
 //   (u042).
 void RaceCarModel::load(const char *path)
 {
-    if (data == NULL) {
+    if (pcFileBytes == NULL) {
         /* PC: a block of the file's own size (was a 0xA8000-byte block of
          * g_002C2F50: a bigger file ran into the next car's block) */
         char *block = (char *)race_model_file_alloc("car model", path, CAR_MODEL_BLOCK_SIZE,
                                                     "retail's block", &pcFileSize);
         if (block == NULL)
             return;
+        pcFileBytes = block;
         strcpy(block, path);
         file_req_alloc(block, block, 0, onModelLoaded, this, FILE_REQ_PLAIN);
     }
 }
 
 // FUNC 0x001AA048 RaceCarModel::setData
-//   The loaded car file (NULL: the read failed): relocated in place
-//   (carmodelfile_relocate), its body given to the CarModel (setModel, not
-//   relocated again).
-void RaceCarModel::setData(CarModelFile *file)
+void RaceCarModel::setData(void *bytes)
 {
-    data = file;
-    if (file != NULL) {
-        carmodelfile_relocate(file);
-        pc_headcam_model(file);             /* PC (2026-11-07): where the driver's head is (game/app/pc_headcam.h) */
+    data = carmodelfile_decode(bytes, pcFileSize);
+    if (data != NULL && data->body != NULL && data->tire != NULL && data->wheel != NULL) {
+        pc_headcam_model(data);
         carModel.setModel(data->body, 0);
-    } else {
-        /* quirk: retail gives back a NULL block (g_002C2F50.release(NULL)).
-         * PC: the block is not the arena's; a read into a given buffer
-         * never returns NULL */
+        return;
     }
+    printf("PC: car model: unreadable or missing body, tyre, or wheel (%u bytes)\n", pcFileSize);
+    carmodelfile_release(data);
+    free(pcFileBytes);
+    data = NULL;
+    pcFileBytes = NULL;
+    pcFileSize = 0;
 }
 
 // FUNC 0x001AA0A8 RaceCarModel::loadTire
@@ -400,7 +387,6 @@ void RaceCarModel::loadTire(const int *parts, int flag)
         int i = 0;
         do {
             CarModelInfo *info = data->info;
-            char *buf = (char *)data->tire;
             int number = carmodelinfo_tire(info, parts[i], flag);
             pcTireNumber = number;          /* PC (2026-11-13): for the menu tyre (pcLoadMenuTire) */
             if (number == info->defaultTire)
@@ -410,18 +396,20 @@ void RaceCarModel::loadTire(const int *parts, int flag)
              * the tyres' work space); its room in the car file, up to the
              * wheel part, is logged when outgrown.  One read at a time: a
              * buffer already queued is kept. */
-            if (pcTireFile != NULL)
+            if (pcTireBytes != NULL)
                 break;
             char path[0x40];
             u32 room = 0;
+#if UINTPTR_MAX <= UINT32_MAX
             if ((u8 *)data->wheel > (u8 *)data->tire)
                 room = (u32)((u8 *)data->wheel - (u8 *)data->tire);
+#endif
             tire_file_path(path, number, 0);
-            buf = (char *)race_model_file_alloc("tyre", path, room, "the car file's tyre part",
-                                                &pcTireSize);
+            char *buf = (char *)race_model_file_alloc("tyre", path, room, "the car file's tyre part",
+                                                      &pcTireSize);
             if (buf == NULL)
                 break;
-            pcTireFile = buf;
+            pcTireBytes = buf;
             strcpy(buf, path);
             file_req_alloc(buf, buf, 0, onTireLoaded, this, FILE_REQ_PLAIN);
             i++;
@@ -434,10 +422,8 @@ void RaceCarModel::loadTire(const int *parts, int flag)
 //   PC: buf is pcTireFile (setupTires takes it while tireLoaded).
 void RaceCarModel::setTireData(void *buf)
 {
-    if (buf != NULL) {
-        tire_file_relocate((TireFile2 *)buf);
-        tireLoaded = 1;
-    }
+    pcTireFile = tire_file_decode(buf, pcTireSize);
+    tireLoaded = pcTireFile != NULL;
 }
 
 // FUNC 0x001AA1B0 RaceCarModel::loadWheel
@@ -457,7 +443,7 @@ void RaceCarModel::loadWheel(const char *name)
          * tyres' work space and out of the block); the car file's own
          * wheel size is logged when outgrown.  A buffer already queued is
          * kept (one read at a time). */
-        if (pcWheelFile != NULL)
+        if (pcWheelBytes != NULL)
             return;
         char path[0x100];
         wheel_file_path(path, name, 0);
@@ -465,7 +451,7 @@ void RaceCarModel::loadWheel(const char *name)
                                                   "the car file's wheel part", &pcWheelSize);
         if (buf == NULL)
             return;
-        pcWheelFile = buf;
+        pcWheelBytes = buf;
         strcpy(buf, path);
         file_req_alloc(buf, buf, 0, onWheelLoaded, this, FILE_REQ_PLAIN);
     }
@@ -476,10 +462,8 @@ void RaceCarModel::loadWheel(const char *name)
 //   PC: buf is pcWheelFile (setupTires takes it while wheelLoaded).
 void RaceCarModel::setWheelData(void *buf)
 {
-    if (buf != NULL) {
-        wheel_file_relocate((WheelFile2 *)buf);
-        wheelLoaded = 1;
-    }
+    pcWheelFile = wheel_file_decode(buf, pcWheelSize);
+    wheelLoaded = pcWheelFile != NULL;
 }
 
 /* The enhanced engine (ref/enhanced/ported/rendering.md): one log line per
@@ -546,10 +530,8 @@ void RaceCarModel::setupTires()
         }
     }
     void *work = pcTireWork;
-    WheelFile2 *wheelFile = (wheelLoaded != 0 && pcWheelFile != NULL) ? (WheelFile2 *)pcWheelFile
-                                                                        : data->wheel;
-    TireFile2 *tireFile = (tireLoaded != 0 && pcTireFile != NULL) ? (TireFile2 *)pcTireFile
-                                                                   : data->tire;
+    WheelFile2 *wheelFile = wheelLoaded != 0 ? pcWheelFile : data->wheel;
+    TireFile2 *tireFile = tireLoaded != 0 ? pcTireFile : data->tire;
     RaceCarState *car = state;
     int color = colorIndex;
     CarModelInfo *info = data->info;
@@ -775,17 +757,15 @@ void RaceCarModel::pcLoadMenu(u64 code)
         printf("PC: cockpit menu model %s: not found, the race model drawn\n", path);
         return;
     }
-    CarModelFile *file = (CarModelFile *)car_model_load(code, NULL, 1, 0);
-    if (file == NULL) {
-        printf("PC: cockpit menu model %s: not read, the race model drawn\n", path);
+    void *bytes = file_read_blocking(path, NULL, 0, 1, &vol_device_object);
+    CarModelFile *file = carmodelfile_decode(bytes, loc.size);
+    if (file == NULL || file->body == NULL) {
+        printf("PC: cockpit menu model %s: unreadable or no body, the race model drawn\n", path);
+        carmodelfile_release(file);
+        free(bytes);
         return;
     }
-    carmodelfile_relocate(file);
-    if (file->body == NULL) {
-        printf("PC: cockpit menu model %s: no body, the race model drawn\n", path);
-        free(file);
-        return;
-    }
+    pcMenuBytes = bytes;
     pc_headcam_menu_file(file);
     CarModel colors;
     colors.setModel(file->body, 0);
@@ -819,15 +799,14 @@ void RaceCarModel::pcLoadMenuWheel(u64 code)
             printf("PC: menu wheel %s: not found, the race wheel drawn\n", path);
             return;
         }
-        WheelFile2 *w = (WheelFile2 *)file_read_blocking(path, NULL, 0, 1, &vol_device_object);
-        if (w == NULL || loc.size < 0x20 || memcmp(w, "GTTW", 4) != 0) {
+        void *bytes = file_read_blocking(path, NULL, 0, 1, &vol_device_object);
+        pcMenuWheel = wheel_file_decode(bytes, loc.size);
+        if (pcMenuWheel == NULL) {
             printf("PC: menu wheel %s: not read (or not a wheel file), the race wheel drawn\n", path);
-            if (w != NULL)
-                free(w);
+            free(bytes);
             return;
         }
-        wheel_file_relocate(w);
-        pcMenuWheel = w;
+        pcMenuWheelBytes = bytes;
         pcMenuWheelSize = loc.size;
         pcMenuWheelState = 1;
         printf("PC: menu wheel %s: %u bytes\n", path, (u32)loc.size);
@@ -838,18 +817,10 @@ void RaceCarModel::pcLoadMenuWheel(u64 code)
         printf("PC: menu wheel of %s: no menu file, the race wheel drawn\n", path);
         return;
     }
-    CarModelFile *file = (CarModelFile *)car_model_load(code, NULL, 1, 0);
-    if (file == NULL) {
-        printf("PC: menu wheel of %s: not read, the race wheel drawn\n", path);
-        return;
-    }
-    /* (as saved: the part's address less the file's) */
-    const u32 at = (u32)file->wheel - (u32)file->base;
-    const u8 *part = (const u8 *)file + at;
-    u32 size = 0;
-    if (file->wheel != NULL && at >= 0x18 && at + 0x20 <= loc.size && memcmp(part, "GTTW", 4) == 0)
-        size = ((const WheelFile2 *)part)->size;
-    if (size < 0x20 || at + size > loc.size) {
+    void *file = file_read_blocking(path, NULL, 0, 1, &vol_device_object);
+    u32 size;
+    const void *part = carmodelfile_wheel_part(file, loc.size, &size);
+    if (part == NULL) {
         printf("PC: menu wheel of %s: no wheel part, the race wheel drawn\n", path);
         free(file);
         return;
@@ -862,8 +833,13 @@ void RaceCarModel::pcLoadMenuWheel(u64 code)
     }
     memcpy(w, part, size);
     free(file);
-    wheel_file_relocate((WheelFile2 *)w);
-    pcMenuWheel = w;
+    pcMenuWheel = wheel_file_decode(w, size);
+    if (pcMenuWheel == NULL) {
+        printf("PC: menu wheel of %s: invalid wheel part, the race wheel drawn\n", path);
+        free(w);
+        return;
+    }
+    pcMenuWheelBytes = w;
     pcMenuWheelSize = size;
     pcMenuWheelState = 1;
     printf("PC: menu wheel of %s: %u bytes\n", path, size);

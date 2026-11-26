@@ -81,7 +81,11 @@
                                                MemorycardIconSys, gt2k_game::GameThumbnail, the text
                                                helpers, the save name functions */
 #include "game/menu/memorycard/memorycard_file_internal.h"                           /* the unit's constants and data declarations */
+#ifdef __ANDROID__
+#include "platform/disc_image.h"
+#else
 #include "platform/paths.h"                     /* PC: install_info (the version's save prefix, mcGetNamePrefix) */
+#endif
 #include <string.h>                             /* PC: _stricmp */
 
 /* "BASCUS-97102" once mcGetNamePrefix has built it: T108's only .data
@@ -1230,7 +1234,11 @@ char *mcGetNamePrefix()
          * marker's boot file, platform/paths.h; an earlier launcher's
          * install: the US disc) */
         const char *region = g_00350B38, *product = g_00308AF0;
+#ifdef __ANDROID__
+        const std::string &boot = disc_image::release().boot;
+#else
         const std::string boot = paths::install_info("boot");
+#endif
         if (_stricmp(boot.c_str(), "SCES_502.94") == 0) {
             region = "BE";
             product = "SCES-50294";

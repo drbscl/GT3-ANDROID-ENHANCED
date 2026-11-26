@@ -29,9 +29,11 @@ void key();
 bool active();
 /* On and not locked: the players' input held at rest (any thread). */
 bool holds_input();
+#ifndef __ANDROID__
 /* That, and no menu shown: the mouse looks (the window's cursor hidden and
  * confined; any thread). */
 bool wants_mouse();
+#endif
 
 /* The controls, each -1 .. 1 (a key or button 0 / 1); all 0 while locked. */
 struct Controls {

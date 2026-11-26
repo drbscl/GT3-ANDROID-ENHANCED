@@ -45,6 +45,9 @@
 #include "game/race/core/T125_race_organization.h"    /* PC: RaceOrganization::entries (car_sound_budget) */
 #include "game/car/physics/T302_car_state.h"      /* PC: car_view_x / y / z (car_sound_budget) */
 #include "engine/sound/spu_memory.h"              /* PC: snd_trace_level / snd_trace_line */
+#if UINTPTR_MAX > UINT32_MAX
+#include "engine/sound/sound_bank_file.h"
+#endif
 
 /* The enhanced engine (Lupo 2's dispatcher L2 0x001A5318, its jump table
  * L2 0x00342DD0): the effect each emotion of the Pod plays (index the
@@ -154,6 +157,11 @@ static inline f32 car_sound_maxf(f32 a, f32 b)
  * it, which a direct field access folds into one address). */
 static inline EngnBank *engine_bank_header(GTSOUNDINSTRUMENT *b)
 {
+#if UINTPTR_MAX > UINT32_MAX
+    static EngnBank emptyBank = {};
+    if (b->headerSize == 0)
+        return &emptyBank;
+#endif
     return (EngnBank *)b->header;
 }
 
@@ -212,6 +220,9 @@ int EngineSound::setHeaderRoom(int size)
         free(header);
     header = (SoundBankHeader *)p;
     headerCapacity = size;
+#if UINTPTR_MAX > UINT32_MAX
+    headerSize = 0;
+#endif
     return 1;
 }
 
@@ -231,11 +242,22 @@ void EngineSound::onTransfer()
 //   memcpy(buf, src->header, src->headerSize); returns this.
 EngineSound *EngineSound::copyHeader(const GTSOUNDINSTRUMENT *src)
 {
+#if UINTPTR_MAX > UINT32_MAX
+    if (this == src)
+        return this;
+    headerSize = 0;
+    if (src->headerSize > 0 && setHeaderRoom(src->headerSize)) {
+        memcpy(header, src->header, src->headerSize);
+        sound_bank_file::rebase(header, src->header);
+        headerSize = src->headerSize;
+    }
+#else
     /* PC: into header (buf, or one of the header's size: a larger rn_01.es
      * from another build overran buf); no source header or no memory: not
      * copied */
     if (src->header != NULL && setHeaderRoom(src->headerSize))
         memcpy(header, src->header, src->headerSize);
+#endif
     return this;
 }
 
@@ -246,6 +268,9 @@ EngineSound *EngineSound::copyHeader(const GTSOUNDINSTRUMENT *src)
 //   operator= (T121, 0x00179230), for each engine.
 EngineSound &EngineSound::operator=(const EngineSound &o)
 {
+#if UINTPTR_MAX > UINT32_MAX
+    return *copyHeader(&o);
+#else
     buf = o.buf;
     /* PC: when either header is not in its buf (setHeaderRoom), the
      * source's whole header into this one's, as the buf copy did */
@@ -255,7 +280,22 @@ EngineSound &EngineSound::operator=(const EngineSound &o)
             memcpy(header, o.header, n);
     }
     return *this;
+#endif
 }
+
+#if UINTPTR_MAX > UINT32_MAX
+CarSoundEngine &CarSoundEngine::operator=(const CarSoundEngine &o)
+{
+    if (this != &o) {
+        engine_stop(&voice);
+        pan = o.pan;
+        bank = o.bank;
+        // Bind to this engine's copied segments, not the source car's.
+        engine_setup(&voice, engine_bank_header(&bank), 0, 0);
+    }
+    return *this;
+}
+#endif
 
 /* ------------------------------------------------------------------------ */
 /* CarSound                                                                 */
@@ -362,6 +402,17 @@ static void car_sound_voice_detach(GtSoundVoice *v)
     }
 }
 
+static void car_sound_clear_bank(CarSoundEngine *engine)
+{
+    car_sound_voice_detach(&engine->voice);
+    EngineSound &bank = engine->bank;
+#if UINTPTR_MAX <= UINT32_MAX
+    memset(bank.header, 0, sizeof(EngnBank));
+#endif
+    bank.headerSize = 0;
+    bank.spuSize = 0;
+}
+
 /* PC: not the game's.  What CarSound::load queues and where it goes, from
  * the two engine banks' files (sound_bank_sizes, not waited for: a missing
  * or broken file is not queued and its bank gets an empty set, silent,
@@ -389,23 +440,26 @@ static int car_sound_place_banks(CarSound *cs)
 
     sound_spu_window_free(SOUND_SPU_WINDOW_CARS, cs);       /* a reload: the old area */
     for (i = 0; i < 2; i++) {
-        EngineSound *bank = &cs->engines[i].bank;
-        SoundBankHeader *old = bank->header;
+        CarSoundEngine *engine = &cs->engines[i];
+        EngineSound *bank = &engine->bank;
         int err = sound_bank_sizes(path[i], &sz[i], 0);
 
         if (err != SOUND_BANK_OK) {
             printf("snd: %s %s: that engine sound is silent\n", path[i],
                    err == SOUND_BANK_MISSING ? "not found" : "is not an ENGN sound bank");
             sz[i].header = sz[i].samples = 0;
-            memset(bank->header, 0, sizeof(EngnBank));      /* no set: engine_setup gives no segments */
-            bank->headerSize = 0;
-            bank->spuSize = 0;
+            car_sound_clear_bank(engine);
             continue;
         }
-        if (!bank->setHeaderRoom(sz[i].header))
-            printf("snd: %s: no memory for its %d-byte header\n", path[i], sz[i].header);
-        if (bank->header != old)
-            car_sound_voice_detach(&cs->engines[i].voice);
+        if (sz[i].header > bank->headerCapacity)
+            car_sound_voice_detach(&engine->voice);
+        if (!bank->setHeaderRoom(sz[i].header)) {
+            printf("snd: %s: no memory for its %d-byte header: that engine sound is silent\n",
+                   path[i], sz[i].header);
+            sz[i].header = sz[i].samples = 0;
+            car_sound_clear_bank(engine);
+            continue;
+        }
         need += sz[i].samples;
         queue |= 1 << i;
     }
@@ -428,8 +482,6 @@ static int car_sound_place_banks(CarSound *cs)
             printf("snd: %s + %s: %d bytes of samples, the cars' window is full: %s\n", cs->path0, cs->path1,
                    need, slot != 0 ? "what fits the car's PS2 slot" : "the car has no PS2 slot (the 9th car on)");
             for (i = 0; i < 2; i++) {
-                EngineSound *bank = &cs->engines[i].bank;
-
                 if (!(queue & (1 << i)))
                     continue;
                 if (used + sz[i].samples <= slot) {
@@ -438,11 +490,8 @@ static int car_sound_place_banks(CarSound *cs)
                 }
                 printf("snd: %s: no room for its %d bytes of samples: that engine sound is silent\n", path[i],
                        sz[i].samples);
-                car_sound_voice_detach(&cs->engines[i].voice);
                 sz[i].header = sz[i].samples = 0;
-                memset(bank->header, 0, sizeof(EngnBank));  /* no set: engine_setup gives no segments */
-                bank->headerSize = 0;
-                bank->spuSize = 0;
+                car_sound_clear_bank(&cs->engines[i]);
                 queue &= ~(1 << i);
             }
             room = slot;
@@ -453,6 +502,12 @@ static int car_sound_place_banks(CarSound *cs)
     cs->engines[1].bank.spuAddr = base + sz[0].samples;
     cs->engines[1].bank.spuRoom = room;
     return queue;
+}
+
+static void car_sound_bank_loaded(void *bank, void *data)
+{
+    sound_load_es_cb(static_cast<GTSOUNDINSTRUMENT *>(bank),
+                     static_cast<SoundBankHeader *>(data));
 }
 
 // FUNC 0x001A6A60 CarSound::load
@@ -475,9 +530,14 @@ void CarSound::load(int code, int kind)
     sprintf(path1, "sound/%s/%05d", g_002C2088[kind], code);
     int queue = car_sound_place_banks(this);
     if (queue & 1)
-        file_req_alloc(path0, 0, 0, (FileDoneFn)sound_load_es_cb, bank0, FILE_KIND_SOUND_BANK);
+        file_req_alloc(path0, 0, 0, car_sound_bank_loaded, static_cast<GTSOUNDINSTRUMENT *>(bank0),
+                       FILE_KIND_SOUND_BANK);
     if (queue & 2)
-        file_req_alloc(path1, 0, 0, (FileDoneFn)sound_load_es_cb, bank1, FILE_KIND_SOUND_BANK);
+        file_req_alloc(path1, 0, 0, car_sound_bank_loaded, static_cast<GTSOUNDINSTRUMENT *>(bank1),
+                       FILE_KIND_SOUND_BANK);
+#if UINTPTR_MAX > UINT32_MAX
+    car_sound_voice_detach(&engines[2].voice);
+#endif
     engines[2].bank.copyHeader(&g_roadNoiseBank[0]);
 }
 

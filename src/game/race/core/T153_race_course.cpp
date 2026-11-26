@@ -37,12 +37,18 @@
 #include "engine/io/T503_vol_thread.h"           /* file_read_blocking, vol_device_object */
 #include "engine/io/T502_file_resolve.h"         /* PC: file_size_retry (the camera files' sizes) */
 #include "game/race/core/race_championship_internal.h"                           /* the unit's constants */
+#include "game/course/course_file.h"
+#include "platform/log.h"
+#include <limits.h>
 
 /* The start / attach camera files (loadCameras): uninitialised globals, so
  * egcs writes them as .sdata zeros at the end of the unit, in the order of
  * their first declarations (T153_race_course.h). */
 CourseCamera *g_00351F94;                   /* 0x00351F94 gp-0x5A5C "cameras/start.cam" */
 CourseCamera *g_00351F98;                   /* 0x00351F98 gp-0x5A58 "cameras/attach.cam" */
+#if UINTPTR_MAX > UINT32_MAX
+static void *s_cameraFiles[2];               /* Original interpolation tables live in the disc buffers. */
+#endif
 
 // FUNC 0x0018F688 RaceCourse::initArena
 //   The course arena: a 0xD00080-byte buffer (malloc) of 0xD00000-byte
@@ -78,6 +84,23 @@ void RaceCourse::freeBlock(void *block)
 /* PC (no original): a camera file in a 64-byte aligned buffer of its own
  * size (memalign, as before: unloadCameras frees it) instead of 0x4000
  * bytes, read whole; a bigger one than retail's is logged. */
+#if UINTPTR_MAX > UINT32_MAX
+static CourseCamera *race_course_read_camera(const char *path, void *&file)
+{
+    const int bytes = file_read_payload_size(path, 1);
+    if (bytes <= 0 || bytes > INT_MAX - 0x3f)
+        pclog::fatal("Could not load %s: invalid file size (%d)", path, bytes);
+    file = file_read_blocking(path, nullptr, 0, 1, &vol_device_object);
+    const char *error;
+    auto *camera = course_camera_from_file(file, size_t(bytes), error);
+    if (!camera) {
+        free(file);
+        file = nullptr;
+        pclog::fatal("Could not load %s: %s", path, error);
+    }
+    return camera;
+}
+#else
 static CourseCamera *race_course_read_camera(const char *path)
 {
     u32 size = (file_size_retry(path, 0, &vol_device_object) + 0x3F) & ~0x3Fu;
@@ -86,6 +109,7 @@ static CourseCamera *race_course_read_camera(const char *path)
     void *buf = memalign(CAMERA_FILE_ALIGN, size);
     return (CourseCamera *)file_read_blocking(path, buf, (int)size, 1, &vol_device_object);
 }
+#endif
 
 // FUNC 0x0018F740 RaceCourse::loadCameras
 //   Loads (once) the start and attach camera files (file_read_blocking
@@ -94,6 +118,12 @@ static CourseCamera *race_course_read_camera(const char *path)
 //   Caller: race_begin (T007).
 void RaceCourse::loadCameras()
 {
+#if UINTPTR_MAX > UINT32_MAX
+    if (!g_00351F94)
+        g_00351F94 = race_course_read_camera("cameras/start.cam", s_cameraFiles[0]);
+    if (!g_00351F98)
+        g_00351F98 = race_course_read_camera("cameras/attach.cam", s_cameraFiles[1]);
+#else
     if (g_00351F94 == NULL) {
         /* PC: sized by the file (race_course_read_camera; was 0x4000 bytes) */
         g_00351F94 = race_course_read_camera("cameras/start.cam");
@@ -103,6 +133,7 @@ void RaceCourse::loadCameras()
         g_00351F98 = race_course_read_camera("cameras/attach.cam");     /* PC: as above */
         g_00351F98->relocate();
     }
+#endif
 }
 
 // FUNC 0x0018F7D8 RaceCourse::unloadCameras
@@ -117,6 +148,12 @@ void RaceCourse::unloadCameras()
         free(g_00351F98);
         g_00351F98 = NULL;
     }
+#if UINTPTR_MAX > UINT32_MAX
+    for (void *&file : s_cameraFiles) {
+        free(file);
+        file = nullptr;
+    }
+#endif
 }
 
 // FUNC 0x0018F818 RaceCourse::operator new
@@ -168,7 +205,12 @@ void RaceCourse::unload()
 {
     if (data != NULL) {
         F_001A9178(data);
+#if UINTPTR_MAX > UINT32_MAX
+        g_002BB5B8.release(fileBlock);
+        fileBlock = nullptr;
+#else
         g_002BB5B8.release(data);
+#endif
     }
     data = NULL;
 }
@@ -179,10 +221,9 @@ void RaceCourse::unload()
  * card's work space after unloadCourseData: T054, race_pod_runners).  The
  * new buffer is malloc'ed as initArena's (+ 0x80: the 64-byte alignment),
  * the old one freed.  Returns the unit's size. */
-static u32 race_course_fit_arena(u64 code)
+static u32 race_course_fit_arena(u64 code, u32 size)
 {
     char path[0x100];
-    u32 size = course_file_size(code);
     u32 unit = (u32)g_002BB5B8.getUnitSize();
     if (size <= unit || g_002BB5B8.getUsed() != 0)
         return unit;
@@ -205,9 +246,28 @@ static u32 race_course_fit_arena(u64 code)
 void RaceCourse::load(u64 code)
 {
     if (data == NULL) {
-        u32 unit = race_course_fit_arena(code);     /* PC: the unit sized by the file */
+#if UINTPTR_MAX > UINT32_MAX
+        char path[0x100];
+        course_path(code, path);
+        const int bytes = file_read_payload_size(path, 1);
+        if (bytes <= 0 || bytes > INT_MAX - 0x3f)
+            pclog::fatal("Could not load %s: invalid file size (%d)", path, bytes);
+        const u32 aligned = (u32(bytes) + 0x3f) & ~0x3fu;
+        if (race_course_fit_arena(code, aligned) < aligned || !(fileBlock = g_002BB5B8.alloc(0)))
+            pclog::fatal("Could not load %s: no course arena space", path);
+        const char *error;
+        void *file = file_read_blocking(path, fileBlock, int(aligned), 1, &vol_device_object);
+        data = course_data_relocate(file, size_t(bytes), error);
+        if (!data) {
+            g_002BB5B8.release(fileBlock);
+            fileBlock = nullptr;
+            pclog::fatal("Could not load %s: %s", path, error);
+        }
+#else
+        u32 unit = race_course_fit_arena(code, course_file_size(code));
         data = course_read(code, g_002BB5B8.alloc(0), unit);
         course_data_relocate(data);
+#endif
         pc_course_scale_apply(this, data);          /* PC: the course scale (game/app/pc_course_scale.h) */
     }
 }
@@ -232,7 +292,9 @@ f32 RaceCourse::getGridAngle(int i)
 //   DynamicsConductor::initialize (T305).
 u128 RaceCourse::getGridPosition(int i)
 {
-    return *(u128 *)&data->runway->grid[i];
+    u128 result;
+    memcpy(&result, &data->runway->grid[i], sizeof(result));
+    return result;
 }
 
 // FUNC 0x0018FA10 RaceCourse::getLapLength
