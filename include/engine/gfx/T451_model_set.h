@@ -20,6 +20,7 @@
 #define GAME_T451_MODEL_SET_H
 
 #include "game/game.h"
+#include <stddef.h>
 
 struct Tex1Image;                               /* G001_flare.h */
 struct GsMaterial;                              /* G001_flare.h */
@@ -80,6 +81,13 @@ EGCS_SIZE(ModelSet::Callback, 0x4);
 
 /* Relocation (always in place; nothing when base is already the address). */
 void  modelset_relocate(ModelSet *m);                       /* 0x00224600 */
+/* Expands the packed file's pointers into 16-byte-aligned caller storage.
+ * The model's material vectors require this on both Android ABIs.
+ * The source must stay writable and alive: animation targets, bounds, VIF
+ * payloads and texels stay in the file. */
+constexpr size_t kModelSetFileAlignment = 16;
+size_t modelset_file_size(void *file, size_t bytes, size_t offset);
+ModelSet *modelset_file_build(void *storage, size_t capacity, void *file, size_t bytes, size_t offset);
 /* The CLUT animations of every texture (texture sets other than the base
  * table too) and the animation tracks.  id < 0: all; the tracks only step
  * with id < 0.
