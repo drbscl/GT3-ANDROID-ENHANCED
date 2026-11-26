@@ -21,6 +21,10 @@
 #include "game/menu/framework/T213_menu_item.h"
 #include "game/enhanced.h"                  /* ENH_MENU_TEXT_WIDTH */
 
+#if UINTPTR_MAX > UINT32_MAX
+#include "game/menu/framework/menu_texture_inflate.h"
+#endif
+
 namespace gt2k_menu {
 
 /* T213 .rodata, operator scripts (T217), defined below where retail has
@@ -154,11 +158,37 @@ void Item::appear(MenuLayoutItem *item)
     alphaRatio = 1.0f;
 }
 
+#if UINTPTR_MAX > UINT32_MAX
+void Item::releaseTexture()
+{
+    release_menu_tex1(ownedTexSet, texBuf);
+    texSet = ownedTexSet = nullptr;
+    texBuf = nullptr;
+}
+#endif
+
 // FUNC 0x001B9800 gt2k_menu::Item::setTexture
-/* Frees the previous inflated texture; a gzipped one is inflated into a
- * new block of the menu heap (its unpacked size) and relocated. */
+/* Frees the previous inflated texture. A gzipped one is inflated into a
+ * menu-heap block, then relocated in place on 32-bit or given native metadata. */
 void Item::setTexture(MenuTexture *tex)
 {
+#if UINTPTR_MAX > UINT32_MAX
+    releaseTexture();
+    if (tex == NULL || tex->data == NULL || tex->size < sizeof(u32))
+        return;
+
+    u32 magic;
+    memcpy(&magic, tex->data, sizeof(magic));
+    if (magic == 0x31786554) {               /* PageLayout owns the native direct texture. */
+        texSet = static_cast<Tex1Image *>(tex->data);
+        return;
+    }
+    if (res == NULL || !(res->flags & ITEM_GZIPPED) || (magic & 0xffff) != 0x8b1f)
+        return;
+
+    ownedTexSet = inflate_menu_tex1(tex->data, tex->size, &texBuf);
+    texSet = ownedTexSet;
+#else
     void *old = texBuf;
     if (old != NULL) {
         texBuf = NULL;
@@ -183,6 +213,7 @@ void Item::setTexture(MenuTexture *tex)
         texSet = (Tex1Image *)tex->data;
         texBuf = NULL;
     }
+#endif
 }
 
 // FUNC 0x001B98C0 gt2k_menu::Item::Item(MenuLayoutItem*, MenuTexture*)
@@ -255,11 +286,15 @@ Item::Item(const char *name, PageLayout *layout, MenuLayoutItem *pos)
  * delete (0x001BF458). */
 Item::~Item()
 {
+#if UINTPTR_MAX > UINT32_MAX
+    releaseTexture();
+#else
     if (texBuf != NULL) {
         menu_heap_free(texBuf);             /* PC: by the block's address */
         texBuf = NULL;
         texSet = NULL;
     }
+#endif
     if (text != NULL) {
         menu_heap_free(text);
         text = NULL;

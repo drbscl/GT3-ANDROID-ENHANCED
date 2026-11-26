@@ -1,10 +1,11 @@
 /* T229_page_layout.h - gt2k_menu::PageLayout and the menu layout file data
  * (translation unit T229, unit u068).
  *
- * A layout file is read whole from the volume (malloc) and relocated in place
- * (offsets -> pointers, T243 relocate_archive).  It holds pages sorted by name; a
- * page has its own items and its layers ("defaultLayer", "hidden", ...); a
- * layer has plain items (built as Items) and object items, built by the hook
+ * A layout file is read whole from the volume. T243 relocates its offsets
+ * in place on 32-bit builds and expands the records on wider builds.
+ * A layout holds pages sorted by name; each page has its own items and layers
+ * ("defaultLayer", "hidden", ...). A layer has plain items (built as Items)
+ * and object items, built by the hook
  * named by their type (the hook table the screen's code sets, binary-searched
  * by name).  The objects of a page go up by 100 in z per layout level; the
  * page transitions slide a layer in from / out to the side of inputMode.
@@ -21,6 +22,8 @@
 #define GAME_T229_PAGE_LAYOUT_H
 
 #include "game/game.h"
+#include <stddef.h>
+#include <stdint.h>
 
 namespace gt2k_menu {
 class Object;                               /* T220 (pointers only) */
@@ -130,7 +133,14 @@ struct MenuLayoutData {
  * caller (PageLayout::readFile).  Turns the file's offsets from base into
  * pointers: the pages and everything below them, the textures (and the
  * TEX1 images' own offsets).  u069 calls the record MenuArchiveFile. */
+#if UINTPTR_MAX <= UINT32_MAX
 void relocate_archive(void *base, MenuLayoutData *data);   /* 0x001C7EB0 (T243) */
+#else
+/* Builds one native metadata block, freed with release; alloc must align
+ * like malloc. The caller's aligned file buffer must outlive the records. */
+MenuLayoutData *decode_layout_file(void *bytes, size_t length, void *(*alloc)(size_t),
+                                   void (*release)(void *));
+#endif
 
 class PageLayout;
 
@@ -233,7 +243,7 @@ public:
     /* owner: the PageManager's control (a ControlBase *: T219 / T092 take it
      * so); RaceMenuPage (T197) passes itself. */
     void                 *owner;            /* 0x00 */
-    MenuLayoutData       *data;             /* 0x04 the file (malloc) */
+    MenuLayoutData       *data;             /* 0x04 native layout metadata */
     MenuPage             *page;             /* 0x08 */
     char                  fileName[0x40];   /* 0x0C */
     MenuLayer            *layer;            /* 0x4C "defaultLayer" of the page */
@@ -250,6 +260,9 @@ public:
     const MenuMultiFunc  *multiFuncs;       /* 0x78 */
     int                   multiCount;       /* 0x7C */
     void                 *multiCtx;         /* 0x80 */
+#if UINTPTR_MAX > UINT32_MAX
+    void                 *fileBacking_;     /* volume allocation borrowed by data */
+#endif
 };
 EGCS_SIZE(gt2k_menu::PageLayout, 0x84);
 

@@ -111,6 +111,10 @@ public:
 
     void load(const void *gz, u32 size);                /* 0x001CF670 hidden while it inflates: size bytes
                                                            of the menu heap, GZIP::InflateBase, tex1_relocate */
+#if UINTPTR_MAX > UINT32_MAX
+private:
+    void *inflated = nullptr;
+#endif
 };
 EGCS_SIZE(gt2k_menu::ImageGZ, 0xD8);
 

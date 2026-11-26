@@ -157,6 +157,23 @@ if(ANDROID)
     )
     target_link_libraries(gt3_android_fonts PUBLIC gt3_android_gs PRIVATE gt3_android_kernel)
 
+    add_library(gt3_android_menu_assets STATIC
+        ../../src/game/common/T494_text_utils.cpp
+        ../../src/game/menu/framework/T204_menu_heap.cpp
+        ../../src/game/menu/framework/T213_menu_item.cpp
+        ../../src/game/menu/framework/T225_menu_item_array.cpp
+        ../../src/game/menu/framework/T229_page_layout.cpp
+        ../../src/game/menu/framework/T241_link_manager.cpp
+        ../../src/game/menu/framework/T242_link_relocate.cpp
+        ../../src/game/menu/framework/T243_pmb_relocate.cpp
+        ../../src/game/menu/framework/T257_menu_image.cpp
+        ../../src/game/menu/framework/menu_link_decode.cpp
+        ../../src/game/menu/framework/menu_texture_inflate.cpp)
+    target_compile_definitions(gt3_android_menu_assets PRIVATE GT3_PC=1)
+    target_compile_options(gt3_android_menu_assets PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
+    target_link_libraries(gt3_android_menu_assets PRIVATE
+        gt3_android_fonts gt3_android_pgl gt3_android_volume gt3_android_heap)
+
     add_library(gt3_android_sound_archives STATIC ../../src/game/sound/sound_archive.cpp)
     target_compile_definitions(gt3_android_sound_archives PRIVATE GT3_PC=1)
     target_compile_options(gt3_android_sound_archives PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)

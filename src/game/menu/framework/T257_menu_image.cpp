@@ -15,6 +15,9 @@
 #include "engine/gfx/T512_render_context.h"       /* g_002F4250 (the VRAM allocator of g_002F4230) */
 #include "engine/gfx/T513_vram_allocator.h"       /* VramAllocator::loadTex1 */
 #include "engine/pdistd/T537_gzip_inflate.h"         /* GZIP::InflateBase */
+#if UINTPTR_MAX > UINT32_MAX
+#include "game/menu/framework/menu_texture_inflate.h"
+#endif
 
 using namespace gt2k_menu;
 
@@ -159,6 +162,11 @@ void Image::virtual_2()
 void ImageGZ::load(const void *gz, u32 size)
 {
     visible = 0;
+#if UINTPTR_MAX > UINT32_MAX
+    release_menu_tex1(texSet, inflated);
+    texSet = inflate_menu_tex1(gz, size, &inflated);
+    visible = texSet != nullptr;
+#else
     texSet = (Tex1Image *)menu_heap_allocate(size, 0x10);   /* PC: never full (ROADMAP 18) */
     if (texSet == NULL) {                   /* PC: no memory at all: stays hidden (retail inflated into 0) */
         printf("PC: ImageGZ: no 0x%X bytes for an image\n", size);
@@ -169,6 +177,7 @@ void ImageGZ::load(const void *gz, u32 size)
     }
     tex1_relocate(texSet);
     visible = 1;
+#endif
 }
 
 // FUNC 0x001CF6F0 gt2k_menu::ImageGZ::ImageGZ
@@ -189,8 +198,12 @@ ImageGZ::ImageGZ(const void *gz, u32 size) : Image(0)
  * (0x001BF458) if flags & 1. */
 ImageGZ::~ImageGZ()
 {
+#if UINTPTR_MAX > UINT32_MAX
+    release_menu_tex1(texSet, inflated);
+#else
     if (texSet)
         menu_heap_free(texSet);             /* PC: by the block's address */
+#endif
     texSet = NULL;
     /* implicit: ~Transitive (base destructor), operator delete (deleting destructor) */
 }

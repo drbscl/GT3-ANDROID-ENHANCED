@@ -1,9 +1,10 @@
 /* T229 - gt2k_menu::PageLayout: a loaded menu layout file.
  * 0x001C2318..0x001C33D8.
  *
- * The file is read whole from the volume (malloc) and relocated in place
- * (T243 relocate_archive).  It holds pages sorted by name; a page has its own
- * items and layers ("defaultLayer", "hidden", ...); a layer has plain items
+ * The file is read whole from the volume (malloc). T243 relocates the
+ * layout in place on 32-bit and expands it on wider builds. It holds pages
+ * sorted by name; a page has its own items and layers ("defaultLayer",
+ * "hidden", ...). A layer has plain items
  * (built as Items) and object items, built by the hook named by their type
  * (the hook table set by the screen's code, binary-searched by name).  The
  * objects go up by 100 in z per layout level.  The page transitions slide a
@@ -37,6 +38,9 @@ PageLayout::PageLayout(void *owner_)
 {
     owner = owner_;
     data = 0;
+#if UINTPTR_MAX > UINT32_MAX
+    fileBacking_ = 0;
+#endif
     page = 0;
     layer = 0;
     decided = 0;
@@ -80,7 +84,11 @@ void PageLayout::finalize()
 // FUNC 0x001C2398 gt2k_menu::PageLayout::loadFile
 int PageLayout::loadFile(const char *file)
 {
+#if UINTPTR_MAX > UINT32_MAX
+    if (data != 0 && str_equal(file, fileName) != 0)
+#else
     if (str_equal(file, fileName) != 0)
+#endif
         return 1;
     int ok = reloadFile(file);
     strncpy(fileName, file, sizeof(fileName) - 1);  /* PC: bounded (was strcpy) */
@@ -100,12 +108,30 @@ int PageLayout::reloadFile(const char *file)
 // FUNC 0x001C2448 gt2k_menu::PageLayout::readFile
 int PageLayout::readFile(const char *file)
 {
+#if UINTPTR_MAX > UINT32_MAX
+    const int length = file_read_payload_size(file, 1);
+    if (length <= 0)
+        return 0;
+    void *raw = file_read_blocking(file, 0, 0, 1, &vol_device_object);
+    if (raw == 0)
+        return 0;
+    MenuLayoutData *loaded = decode_layout_file(raw, static_cast<size_t>(length),
+        [](size_t size) { return malloc(size); }, [](void *p) { free(p); });
+    if (loaded == 0) {
+        free(raw);
+        return 0;
+    }
+    unloadFile();
+    data = loaded;
+    fileBacking_ = raw;
+#else
     MenuLayoutData *file_data =
         (MenuLayoutData *)file_read_blocking(file, 0, 0, 1, &vol_device_object);
     if (file_data == 0)
         return 0;
     data = file_data;
     relocate_archive(file_data, file_data);
+#endif
     return 1;
 }
 
@@ -117,6 +143,14 @@ void PageLayout::unloadFile()
         data = 0;
         free(file_data);
     }
+#if UINTPTR_MAX > UINT32_MAX
+    page = 0;
+    layer = 0;
+    if (fileBacking_ != 0) {
+        free(fileBacking_);
+        fileBacking_ = 0;
+    }
+#endif
 }
 
 // FUNC 0x001C24D8 gt2k_menu::PageLayout::setHooks
@@ -148,6 +182,11 @@ void PageLayout::setMultiFuncs(const MenuMultiFunc *table, int count, void *ctx)
 // FUNC 0x001C2508 gt2k_menu::PageLayout::setPage
 int PageLayout::setPage(const char *name, int level_)
 {
+#if UINTPTR_MAX > UINT32_MAX
+    layer = 0;
+    if (data == 0)
+        return 0;
+#endif
     MenuPage **found_page = find_page(data->pages, data->pageCount, name);
     if (found_page != 0) {
         level = level_;
@@ -173,6 +212,10 @@ void PageLayout::clearInputMode()
 // FUNC 0x001C2598 gt2k_menu::PageLayout::getLayer
 MenuLayer *PageLayout::getLayer(const char *name)
 {
+#if UINTPTR_MAX > UINT32_MAX
+    if (page == 0)
+        return 0;
+#endif
     MenuLayer *l;
     if (name != 0) {
         MenuLayer **found = find_layer(page->layers, page->layerCount, name);

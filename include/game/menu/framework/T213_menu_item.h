@@ -13,6 +13,8 @@
 #ifndef GAME_T213_MENU_ITEM_H
 #define GAME_T213_MENU_ITEM_H
 
+#include <stdint.h>
+
 #include "game/game.h"
 #include "game/menu/framework/T257_menu_image.h"           /* base gt2k_menu::Image */
 #include "game/menu/framework/T213_menu_texture.h"         /* gt2k_menu::MenuTexture, MenuUV (plain records; their
@@ -71,12 +73,18 @@ public:
     f32  textSpeed;                         /* 0xDC scroll step per frame */
     f32  textWidth;                         /* 0xE0 width of the scrolled text */
     MenuLayoutItem *res;                    /* 0xE4 */
-    void *texBuf;                           /* 0xE8 the inflated texture (menu heap), NULL if not gzipped */
+    void *texBuf;                           /* 0xE8 inflated storage (menu heap), NULL if not gzipped */
     char *text;                             /* 0xEC setText (menu heap); NULL: res->text->text */
     u32  textColor;                         /* 0xF0 setColor, RGBA8; 0: res->text->color */
     f32  textX;                             /* 0xF4 */
     f32  textY;                             /* 0xF8 */
     int  half;                              /* 0xFC halfTone: drawn half-toned (a button not available) */
+
+#if UINTPTR_MAX > UINT32_MAX
+private:
+    void releaseTexture();
+    Tex1Image *ownedTexSet = NULL;           /* native metadata borrowing texBuf, never a direct record */
+#endif
 };
 
 /* Only used here: the scripts of fadeIn (g_00333D80: alpha +2.5 / s for
