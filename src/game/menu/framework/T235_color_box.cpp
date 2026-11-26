@@ -138,7 +138,7 @@ void ColorBox::virtual_2()
  * to setColor; z from the item. */
 // FUNC 0x001C5B80 gt2k_menu::create_color_box
 Transitive *create_color_box(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *res,
-                             int p8, int pC, int p10, int p14)
+                             intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     ControlBase *owner = (ControlBase *)ctx;
     ColorBoxGetFn *getColors = (ColorBoxGetFn *)p8;

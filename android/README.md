@@ -54,6 +54,7 @@ Android has a native DualShock 2 input endpoint at the original `libpad` boundar
 Dynamic VIF packets now keep their host headers separate from quadword-aligned DMA payloads. The ARM64 emulator measured, generated and decoded a strip with the original builder and decoder, and checked that the car database constructor and icon storage retain native addresses.
 The Android renderer reports native surface dimensions and EGL swap timing through the original frame-pacing interface. The ARM64 emulator verified presentation on an attached surface and no new swap timestamp after detaching it.
 The Android GS backend keeps Tex1 sets that did not fit in VRAM in a separate texture space. The ARM64 emulator switched between an overflow texture and a resident texture with the same GS address through the original `gfx_set_texture_regs`, and verified both pixel values.
+Menu factory tables carry both pointer and scalar arguments at native width without changing serialized menu layouts. The ARM64 emulator verified hook lookup and dispatch with a function pointer and object address, and ran the original arcade fade's animation callback.
 
 All 529 shared game translation units have compiled to ARMv7 objects containing the original `gt3_main`; this is not yet a linked game binary. The physics worker also ran on the ARM64 emulator and inherited the game thread's floating-point rounding mode. ARM64 game data layout and remaining native graphics and platform services still block linking the startup into the APK.
 

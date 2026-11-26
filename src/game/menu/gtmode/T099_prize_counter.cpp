@@ -193,7 +193,7 @@ using namespace gt2k_menu;
 /* "count" of GTmodeTrophyControl (g_0049BCE8). */
 // FUNC 0x001294E0 create_count_T056
 Transitive *create_count_T056(void *ctx, PageLayout *layout, Object *parent,
-                              MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                              MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     GTmodeTrophyControl *screen = (GTmodeTrophyControl *)ctx;
     MenuTexture *tex = layout->getTexture(item);
@@ -210,7 +210,7 @@ Transitive *create_count_T056(void *ctx, PageLayout *layout, Object *parent,
  * create_count_T056. */
 // FUNC 0x001295E8 create_count_T057
 Transitive *create_count_T057(void *ctx, PageLayout *layout, Object *parent,
-                              MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                              MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     ConsolationControl *screen = (ConsolationControl *)ctx;
     MenuTexture *tex = layout->getTexture(item);
@@ -226,7 +226,7 @@ Transitive *create_count_T057(void *ctx, PageLayout *layout, Object *parent,
 /* "count" of TrophyGetControl (g_0049BDF0): a longer delay. */
 // FUNC 0x001296F0 create_count_T060
 Transitive *create_count_T060(void *ctx, PageLayout *layout, Object *parent,
-                              MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                              MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     TrophyGetControl *screen = (TrophyGetControl *)ctx;
     MenuTexture *tex = layout->getTexture(item);
@@ -242,7 +242,7 @@ Transitive *create_count_T060(void *ctx, PageLayout *layout, Object *parent,
 /* "count_shadow" of GTmodeTrophyControl. */
 // FUNC 0x001297F8 create_count_shadow_T056
 Transitive *create_count_shadow_T056(void *ctx, PageLayout *layout, Object *parent,
-                                     MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                     MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     GTmodeTrophyControl *screen = (GTmodeTrophyControl *)ctx;
     MenuTexture *tex = layout->getTexture(item);
@@ -257,7 +257,7 @@ Transitive *create_count_shadow_T056(void *ctx, PageLayout *layout, Object *pare
 /* "count_shadow" of ConsolationControl. */
 // FUNC 0x001298D0 create_count_shadow_T057
 Transitive *create_count_shadow_T057(void *ctx, PageLayout *layout, Object *parent,
-                                     MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                     MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     ConsolationControl *screen = (ConsolationControl *)ctx;
     MenuTexture *tex = layout->getTexture(item);
@@ -272,7 +272,7 @@ Transitive *create_count_shadow_T057(void *ctx, PageLayout *layout, Object *pare
 /* "count_shadow" of TrophyGetControl. */
 // FUNC 0x001299A8 create_count_shadow_T060
 Transitive *create_count_shadow_T060(void *ctx, PageLayout *layout, Object *parent,
-                                     MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                     MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     TrophyGetControl *screen = (TrophyGetControl *)ctx;
     MenuTexture *tex = layout->getTexture(item);
@@ -287,7 +287,7 @@ Transitive *create_count_shadow_T060(void *ctx, PageLayout *layout, Object *pare
 /* "get_money_disp" of TrophyGetControl. */
 // FUNC 0x00129A80 create_get_money_disp_T060
 Transitive *create_get_money_disp_T060(void *ctx, PageLayout *layout, Object *parent,
-                                       MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                       MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     TrophyGetControl *screen = (TrophyGetControl *)ctx;
     MenuTexture *tex = layout->getTexture(item);
@@ -302,7 +302,7 @@ Transitive *create_get_money_disp_T060(void *ctx, PageLayout *layout, Object *pa
 /* "get_money_disp" of GTmodeTrophyControl. */
 // FUNC 0x00129B78 create_get_money_disp_T056
 Transitive *create_get_money_disp_T056(void *ctx, PageLayout *layout, Object *parent,
-                                       MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                       MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     GTmodeTrophyControl *screen = (GTmodeTrophyControl *)ctx;
     MenuTexture *tex = layout->getTexture(item);
@@ -317,7 +317,7 @@ Transitive *create_get_money_disp_T056(void *ctx, PageLayout *layout, Object *pa
 /* "get_money_disp" of ConsolationControl. */
 // FUNC 0x00129C70 create_get_money_disp_T057
 Transitive *create_get_money_disp_T057(void *ctx, PageLayout *layout, Object *parent,
-                                       MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                       MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     ConsolationControl *screen = (ConsolationControl *)ctx;
     MenuTexture *tex = layout->getTexture(item);

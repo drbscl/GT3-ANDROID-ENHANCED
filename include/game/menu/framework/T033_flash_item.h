@@ -43,7 +43,7 @@ EGCS_SIZE(gt2k_menu::FlashItem, 0x10C);
 gt2k_menu::Transitive *create_flash_item(void *ctx, gt2k_menu::PageLayout *layout,
                                          gt2k_menu::Object *parent,
                                          gt2k_menu::MenuLayoutItem *item,
-                                         int p8, int pC, int p10, int p14);  /* 0x00102F28 */
+                                         intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00102F28 */
 
 
 #endif /* GAME_T033_FLASH_ITEM_H */

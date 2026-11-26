@@ -38,7 +38,7 @@ void CallbackText::virtual_2()
 /* The hook of the callback texts (z is left at Item's). */
 // FUNC 0x001C6E70 gt2k_menu::create_callback_text
 Transitive *create_callback_text(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *res,
-                                 int p8, int pC, int p10, int p14)
+                                 intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     CallbackTextFn *fn = (CallbackTextFn *)p8;
     MenuTexture *tex = layout->getTexture(res);

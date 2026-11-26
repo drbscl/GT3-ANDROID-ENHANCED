@@ -453,12 +453,12 @@ int F_0013F508(const char *race, int arg)
  * type names, as egcs does for an inline function whose address the table
  * takes). */
 inline Transitive *create_event_name(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                     int p8, int pC, int p10, int p14);
+                                     intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);
 
 /* One table entry: the inline constructor of the original's MenuHook
  * (see T061_static_init); the fields in member order. */
 static inline void set_hook(MenuHook *e, const char *name, MenuHookFn *create,
-                            int p8, int pC, int p10, int p14)
+                            intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     e->name   = name;
     e->create = create;
@@ -506,7 +506,7 @@ PC_STATIC_INIT(T061_static_init, 0x0013F648);
  * delete.  parent and p8 .. p14 are not used. */
 // FUNC 0x0013F700 create_event_name
 inline Transitive *create_event_name(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                              int p8, int pC, int p10, int p14)
+                              intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     CarGetControl *owner = (CarGetControl *)ctx;
     /* implicit: Item (base constructor in the inline EventNameItem constructor) */

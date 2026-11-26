@@ -45,7 +45,7 @@ EGCS_SIZE(gt2k_menu::CallbackText, 0x18C);
  * CallbackTextFn, pC 1: the text is made once; z is left at Item's.  (u012,
  * u022, u027, u034, u040 and u069 declared it locally before the sweep.) */
 Transitive *create_callback_text(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                 int p8, int pC, int p10, int p14);  /* 0x001C6E70 */
+                                 intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001C6E70 */
 
 } /* namespace gt2k_menu */
 

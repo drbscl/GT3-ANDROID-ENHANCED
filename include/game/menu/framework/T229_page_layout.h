@@ -144,18 +144,17 @@ MenuLayoutData *decode_layout_file(void *bytes, size_t length, void *(*alloc)(si
 
 class PageLayout;
 
-/* A hook: the create function of the objects whose type is `name'.  Every
- * entry has this type in the table; most functions take fewer arguments (p8
- * .. p14 are ints or function pointers, passed on as they are). */
+/* The factory for a layout object's type. The four hook arguments carry
+ * either scalar values or addresses in native-width runtime tables. */
 typedef Transitive *MenuHookFn(void *ctx, PageLayout *layout, Object *parent,
-                               MenuLayoutItem *item, int p8, int pC, int p10, int p14);
+                               MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);
 struct MenuHook {
     const char *name;                       /* 0x00 (the table is sorted by it) */
     MenuHookFn *create;                     /* 0x04 */
-    int         p8;                         /* 0x08 */
-    int         pC;                         /* 0x0C */
-    int         p10;                        /* 0x10 */
-    int         p14;                        /* 0x14 */
+    intptr_t p8;                           /* 0x08 */
+    intptr_t pC;                           /* 0x0C */
+    intptr_t p10;                          /* 0x10 */
+    intptr_t p14;                          /* 0x14 */
 };
 EGCS_SIZE(gt2k_menu::MenuHook, 0x18);
 

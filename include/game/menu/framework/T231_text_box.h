@@ -68,7 +68,7 @@ void text_decode(const char *s, int *chars, int n);    /* 0x001C3E60 at most n b
 /* The TextBox hook (a MenuHookFn, T229): ctx is the page's MenuControl;
  * parent and p8..p14 are not used. */
 Transitive *create_text_box(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                            int p8, int pC, int p10, int p14);  /* 0x001C4050 */
+                            intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001C4050 */
 /* The execute function of a key button: the first character of the text of
  * the page item named by the record (a space if empty) into the current
  * TextBox. */

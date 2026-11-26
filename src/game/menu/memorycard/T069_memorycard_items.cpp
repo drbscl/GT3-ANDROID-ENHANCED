@@ -333,7 +333,7 @@ EGCS_SIZE(gt2k_menu::IconView, 0xF70);
  * MemorycardControl::begin). */
 // FUNC 0x0014D638 memcard_create_icon_view
 inline Transitive *memcard_create_icon_view(void *ctx, PageLayout *layout, Object *parent,
-                                            MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                            MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MemorycardControl *ctl = (MemorycardControl *)ctx;
     PageManager *pages = &ctl->pages;
@@ -521,7 +521,7 @@ EGCS_SIZE(gt2k_menu::SingleIconView, 0xF44);
  * MemorycardIconSprites(*layout): the layout copied to the stack first). */
 // FUNC 0x0014D2F0 memcard_create_icon_face
 inline Transitive *memcard_create_icon_face(void *ctx, PageLayout *layout, Object *parent,
-                                            MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                            MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MemorycardControl *ctl = (MemorycardControl *)ctx;
     MenuTexture *tex = layout->getTexture(item);
@@ -604,7 +604,7 @@ EGCS_SIZE(gt2k_menu::ProgressBar, 0x10C);
  * for the bar). */
 // FUNC 0x0014D168 memcard_create_progress_bar
 inline Transitive *memcard_create_progress_bar(void *ctx, PageLayout *layout, Object *parent,
-                                               MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                               MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MemorycardControl *ctl = (MemorycardControl *)ctx;
     MenuTexture *tex = layout->getTexture(item);
@@ -691,7 +691,7 @@ inline TitleView::TitleView(MenuLayoutItem *elem, MenuTexture *image, PageManage
 /* "title_base": operator new 0x200, the constructor out of line. */
 // FUNC 0x0014CF90 memcard_create_title_view
 inline Transitive *memcard_create_title_view(void *ctx, PageLayout *layout, Object *parent,
-                                             MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                             MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MemorycardControl *ctl = (MemorycardControl *)ctx;
     PageManager *pages = &ctl->pages;
@@ -764,7 +764,7 @@ EGCS_SIZE(gt2k_menu::SlotTitle, 0x114);
  * baseColor). */
 // FUNC 0x0014CE88 memcard_create_slot_title
 inline Transitive *memcard_create_slot_title(void *ctx, PageLayout *layout, Object *parent,
-                                             MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                             MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MemorycardControl *ctl = (MemorycardControl *)ctx;
     MenuTexture *tex = layout->getTexture(item);
@@ -1297,7 +1297,7 @@ MenuHook g_002A4E20[51];                    /* 0x002A4E20 */
  * T069_static_init).  Not a function of the binary; it only shortens the
  * source. */
 static inline void set_entry(MenuHook *e, const char *name, MenuHookFn *create,
-                             int p8, int pC, int p10, int p14)
+                             intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     e->name   = name;
     e->create = create;
@@ -1313,7 +1313,7 @@ static inline void set_entry(MenuHook *e, const char *name, MenuHookFn *create,
  * again before every draw). */
 #define ENTRY(name, create, p8) set_entry(base, name, create, p8, 0, 0, 0); base++; (void)0
 #define HOOK(name, create, p8)  ENTRY(name, create, p8)
-#define TEXT(name, text)        ENTRY(name, create_callback_text, (int)(MemcardTextFn *)text)
+#define TEXT(name, text)        ENTRY(name, create_callback_text, (intptr_t)(MemcardTextFn *)text)
 
 /* Static initialiser of the hook table g_002A4E20 (.ctors entry
  * 0x0028F094).  Compiler-generated in the original (_GLOBAL_$I$...): the

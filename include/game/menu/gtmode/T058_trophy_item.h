@@ -171,22 +171,22 @@ f32  trophy_model_total_rate(f32 bonus);    /* 0x00138FF0 */
  * 7, 1, 2; championship a ChampionShipTrophyItem 4, 3, 1.5. */
 gt2k_menu::Transitive *create_trophy_license(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00139870 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00139870 */
 gt2k_menu::Transitive *create_trophy_unused(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00139908 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00139908 */
 gt2k_menu::Transitive *create_trophy_arcade(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x001399A0 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001399A0 */
 gt2k_menu::Transitive *create_trophy_gtmode(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00139A38 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00139A38 */
 gt2k_menu::Transitive *create_trophy_consolation(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00139AD0 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00139AD0 */
 gt2k_menu::Transitive *create_trophy_championship(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00139C08 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00139C08 */
 /* .ctors entry 0x0028F070: the cup table g_0029ED30 (names and rates) and
  * the licence trophy names g_0029ED18. */
 void T058_static_init(void);                /* 0x00139CA0 */

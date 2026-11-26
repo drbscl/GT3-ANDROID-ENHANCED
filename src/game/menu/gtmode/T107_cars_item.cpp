@@ -703,7 +703,7 @@ using namespace gt2k_menu;
  * delete.  parent and p8 .. p14 are not used. */
 // FUNC 0x0013E4A8 create_car_get_message
 Transitive *create_car_get_message(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                   int p8, int pC, int p10, int p14)
+                                   intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     CarGetControl *owner = (CarGetControl *)ctx;
     MenuTexture *tex = layout->getTexture(item);

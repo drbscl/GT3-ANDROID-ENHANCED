@@ -134,7 +134,7 @@ public:
      * pass's create_cars_item: a static member, as its place among
      * CarsItem's inline members shows). */
     static Transitive *create(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                              int p8, int pC, int p10, int p14)
+                              intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
     {
         CarGetControl *owner = (CarGetControl *)ctx;
         PageManager *pages = &owner->pages;
@@ -214,7 +214,7 @@ EGCS_SIZE(gt2k_menu::CarGetMessageItem, 0x104);
  * item; "render_model" is CarsItem::create (above). */
 gt2k_menu::Transitive *create_car_get_message(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x0013E4A8 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x0013E4A8 */
 
 
 #endif /* GAME_T107_CARS_ITEM_H */

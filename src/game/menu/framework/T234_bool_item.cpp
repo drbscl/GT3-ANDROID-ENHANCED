@@ -38,7 +38,7 @@ void BoolItem::virtual_2()
 /* Hook: ctx = the hook context, p8 = test, pC = mode (1: tested once). */
 // FUNC 0x001C50D8 gt2k_menu::create_bool_item
 Transitive *create_bool_item(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                             int p8, int pC, int p10, int p14)
+                             intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     int (*test)(void *ctx) = (int (*)(void *))p8;
     MenuTexture *tex = layout->getTexture(item);

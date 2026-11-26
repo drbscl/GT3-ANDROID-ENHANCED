@@ -37,7 +37,7 @@ const OperatorCode g_003329D8[3] = {        /* 0x003329D8 */
  * entry of the screens' hook tables (a MenuHookFn). */
 // FUNC 0x001B3B58 create_blink
 Transitive *create_blink(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                         int p8, int pC, int p10, int p14)
+                         intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     Item *blink = new Item(item, layout);  /* Object::operator new: the current menu heap */  /* implicit: Object::operator delete (if the constructor throws) */
     blink->start(g_003329D8);

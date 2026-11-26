@@ -96,7 +96,7 @@ void ScrollBar::virtual_2()
  * list or it has no buttons. */
 // FUNC 0x001C36B0 gt2k_menu::create_scroll_bar
 Transitive *create_scroll_bar(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                              int p8, int pC, int p10, int p14)
+                              intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     ButtonList *(*getList)(void *ctx) = (ButtonList *(*)(void *))p8;
     MenuTexture *tex = layout->getTexture(item);

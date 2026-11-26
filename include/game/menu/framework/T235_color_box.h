@@ -73,7 +73,7 @@ EGCS_SIZE(gt2k_menu::ColorBox, 0x130);
  * ColorBoxSetFn; z from the item.  (u012 / u069 declared it locally before
  * the sweep.) */
 Transitive *create_color_box(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                             int p8, int pC, int p10, int p14);  /* 0x001C5B80 */
+                             intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001C5B80 */
 
 } /* namespace gt2k_menu */
 

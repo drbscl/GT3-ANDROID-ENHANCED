@@ -542,7 +542,7 @@ static void option_text_screen_adjust_v(OptionControl *ctl, char *buf, int size)
 /* "key_config_1": player 1's analog pad page, editable with player 1's pad. */
 // FUNC 0x001404F8 option_create_key_config_1
 Transitive *option_create_key_config_1(void *ctx, PageLayout *layout, Object *parent,
-                                       MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                       MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     OptionControl *ctl = (OptionControl *)ctx;
     MenuTexture *texture = layout->getTexture(item);
@@ -557,7 +557,7 @@ Transitive *option_create_key_config_1(void *ctx, PageLayout *layout, Object *pa
 /* "key_config_2": player 2's analog pad page, editable with player 2's pad. */
 // FUNC 0x001405C0 option_create_key_config_2
 Transitive *option_create_key_config_2(void *ctx, PageLayout *layout, Object *parent,
-                                       MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                       MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     OptionControl *ctl = (OptionControl *)ctx;
     MenuTexture *texture = layout->getTexture(item);
@@ -572,8 +572,8 @@ Transitive *option_create_key_config_2(void *ctx, PageLayout *layout, Object *pa
 /* "key_config_1_display": player 1's page, display only. */
 // FUNC 0x00140698 option_create_key_config_1_display
 Transitive *option_create_key_config_1_display(void *ctx, PageLayout *layout, Object *parent,
-                                               MenuLayoutItem *item, int p8, int pC, int p10,
-                                               int p14)
+                                               MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10,
+                                               intptr_t p14)
 {
     OptionControl *ctl = (OptionControl *)ctx;
     MenuTexture *texture = layout->getTexture(item);
@@ -588,8 +588,8 @@ Transitive *option_create_key_config_1_display(void *ctx, PageLayout *layout, Ob
 /* "key_config_2_display": player 2's page, display only. */
 // FUNC 0x00140760 option_create_key_config_2_display
 Transitive *option_create_key_config_2_display(void *ctx, PageLayout *layout, Object *parent,
-                                               MenuLayoutItem *item, int p8, int pC, int p10,
-                                               int p14)
+                                               MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10,
+                                               intptr_t p14)
 {
     OptionControl *ctl = (OptionControl *)ctx;
     MenuTexture *texture = layout->getTexture(item);
@@ -606,7 +606,7 @@ Transitive *option_create_key_config_2_display(void *ctx, PageLayout *layout, Ob
  * texture), editable with player 1's pad. */
 // FUNC 0x00140838 option_create_key_config_steer_1
 Transitive *option_create_key_config_steer_1(void *ctx, PageLayout *layout, Object *parent,
-                                             MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                             MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     OptionControl *ctl = (OptionControl *)ctx;
     MenuTexture *texture = layout->getTexture(item);
@@ -624,7 +624,7 @@ Transitive *option_create_key_config_steer_1(void *ctx, PageLayout *layout, Obje
  * too; the port comes from calibPort). */
 // FUNC 0x00140918 option_create_key_config_steer_2
 Transitive *option_create_key_config_steer_2(void *ctx, PageLayout *layout, Object *parent,
-                                             MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                             MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     OptionControl *ctl = (OptionControl *)ctx;
     MenuTexture *texture = layout->getTexture(item);
@@ -644,8 +644,8 @@ Transitive *option_create_key_config_steer_2(void *ctx, PageLayout *layout, Obje
  * edited. */
 // FUNC 0x001409F8 option_create_steering_assist_type
 Transitive *option_create_steering_assist_type(void *ctx, PageLayout *layout, Object *parent,
-                                               MenuLayoutItem *item, int p8, int pC, int p10,
-                                               int p14)
+                                               MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10,
+                                               intptr_t p14)
 {
     char name[0x40];                        /* sp+0x00 */
     int type;
@@ -663,7 +663,7 @@ Transitive *option_create_steering_assist_type(void *ctx, PageLayout *layout, Ob
  * p8 over the edited options. */
 // FUNC 0x00140AC0 option_create_handicap
 Transitive *option_create_handicap(void *ctx, PageLayout *layout, Object *parent,
-                                   MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                   MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     OptionControl *ctl = (OptionControl *)ctx;
     ::GameOptions *options = &ctl->options;
@@ -679,7 +679,7 @@ Transitive *option_create_handicap(void *ctx, PageLayout *layout, Object *parent
  * set_port_* actions (both read before the allocation). */
 // FUNC 0x00140B58 option_create_calib_bar
 Transitive *option_create_calib_bar(void *ctx, PageLayout *layout, Object *parent,
-                                    MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                    MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     OptionControl *ctl = (OptionControl *)ctx;
     ::GameOptions *options = &ctl->options;
@@ -710,7 +710,7 @@ int g_00351708 = sizeof(g_002A0AD0) / sizeof(g_002A0AD0[0]);
 /* One table entry: the inline constructor of the original's MenuHook (see
  * T064_static_init). */
 static inline void set_entry(MenuHook *e, const char *name, MenuHookFn *create,
-                             int p8, int pC, int p10, int p14)
+                             intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     e->name   = name;
     e->create = create;
@@ -720,13 +720,18 @@ static inline void set_entry(MenuHook *e, const char *name, MenuHookFn *create,
     e->p14    = p14;
 }
 
-/* The library hooks take fewer or typed parameters (p8 / pC as what they
- * are): the table holds them as MenuHookFn. */
+static Transitive *create_play_list(void *owner, PageLayout *layout, Object *parent, MenuLayoutItem *item,
+                                    intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
+{
+    return PlayListBox::factory(owner, layout, parent, item, static_cast<int>(p8), static_cast<int>(pC),
+                                static_cast<int>(p10), static_cast<int>(p14));
+}
+
 #define HOOK_BOOL_ITEM      create_bool_item        /* T234 p8 a test, pC 0: every draw */
 #define HOOK_SLIDER_ITEM    create_slider_item      /* T228 p8 a range */
 #define HOOK_CALLBACK_TEXT  create_callback_text    /* T239 p8 a text, pC 0: every draw */
 #define HOOK_BLINK          create_blink            /* T205 */
-#define HOOK_PLAY_LIST      ((MenuHookFn *)PlayListBox::factory)    /* T085 p8 PlayListBox's p0 */
+#define HOOK_PLAY_LIST      create_play_list         /* T085 p8 PlayListBox's p0 */
 
 /* One element as egcs's build_vec_init expands it (u006's form): the
  * constructor called on a copy of the cursor (`this'), then the cursor and
@@ -757,49 +762,49 @@ void T064_static_init(void)
     int left = 114;                         /* build_vec_init's iterator: elements - 1 */
 
     /* the enhanced engine: Lupo 2's assist level (menus_a.md 23) */
-    HOOK("assist_0_off",              HOOK_BOOL_ITEM,                     (int)option_assist_0_off);
-    HOOK("assist_0_on",               HOOK_BOOL_ITEM,                     (int)option_assist_0_on);
-    HOOK("assist_1_off",              HOOK_BOOL_ITEM,                     (int)option_assist_1_off);
-    HOOK("assist_1_on",               HOOK_BOOL_ITEM,                     (int)option_assist_1_on);
-    HOOK("assist_2_off",              HOOK_BOOL_ITEM,                     (int)option_assist_2_off);
-    HOOK("assist_2_on",               HOOK_BOOL_ITEM,                     (int)option_assist_2_on);
-    HOOK("assist_asm_off",            HOOK_BOOL_ITEM,                     (int)option_assist_asm_off);
-    HOOK("assist_asm_on",             HOOK_BOOL_ITEM,                     (int)option_assist_asm_on);
-    HOOK("assist_tcs_off",            HOOK_BOOL_ITEM,                     (int)option_assist_tcs_off);
-    HOOK("assist_tcs_on",             HOOK_BOOL_ITEM,                     (int)option_assist_tcs_on);
-    HOOK("assist_type1_off_1p",       HOOK_BOOL_ITEM,                     (int)option_assist_1p_not_type1);
-    HOOK("assist_type1_off_2p",       HOOK_BOOL_ITEM,                     (int)option_assist_2p_not_type1);
-    HOOK("assist_type1_on_1p",        HOOK_BOOL_ITEM,                     (int)option_assist_1p_type1);
-    HOOK("assist_type1_on_2p",        HOOK_BOOL_ITEM,                     (int)option_assist_2p_type1);
-    HOOK("assist_type2_off_1p",       HOOK_BOOL_ITEM,                     (int)option_assist_1p_not_type2);
-    HOOK("assist_type2_off_2p",       HOOK_BOOL_ITEM,                     (int)option_assist_2p_not_type2);
-    HOOK("assist_type2_on_1p",        HOOK_BOOL_ITEM,                     (int)option_assist_1p_type2);
-    HOOK("assist_type2_on_2p",        HOOK_BOOL_ITEM,                     (int)option_assist_2p_type2);
-    HOOK("assist_type3_off_1p",       HOOK_BOOL_ITEM,                     (int)option_assist_1p_not_type3);
-    HOOK("assist_type3_off_2p",       HOOK_BOOL_ITEM,                     (int)option_assist_2p_not_type3);
-    HOOK("assist_type3_on_1p",        HOOK_BOOL_ITEM,                     (int)option_assist_1p_type3);
-    HOOK("assist_type3_on_2p",        HOOK_BOOL_ITEM,                     (int)option_assist_2p_type3);
-    HOOK("assist_type4_off_1p",       HOOK_BOOL_ITEM,                     (int)option_assist_1p_not_type4);
-    HOOK("assist_type4_off_2p",       HOOK_BOOL_ITEM,                     (int)option_assist_2p_not_type4);
-    HOOK("assist_type4_on_1p",        HOOK_BOOL_ITEM,                     (int)option_assist_1p_type4);
-    HOOK("assist_type4_on_2p",        HOOK_BOOL_ITEM,                     (int)option_assist_2p_type4);
-    HOOK("assist_type5_off_1p",       HOOK_BOOL_ITEM,                     (int)option_assist_1p_not_type5);
-    HOOK("assist_type5_off_2p",       HOOK_BOOL_ITEM,                     (int)option_assist_2p_not_type5);
-    HOOK("assist_type5_on_1p",        HOOK_BOOL_ITEM,                     (int)option_assist_1p_type5);
-    HOOK("assist_type5_on_2p",        HOOK_BOOL_ITEM,                     (int)option_assist_2p_type5);
+    HOOK("assist_0_off",              HOOK_BOOL_ITEM,                     (intptr_t)option_assist_0_off);
+    HOOK("assist_0_on",               HOOK_BOOL_ITEM,                     (intptr_t)option_assist_0_on);
+    HOOK("assist_1_off",              HOOK_BOOL_ITEM,                     (intptr_t)option_assist_1_off);
+    HOOK("assist_1_on",               HOOK_BOOL_ITEM,                     (intptr_t)option_assist_1_on);
+    HOOK("assist_2_off",              HOOK_BOOL_ITEM,                     (intptr_t)option_assist_2_off);
+    HOOK("assist_2_on",               HOOK_BOOL_ITEM,                     (intptr_t)option_assist_2_on);
+    HOOK("assist_asm_off",            HOOK_BOOL_ITEM,                     (intptr_t)option_assist_asm_off);
+    HOOK("assist_asm_on",             HOOK_BOOL_ITEM,                     (intptr_t)option_assist_asm_on);
+    HOOK("assist_tcs_off",            HOOK_BOOL_ITEM,                     (intptr_t)option_assist_tcs_off);
+    HOOK("assist_tcs_on",             HOOK_BOOL_ITEM,                     (intptr_t)option_assist_tcs_on);
+    HOOK("assist_type1_off_1p",       HOOK_BOOL_ITEM,                     (intptr_t)option_assist_1p_not_type1);
+    HOOK("assist_type1_off_2p",       HOOK_BOOL_ITEM,                     (intptr_t)option_assist_2p_not_type1);
+    HOOK("assist_type1_on_1p",        HOOK_BOOL_ITEM,                     (intptr_t)option_assist_1p_type1);
+    HOOK("assist_type1_on_2p",        HOOK_BOOL_ITEM,                     (intptr_t)option_assist_2p_type1);
+    HOOK("assist_type2_off_1p",       HOOK_BOOL_ITEM,                     (intptr_t)option_assist_1p_not_type2);
+    HOOK("assist_type2_off_2p",       HOOK_BOOL_ITEM,                     (intptr_t)option_assist_2p_not_type2);
+    HOOK("assist_type2_on_1p",        HOOK_BOOL_ITEM,                     (intptr_t)option_assist_1p_type2);
+    HOOK("assist_type2_on_2p",        HOOK_BOOL_ITEM,                     (intptr_t)option_assist_2p_type2);
+    HOOK("assist_type3_off_1p",       HOOK_BOOL_ITEM,                     (intptr_t)option_assist_1p_not_type3);
+    HOOK("assist_type3_off_2p",       HOOK_BOOL_ITEM,                     (intptr_t)option_assist_2p_not_type3);
+    HOOK("assist_type3_on_1p",        HOOK_BOOL_ITEM,                     (intptr_t)option_assist_1p_type3);
+    HOOK("assist_type3_on_2p",        HOOK_BOOL_ITEM,                     (intptr_t)option_assist_2p_type3);
+    HOOK("assist_type4_off_1p",       HOOK_BOOL_ITEM,                     (intptr_t)option_assist_1p_not_type4);
+    HOOK("assist_type4_off_2p",       HOOK_BOOL_ITEM,                     (intptr_t)option_assist_2p_not_type4);
+    HOOK("assist_type4_on_1p",        HOOK_BOOL_ITEM,                     (intptr_t)option_assist_1p_type4);
+    HOOK("assist_type4_on_2p",        HOOK_BOOL_ITEM,                     (intptr_t)option_assist_2p_type4);
+    HOOK("assist_type5_off_1p",       HOOK_BOOL_ITEM,                     (intptr_t)option_assist_1p_not_type5);
+    HOOK("assist_type5_off_2p",       HOOK_BOOL_ITEM,                     (intptr_t)option_assist_2p_not_type5);
+    HOOK("assist_type5_on_1p",        HOOK_BOOL_ITEM,                     (intptr_t)option_assist_1p_type5);
+    HOOK("assist_type5_on_2p",        HOOK_BOOL_ITEM,                     (intptr_t)option_assist_2p_type5);
     HOOK("blink",                     HOOK_BLINK,                         0);
     HOOK("calib_accel_bar",           option_create_calib_bar,            CALIB_ACCEL);
     HOOK("calib_brake_bar",           option_create_calib_bar,            CALIB_BRAKE);
     HOOK("calib_center_bar",          option_create_calib_bar,            CALIB_CENTER);
     HOOK("calib_steer_bar",           option_create_calib_bar,            CALIB_STEER);
-    HOOK("force_feedback_off_1p",     HOOK_BOOL_ITEM,                     (int)option_force_feedback_1p_off);
-    HOOK("force_feedback_off_2p",     HOOK_BOOL_ITEM,                     (int)option_force_feedback_2p_off);
-    HOOK("force_feedback_on_1p",      HOOK_BOOL_ITEM,                     (int)option_force_feedback_1p_on);
-    HOOK("force_feedback_on_2p",      HOOK_BOOL_ITEM,                     (int)option_force_feedback_2p_on);
-    HOOK("gear_auto_off",             HOOK_BOOL_ITEM,                     (int)option_gear_auto_off);
-    HOOK("gear_auto_on",              HOOK_BOOL_ITEM,                     (int)option_gear_auto_on);
-    HOOK("ghost_off",                 HOOK_BOOL_ITEM,                     (int)option_ghost_off);
-    HOOK("ghost_on",                  HOOK_BOOL_ITEM,                     (int)option_ghost_on);
+    HOOK("force_feedback_off_1p",     HOOK_BOOL_ITEM,                     (intptr_t)option_force_feedback_1p_off);
+    HOOK("force_feedback_off_2p",     HOOK_BOOL_ITEM,                     (intptr_t)option_force_feedback_2p_off);
+    HOOK("force_feedback_on_1p",      HOOK_BOOL_ITEM,                     (intptr_t)option_force_feedback_1p_on);
+    HOOK("force_feedback_on_2p",      HOOK_BOOL_ITEM,                     (intptr_t)option_force_feedback_2p_on);
+    HOOK("gear_auto_off",             HOOK_BOOL_ITEM,                     (intptr_t)option_gear_auto_off);
+    HOOK("gear_auto_on",              HOOK_BOOL_ITEM,                     (intptr_t)option_gear_auto_on);
+    HOOK("ghost_off",                 HOOK_BOOL_ITEM,                     (intptr_t)option_ghost_off);
+    HOOK("ghost_on",                  HOOK_BOOL_ITEM,                     (intptr_t)option_ghost_on);
     HOOK("handicap_1p",               option_create_handicap,             1);
     HOOK("handicap_2p",               option_create_handicap,             2);
     HOOK("key_config_1",              option_create_key_config_1,         0);
@@ -808,70 +813,70 @@ void T064_static_init(void)
     HOOK("key_config_2_display",      option_create_key_config_2_display, 0);
     HOOK("key_config_steer_1",        option_create_key_config_steer_1,   0);
     HOOK("key_config_steer_2",        option_create_key_config_steer_2,   0);
-    HOOK("menu_bgm_off_off",          HOOK_BOOL_ITEM,                     (int)option_menu_bgm_on);
-    HOOK("menu_bgm_off_on",           HOOK_BOOL_ITEM,                     (int)option_menu_bgm_off);
-    HOOK("menu_bgm_on_off",           HOOK_BOOL_ITEM,                     (int)option_menu_bgm_off);
-    HOOK("menu_bgm_on_on",            HOOK_BOOL_ITEM,                     (int)option_menu_bgm_on);
-    HOOK("menu_se_off_off",           HOOK_BOOL_ITEM,                     (int)option_menu_se_on);
-    HOOK("menu_se_off_on",            HOOK_BOOL_ITEM,                     (int)option_menu_se_off);
-    HOOK("menu_se_on_off",            HOOK_BOOL_ITEM,                     (int)option_menu_se_off);
-    HOOK("menu_se_on_on",             HOOK_BOOL_ITEM,                     (int)option_menu_se_on);
-    HOOK("race_bgm_off_off",          HOOK_BOOL_ITEM,                     (int)option_race_bgm_on);
-    HOOK("race_bgm_off_on",           HOOK_BOOL_ITEM,                     (int)option_race_bgm_off);
-    HOOK("race_bgm_on_off",           HOOK_BOOL_ITEM,                     (int)option_race_bgm_off);
-    HOOK("race_bgm_on_on",            HOOK_BOOL_ITEM,                     (int)option_race_bgm_on);
-    HOOK("race_laps",                 HOOK_CALLBACK_TEXT,                 (int)option_text_race_laps);
-    HOOK("race_se_off_off",           HOOK_BOOL_ITEM,                     (int)option_race_se_on);
-    HOOK("race_se_off_on",            HOOK_BOOL_ITEM,                     (int)option_race_se_off);
-    HOOK("race_se_on_off",            HOOK_BOOL_ITEM,                     (int)option_race_se_off);
-    HOOK("race_se_on_on",             HOOK_BOOL_ITEM,                     (int)option_race_se_on);
-    HOOK("replay_bgm_off_off",        HOOK_BOOL_ITEM,                     (int)option_replay_bgm_on);
-    HOOK("replay_bgm_off_on",         HOOK_BOOL_ITEM,                     (int)option_replay_bgm_off);
-    HOOK("replay_bgm_on_off",         HOOK_BOOL_ITEM,                     (int)option_replay_bgm_off);
-    HOOK("replay_bgm_on_on",          HOOK_BOOL_ITEM,                     (int)option_replay_bgm_on);
-    HOOK("replay_se_off_off",         HOOK_BOOL_ITEM,                     (int)option_replay_se_on);
-    HOOK("replay_se_off_on",          HOOK_BOOL_ITEM,                     (int)option_replay_se_off);
-    HOOK("replay_se_on_off",          HOOK_BOOL_ITEM,                     (int)option_replay_se_off);
-    HOOK("replay_se_on_on",           HOOK_BOOL_ITEM,                     (int)option_replay_se_on);
+    HOOK("menu_bgm_off_off",          HOOK_BOOL_ITEM,                     (intptr_t)option_menu_bgm_on);
+    HOOK("menu_bgm_off_on",           HOOK_BOOL_ITEM,                     (intptr_t)option_menu_bgm_off);
+    HOOK("menu_bgm_on_off",           HOOK_BOOL_ITEM,                     (intptr_t)option_menu_bgm_off);
+    HOOK("menu_bgm_on_on",            HOOK_BOOL_ITEM,                     (intptr_t)option_menu_bgm_on);
+    HOOK("menu_se_off_off",           HOOK_BOOL_ITEM,                     (intptr_t)option_menu_se_on);
+    HOOK("menu_se_off_on",            HOOK_BOOL_ITEM,                     (intptr_t)option_menu_se_off);
+    HOOK("menu_se_on_off",            HOOK_BOOL_ITEM,                     (intptr_t)option_menu_se_off);
+    HOOK("menu_se_on_on",             HOOK_BOOL_ITEM,                     (intptr_t)option_menu_se_on);
+    HOOK("race_bgm_off_off",          HOOK_BOOL_ITEM,                     (intptr_t)option_race_bgm_on);
+    HOOK("race_bgm_off_on",           HOOK_BOOL_ITEM,                     (intptr_t)option_race_bgm_off);
+    HOOK("race_bgm_on_off",           HOOK_BOOL_ITEM,                     (intptr_t)option_race_bgm_off);
+    HOOK("race_bgm_on_on",            HOOK_BOOL_ITEM,                     (intptr_t)option_race_bgm_on);
+    HOOK("race_laps",                 HOOK_CALLBACK_TEXT,                 (intptr_t)option_text_race_laps);
+    HOOK("race_se_off_off",           HOOK_BOOL_ITEM,                     (intptr_t)option_race_se_on);
+    HOOK("race_se_off_on",            HOOK_BOOL_ITEM,                     (intptr_t)option_race_se_off);
+    HOOK("race_se_on_off",            HOOK_BOOL_ITEM,                     (intptr_t)option_race_se_off);
+    HOOK("race_se_on_on",             HOOK_BOOL_ITEM,                     (intptr_t)option_race_se_on);
+    HOOK("replay_bgm_off_off",        HOOK_BOOL_ITEM,                     (intptr_t)option_replay_bgm_on);
+    HOOK("replay_bgm_off_on",         HOOK_BOOL_ITEM,                     (intptr_t)option_replay_bgm_off);
+    HOOK("replay_bgm_on_off",         HOOK_BOOL_ITEM,                     (intptr_t)option_replay_bgm_off);
+    HOOK("replay_bgm_on_on",          HOOK_BOOL_ITEM,                     (intptr_t)option_replay_bgm_on);
+    HOOK("replay_se_off_off",         HOOK_BOOL_ITEM,                     (intptr_t)option_replay_se_on);
+    HOOK("replay_se_off_on",          HOOK_BOOL_ITEM,                     (intptr_t)option_replay_se_off);
+    HOOK("replay_se_on_off",          HOOK_BOOL_ITEM,                     (intptr_t)option_replay_se_off);
+    HOOK("replay_se_on_on",           HOOK_BOOL_ITEM,                     (intptr_t)option_replay_se_on);
     /* the enhanced engine: Lupo 2's screen position (menus_a.md 24) */
-    HOOK("screen_adjust_h",           HOOK_CALLBACK_TEXT,                 (int)option_text_screen_adjust_h);
-    HOOK("screen_adjust_v",           HOOK_CALLBACK_TEXT,                 (int)option_text_screen_adjust_v);
-    HOOK("slider_race_laps",          HOOK_SLIDER_ITEM,                   (int)option_range_race_laps);
-    HOOK("slider_screen_adjust_h",    HOOK_SLIDER_ITEM,                   (int)option_range_screen_adjust_h);
-    HOOK("slider_screen_adjust_v",    HOOK_SLIDER_ITEM,                   (int)option_range_screen_adjust_v);
-    HOOK("slider_split_handicap",     HOOK_SLIDER_ITEM,                   (int)option_range_split_handicap);
-    HOOK("slider_split_race_laps",    HOOK_SLIDER_ITEM,                   (int)option_range_split_race_laps);
+    HOOK("screen_adjust_h",           HOOK_CALLBACK_TEXT,                 (intptr_t)option_text_screen_adjust_h);
+    HOOK("screen_adjust_v",           HOOK_CALLBACK_TEXT,                 (intptr_t)option_text_screen_adjust_v);
+    HOOK("slider_race_laps",          HOOK_SLIDER_ITEM,                   (intptr_t)option_range_race_laps);
+    HOOK("slider_screen_adjust_h",    HOOK_SLIDER_ITEM,                   (intptr_t)option_range_screen_adjust_h);
+    HOOK("slider_screen_adjust_v",    HOOK_SLIDER_ITEM,                   (intptr_t)option_range_screen_adjust_v);
+    HOOK("slider_split_handicap",     HOOK_SLIDER_ITEM,                   (intptr_t)option_range_split_handicap);
+    HOOK("slider_split_race_laps",    HOOK_SLIDER_ITEM,                   (intptr_t)option_range_split_race_laps);
     HOOK("song_edit",                 HOOK_PLAY_LIST,                     0);
     HOOK("song_list",                 HOOK_PLAY_LIST,                     1);
-    HOOK("split_boost_high_off",      HOOK_BOOL_ITEM,                     (int)option_split_boost_not_high);
-    HOOK("split_boost_high_on",       HOOK_BOOL_ITEM,                     (int)option_split_boost_high);
-    HOOK("split_boost_low_off",       HOOK_BOOL_ITEM,                     (int)option_split_boost_not_low);
-    HOOK("split_boost_low_on",        HOOK_BOOL_ITEM,                     (int)option_split_boost_low);
-    HOOK("split_boost_none_off",      HOOK_BOOL_ITEM,                     (int)option_split_boost_not_none);
-    HOOK("split_boost_none_on",       HOOK_BOOL_ITEM,                     (int)option_split_boost_none);
-    HOOK("split_handicap",            HOOK_CALLBACK_TEXT,                 (int)option_text_split_handicap);
-    HOOK("split_race_laps",           HOOK_CALLBACK_TEXT,                 (int)option_text_split_race_laps);
-    HOOK("split_tire_damage_off_off", HOOK_BOOL_ITEM,                     (int)option_split_tire_damage_on);
-    HOOK("split_tire_damage_off_on",  HOOK_BOOL_ITEM,                     (int)option_split_tire_damage_off);
-    HOOK("split_tire_damage_on_off",  HOOK_BOOL_ITEM,                     (int)option_split_tire_damage_off);
-    HOOK("split_tire_damage_on_on",   HOOK_BOOL_ITEM,                     (int)option_split_tire_damage_on);
+    HOOK("split_boost_high_off",      HOOK_BOOL_ITEM,                     (intptr_t)option_split_boost_not_high);
+    HOOK("split_boost_high_on",       HOOK_BOOL_ITEM,                     (intptr_t)option_split_boost_high);
+    HOOK("split_boost_low_off",       HOOK_BOOL_ITEM,                     (intptr_t)option_split_boost_not_low);
+    HOOK("split_boost_low_on",        HOOK_BOOL_ITEM,                     (intptr_t)option_split_boost_low);
+    HOOK("split_boost_none_off",      HOOK_BOOL_ITEM,                     (intptr_t)option_split_boost_not_none);
+    HOOK("split_boost_none_on",       HOOK_BOOL_ITEM,                     (intptr_t)option_split_boost_none);
+    HOOK("split_handicap",            HOOK_CALLBACK_TEXT,                 (intptr_t)option_text_split_handicap);
+    HOOK("split_race_laps",           HOOK_CALLBACK_TEXT,                 (intptr_t)option_text_split_race_laps);
+    HOOK("split_tire_damage_off_off", HOOK_BOOL_ITEM,                     (intptr_t)option_split_tire_damage_on);
+    HOOK("split_tire_damage_off_on",  HOOK_BOOL_ITEM,                     (intptr_t)option_split_tire_damage_off);
+    HOOK("split_tire_damage_on_off",  HOOK_BOOL_ITEM,                     (intptr_t)option_split_tire_damage_off);
+    HOOK("split_tire_damage_on_on",   HOOK_BOOL_ITEM,                     (intptr_t)option_split_tire_damage_on);
     HOOK("steering_assist_type_1p",   option_create_steering_assist_type, 0);
     HOOK("steering_assist_type_2p",   option_create_steering_assist_type, 1);
-    HOOK("tire_damage_off_off",       HOOK_BOOL_ITEM,                     (int)option_tire_damage_on);
-    HOOK("tire_damage_off_on",        HOOK_BOOL_ITEM,                     (int)option_tire_damage_off);
-    HOOK("tire_damage_on_off",        HOOK_BOOL_ITEM,                     (int)option_tire_damage_off);
-    HOOK("tire_damage_on_on",         HOOK_BOOL_ITEM,                     (int)option_tire_damage_on);
-    HOOK("vib1_off_off",              HOOK_BOOL_ITEM,                     (int)option_vib1_on);
-    HOOK("vib1_off_on",               HOOK_BOOL_ITEM,                     (int)option_vib1_off);
-    HOOK("vib1_on_off",               HOOK_BOOL_ITEM,                     (int)option_vib1_off);
-    HOOK("vib1_on_on",                HOOK_BOOL_ITEM,                     (int)option_vib1_on);
-    HOOK("vib2_off_off",              HOOK_BOOL_ITEM,                     (int)option_vib2_on);
-    HOOK("vib2_off_on",               HOOK_BOOL_ITEM,                     (int)option_vib2_off);
-    HOOK("vib2_on_off",               HOOK_BOOL_ITEM,                     (int)option_vib2_off);
-    HOOK("vib2_on_on",                HOOK_BOOL_ITEM,                     (int)option_vib2_on);
-    HOOK("wide_mode_off_off",         HOOK_BOOL_ITEM,                     (int)option_wide_mode_on);
-    HOOK("wide_mode_off_on",          HOOK_BOOL_ITEM,                     (int)option_wide_mode_off);
-    HOOK("wide_mode_on_off",          HOOK_BOOL_ITEM,                     (int)option_wide_mode_off);
-    HOOK("wide_mode_on_on",           HOOK_BOOL_ITEM,                     (int)option_wide_mode_on);
+    HOOK("tire_damage_off_off",       HOOK_BOOL_ITEM,                     (intptr_t)option_tire_damage_on);
+    HOOK("tire_damage_off_on",        HOOK_BOOL_ITEM,                     (intptr_t)option_tire_damage_off);
+    HOOK("tire_damage_on_off",        HOOK_BOOL_ITEM,                     (intptr_t)option_tire_damage_off);
+    HOOK("tire_damage_on_on",         HOOK_BOOL_ITEM,                     (intptr_t)option_tire_damage_on);
+    HOOK("vib1_off_off",              HOOK_BOOL_ITEM,                     (intptr_t)option_vib1_on);
+    HOOK("vib1_off_on",               HOOK_BOOL_ITEM,                     (intptr_t)option_vib1_off);
+    HOOK("vib1_on_off",               HOOK_BOOL_ITEM,                     (intptr_t)option_vib1_off);
+    HOOK("vib1_on_on",                HOOK_BOOL_ITEM,                     (intptr_t)option_vib1_on);
+    HOOK("vib2_off_off",              HOOK_BOOL_ITEM,                     (intptr_t)option_vib2_on);
+    HOOK("vib2_off_on",               HOOK_BOOL_ITEM,                     (intptr_t)option_vib2_off);
+    HOOK("vib2_on_off",               HOOK_BOOL_ITEM,                     (intptr_t)option_vib2_off);
+    HOOK("vib2_on_on",                HOOK_BOOL_ITEM,                     (intptr_t)option_vib2_on);
+    HOOK("wide_mode_off_off",         HOOK_BOOL_ITEM,                     (intptr_t)option_wide_mode_on);
+    HOOK("wide_mode_off_on",          HOOK_BOOL_ITEM,                     (intptr_t)option_wide_mode_off);
+    HOOK("wide_mode_on_off",          HOOK_BOOL_ITEM,                     (intptr_t)option_wide_mode_off);
+    HOOK("wide_mode_on_on",           HOOK_BOOL_ITEM,                     (intptr_t)option_wide_mode_on);
 }
 PC_STATIC_INIT(T064_static_init, 0x00140C20);

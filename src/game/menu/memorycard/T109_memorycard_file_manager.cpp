@@ -284,9 +284,8 @@ void MemorycardFileManager::createThread()
     restartRequest = 0;
     error = 0;
     threadState = MCFM_STATE_RUN;
-    /* int arithmetic: `addiu -0x10' for the mask (u32: lui / ori) */
     threadId = thread_start_retry(threadEntry, this, MCFM_THREAD_PRIORITY,
-                                  (void *)(((int)threadStack + 15) & ~15),
+                                  reinterpret_cast<void *>((reinterpret_cast<uintptr_t>(threadStack) + 15) & ~uintptr_t(15)),
                                   MCFM_THREAD_STACK_SIZE);
 }
 

@@ -58,7 +58,7 @@ EGCS_SIZE(gt2k_menu::GearChart, 0x590);
  * screen's controller, p8 a GearChartCarFn; NULL without a car (z is left at
  * Item's).  (u034 / u069 declared it locally before the sweep.) */
 Transitive *create_gear_chart(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                              int p8, int pC, int p10, int p14);  /* 0x001C62C8 */
+                              intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001C62C8 */
 
 } /* namespace gt2k_menu */
 

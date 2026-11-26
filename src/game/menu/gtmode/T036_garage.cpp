@@ -106,7 +106,7 @@ using namespace gt2k_menu;
 /* "mpeg": a MpegImage of the item. */
 // FUNC 0x0011C9C8 make_mpeg
 Transitive *make_mpeg(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                      int p8, int pC, int p10, int p14)
+                      intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     return new MpegImage(item, layout);     /* Object::operator new (0x120); operator delete */ /* implicit: Object::operator delete (if the constructor throws) */
 }
@@ -146,7 +146,7 @@ void text_user_day(GtmodeControl *ctl, char *buf, int size)
  * text pointer is read without PageLayout::getText's flag test). */
 // FUNC 0x0011CB60 make_user_day_unit
 Transitive *make_user_day_unit(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                               int p8, int pC, int p10, int p14)
+                               intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     char text[0x40];                        /* sp+0x00 */
 
@@ -328,7 +328,7 @@ void text_car_weight(GtmodeControl *ctl, char *buf, int size)
  * buffer reuses its stack slot. */
 // FUNC 0x0011D2F8 make_goods_car_price
 Transitive *make_goods_car_price(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                 int p8, int pC, int p10, int p14)
+                                 intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     char code[0x40];                        /* sp+0x00, then the formatted price */
     int  price;
@@ -465,7 +465,7 @@ void text_status_ttl_milage(GtmodeControl *ctl, char *buf, int size)
  * mark for -1.  The art names do not follow the licence order. */
 // FUNC 0x0011D890 make_license_mark
 Transitive *make_license_mark(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                              int p8, int pC, int p10, int p14)
+                              intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     const char *name = NULL;
     switch (getGameStatus()->licences.highestPassed()) {
@@ -488,7 +488,7 @@ Transitive *make_license_mark(void *ctx, PageLayout *layout, Object *parent, Men
  * (rally) licence is passed (all 8 tests); NULL before. */
 // FUNC 0x0011D9D0 make_license_mark_rally
 Transitive *make_license_mark_rally(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                    int p8, int pC, int p10, int p14)
+                                    intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     const char *name = NULL;
     if (getGameStatus()->licences.isPassed(LICENSE_R, 0) != 0)
@@ -508,7 +508,7 @@ Transitive *make_license_mark_rally(void *ctx, PageLayout *layout, Object *paren
  * -1..4. */
 // FUNC 0x0011DAC0 make_user_license
 Transitive *make_user_license(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                              int p8, int pC, int p10, int p14)
+                              intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     const char *name = NULL;
     switch (getGameStatus()->licences.highestPassed()) {
@@ -536,7 +536,7 @@ Transitive *make_user_license(void *ctx, PageLayout *layout, Object *parent, Men
  * destroyed (flags 2) after the Item is made. */
 // FUNC 0x0011DBF8 make_need_license
 Transitive *make_need_license(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                              int p8, int pC, int p10, int p14)
+                              intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     GtmodeControl *ctl = static_cast<GtmodeControl *>(ctx);
     char code[0x40];                        /* sp+0x00 */
@@ -565,7 +565,7 @@ Transitive *make_need_license(void *ctx, PageLayout *layout, Object *parent, Men
  * for the landing pad (operator delete only while Item() runs). */
 // FUNC 0x0011DDA0 make_license_cup
 Transitive *make_license_cup(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                             int test, int pC, int p10, int p14)
+                             intptr_t test, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     const char *name = NULL;
     int licence = test >> LICENSE_CUP_SHIFT;
@@ -609,7 +609,7 @@ Item *make_license_time(PageLayout *layout, MenuLayoutItem *item, int medal)
 /* "disp_time_gold". */
 // FUNC 0x0011E0A8 make_time_gold
 Transitive *make_time_gold(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                           int p8, int pC, int p10, int p14)
+                           intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     return make_license_time(layout, item, LICENSE_MEDAL_GOLD);
 }
@@ -617,7 +617,7 @@ Transitive *make_time_gold(void *ctx, PageLayout *layout, Object *parent, MenuLa
 /* "disp_time_silver". */
 // FUNC 0x0011E0D0 make_time_silver
 Transitive *make_time_silver(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                             int p8, int pC, int p10, int p14)
+                             intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     return make_license_time(layout, item, LICENSE_MEDAL_SILVER);
 }
@@ -625,7 +625,7 @@ Transitive *make_time_silver(void *ctx, PageLayout *layout, Object *parent, Menu
 /* "disp_time_bronze". */
 // FUNC 0x0011E0F8 make_time_bronze
 Transitive *make_time_bronze(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                             int p8, int pC, int p10, int p14)
+                             intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     return make_license_time(layout, item, LICENSE_MEDAL_BRONZE);
 }
@@ -636,7 +636,7 @@ Transitive *make_time_bronze(void *ctx, PageLayout *layout, Object *parent, Menu
  * Item is made. */
 // FUNC 0x0011E120 make_license_car_name
 Transitive *make_license_car_name(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                  int p8, int pC, int p10, int p14)
+                                  intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     char text[0x80];                        /* sp+0x00 */
     char code[0x40];                        /* sp+0x80 */
@@ -662,7 +662,7 @@ Transitive *make_license_car_name(void *ctx, PageLayout *layout, Object *parent,
  * used (the code of license_car_name, copied). */
 // FUNC 0x0011E2C0 make_license_launch_speed
 Transitive *make_license_launch_speed(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                      int p8, int pC, int p10, int p14)
+                                      intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     char text[0x80];                        /* sp+0x00 */
     char code[0x40];                        /* sp+0x80 */
@@ -717,7 +717,7 @@ Car *make_car_render(GarageCar *car, PageLayout *layout, Object *parent, MenuLay
  * the MenuCarSpec; it is done again).  Without one: carItem = NULL, NULL. */
 // FUNC 0x0011E630 make_car_render_current
 Transitive *make_car_render_current(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                    int view, int pC, int p10, int p14)
+                                    intptr_t view, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     GarageCar *car = getGameStatus()->getRunningCar();
     if (car == NULL) {
@@ -733,7 +733,7 @@ Transitive *make_car_render_current(void *ctx, PageLayout *layout, Object *paren
  * make_car_render_focused). */
 // FUNC 0x0011E700 make_car_render_wheel
 Transitive *make_car_render_wheel(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                  int view, int pC, int p10, int p14)
+                                  intptr_t view, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     return make_car_render(getGameStatus()->getMenuStatus()->car, layout, parent, item, view);
 }
@@ -742,7 +742,7 @@ Transitive *make_car_render_wheel(void *ctx, PageLayout *layout, Object *parent,
  * MenuStatus::car. */
 // FUNC 0x0011E770 make_car_render_focused
 Transitive *make_car_render_focused(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                    int view, int pC, int p10, int p14)
+                                    intptr_t view, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     return make_car_render(getGameStatus()->getMenuStatus()->car, layout, parent, item, view);
 }
@@ -751,7 +751,7 @@ Transitive *make_car_render_focused(void *ctx, PageLayout *layout, Object *paren
  * colour box, without the mirror pass, at z 300. */
 // FUNC 0x0011E7E0 make_car_render_buy
 Transitive *make_car_render_buy(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                int view, int pC, int p10, int p14)
+                                intptr_t view, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     GarageCar *car = getGameStatus()->getMenuStatus()->car;
     car->setColorIndex(getGameStatus()->getMenuStatus()->color);
@@ -765,7 +765,7 @@ Transitive *make_car_render_buy(void *ctx, PageLayout *layout, Object *parent, M
  * place (item is not used); NULL if there is none. */
 // FUNC 0x0011E888 make_car_logo
 Transitive *make_car_logo(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                          int p8, int pC, int p10, int p14)
+                          intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     const char *code = getGameStatus()->getMenuStatus()->car->getName();
     if (code == NULL)
@@ -1293,7 +1293,7 @@ void text_price_wheel(GtmodeControl *ctl, char *buf, int size)
  * race), as an Item with its texture; NULL if there is none. */
 // FUNC 0x00120E80 make_race_item
 Transitive *make_race_item(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                           int p8, int pC, int p10, int p14)
+                           intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MenuLayoutItem *race = layout->findHiddenItem(getGameStatus()->menu.event);
     if (race == NULL)
@@ -1317,7 +1317,7 @@ int event_unlocked(const char *event)
  * closed events with the item's picture; NULL without a list. */
 // FUNC 0x00120F80 make_event_hide
 Transitive *make_event_hide(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                            int p8, int pC, int p10, int p14)
+                            intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     ButtonList *list = ((GtmodeControl *)ctx)->getButtonList();
     if (list == NULL)
@@ -1332,7 +1332,7 @@ Transitive *make_event_hide(void *ctx, PageLayout *layout, Object *parent, MenuL
  * event is closed. */
 // FUNC 0x00121038 make_event_flyer
 Transitive *make_event_flyer(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                             int p8, int pC, int p10, int p14)
+                             intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     ButtonList *list = ((GtmodeControl *)ctx)->getButtonList();
     if (list != NULL) {
@@ -1347,7 +1347,7 @@ Transitive *make_event_flyer(void *ctx, PageLayout *layout, Object *parent, Menu
 /* "event_text": the same with "hide_text". */
 // FUNC 0x00121130 make_event_text
 Transitive *make_event_text(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                            int p8, int pC, int p10, int p14)
+                            intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     ButtonList *list = ((GtmodeControl *)ctx)->getButtonList();
     if (list != NULL) {
@@ -1363,7 +1363,7 @@ Transitive *make_event_text(void *ctx, PageLayout *layout, Object *parent, MenuL
  * it; NULL without a list or a focused record. */
 // FUNC 0x00121228 make_event_status
 Transitive *make_event_status(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                              int p8, int pC, int p10, int p14)
+                              intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     ButtonList *list = ((GtmodeControl *)ctx)->getButtonList();
     if (list != NULL) {
@@ -1381,7 +1381,7 @@ Transitive *make_event_status(void *ctx, PageLayout *layout, Object *parent, Men
  * no entry uses); NULL without a list or such a cell. */
 // FUNC 0x001212E0 make_event_status_button
 Transitive *make_event_status_button(void *ctx, PageLayout *layout, Object *parent,
-                                     MenuLayoutItem *item, int cell, int pC, int p10, int p14)
+                                     MenuLayoutItem *item, intptr_t cell, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     ButtonList *list = ((GtmodeControl *)ctx)->getButtonList();
     if (list != NULL) {
@@ -1399,7 +1399,7 @@ Transitive *make_event_status_button(void *ctx, PageLayout *layout, Object *pare
  * list; NULL without a list. */
 // FUNC 0x001213A0 make_arrow
 Transitive *make_arrow(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                       int dec, int pC, int p10, int p14)
+                       intptr_t dec, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     ButtonList *list = ((GtmodeControl *)ctx)->getButtonList();
     if (list != NULL)
@@ -1413,7 +1413,7 @@ Transitive *make_arrow(void *ctx, PageLayout *layout, Object *parent, MenuLayout
  * an unknown race.  RaceDataBase::course (+0x20) is read directly. */
 // FUNC 0x00121450 make_event_course_doc
 Transitive *make_event_course_doc(void *ctx, PageLayout *layout, Object *parent,
-                                  MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                  MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     ButtonList *list = ((GtmodeControl *)ctx)->getButtonList();
     if (list != NULL) {
@@ -1446,7 +1446,7 @@ Transitive *make_event_course_doc(void *ctx, PageLayout *layout, Object *parent,
 /* "event_course_logo": the hidden picture "<course>" itself. */
 // FUNC 0x00121598 make_event_course_logo
 Transitive *make_event_course_logo(void *ctx, PageLayout *layout, Object *parent,
-                                   MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                   MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     ButtonList *list = ((GtmodeControl *)ctx)->getButtonList();
     if (list != NULL) {
@@ -1476,7 +1476,7 @@ Transitive *make_event_course_logo(void *ctx, PageLayout *layout, Object *parent
  * player has not passed that licence; NULL for an unknown race. */
 // FUNC 0x001216D0 make_regulation_license
 Transitive *make_regulation_license(void *ctx, PageLayout *layout, Object *parent,
-                                    MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                    MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     const char *race = getGameStatus()->menu.event;
     RaceDataBase db;                        /* sp+0x00 */
@@ -1540,7 +1540,7 @@ Transitive *make_regulation_license(void *ctx, PageLayout *layout, Object *paren
  * checked); red only without a ridden car. */
 // FUNC 0x001218F0 make_regulation_power
 Transitive *make_regulation_power(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                  int p8, int pC, int p10, int p14)
+                                  intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     const char *event = getGameStatus()->getMenuStatus()->event;
     RaceDataBase db;
@@ -1560,7 +1560,7 @@ Transitive *make_regulation_power(void *ctx, PageLayout *layout, Object *parent,
  * (CarEquipments::isTuned), 3 normal (neither). */
 // FUNC 0x001219F0 make_regulation_tuning
 Transitive *make_regulation_tuning(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                   int p8, int pC, int p10, int p14)
+                                   intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     const char *event = getGameStatus()->getMenuStatus()->event;
     RaceDataBase db;
@@ -1610,7 +1610,7 @@ Transitive *make_regulation_tuning(void *ctx, PageLayout *layout, Object *parent
  * of CarEquipments::getDriveTrain (0 FR, 1 FF, ...). */
 // FUNC 0x00121BB8 make_regulation_dr_type
 Transitive *make_regulation_dr_type(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                    int p8, int pC, int p10, int p14)
+                                    intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     const char *event = getGameStatus()->getMenuStatus()->event;
     RaceDataBase db;
@@ -1655,7 +1655,7 @@ Transitive *make_regulation_dr_type(void *ctx, PageLayout *layout, Object *paren
  * (CarEquipments::isTurbo). */
 // FUNC 0x00121D98 make_regulation_aspiration
 Transitive *make_regulation_aspiration(void *ctx, PageLayout *layout, Object *parent,
-                                       MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                       MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     const char *event = getGameStatus()->getMenuStatus()->event;
     RaceDataBase db;
@@ -1696,7 +1696,7 @@ Transitive *make_regulation_aspiration(void *ctx, PageLayout *layout, Object *pa
  * only its vptr is stored (_vt$16RegurationResult 0x00310310, T045's copy). */
 // FUNC 0x00121F38 make_regulation_tire
 Transitive *make_regulation_tire(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                 int p8, int pC, int p10, int p14)
+                                 intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     const char *event = getGameStatus()->getMenuStatus()->event;
     RaceDataBase db;
@@ -1730,7 +1730,7 @@ Transitive *make_regulation_tire(void *ctx, PageLayout *layout, Object *parent, 
  * (red only without a ridden car). */
 // FUNC 0x001220E8 make_regulation_car
 Transitive *make_regulation_car(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                int p8, int pC, int p10, int p14)
+                                intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     const char *event = getGameStatus()->getMenuStatus()->event;
     RaceDataBase db;
@@ -1765,7 +1765,7 @@ Transitive *make_regulation_car(void *ctx, PageLayout *layout, Object *parent, M
  * placed on the item; never red. */
 // FUNC 0x00122260 make_violated_license
 Transitive *make_violated_license(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                  int p8, int pC, int p10, int p14)
+                                  intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     const char *event = getGameStatus()->getMenuStatus()->event;
     RaceDataBase db;
@@ -2055,7 +2055,7 @@ void text_race_prize_6(GtmodeControl *ctl, char *buf, int size)
  * when its refill is over. */
 // FUNC 0x00123020 make_ignore_control
 Transitive *make_ignore_control(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                                int p8, int pC, int p10, int p14)
+                                intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     GtmodeControl *ctl = static_cast<GtmodeControl *>(ctx);
     ctl->pm.setFreeze(1);
@@ -2071,7 +2071,7 @@ Transitive *make_ignore_control(void *ctx, PageLayout *layout, Object *parent, M
  * not a `return ctl->oilCylinder = new ...'). */
 // FUNC 0x00123048 make_oil_change_cylinder
 Transitive *make_oil_change_cylinder(void *ctx, PageLayout *layout, Object *parent,
-                                     MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                     MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     GtmodeControl *ctl = static_cast<GtmodeControl *>(ctx);
     PageManager *pages = &ctl->pm;          /* taken first ($s0, in the first call's delay slot) */
@@ -2099,7 +2099,7 @@ const OperatorCode g_00310A00[2] = {        /* 0x00310A00 */
  * (g_00310A00). */
 // FUNC 0x00123110 make_slow_decay
 Transitive *make_slow_decay(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                            int p8, int pC, int p10, int p14)
+                            intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     /* implicit: Item (base constructor in the inline DecayItem constructor) */
     /* implicit: Object::operator delete (if the constructor throws) */
@@ -2113,7 +2113,7 @@ Transitive *make_slow_decay(void *ctx, PageLayout *layout, Object *parent, MenuL
  * car or a brand name. */
 // FUNC 0x00123198 make_tuner_logo
 Transitive *make_tuner_logo(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                            int p8, int pC, int p10, int p14)
+                            intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     GarageCar *ridden = getGameStatus()->getRunningCar();
     if (ridden == NULL)
@@ -2141,7 +2141,7 @@ int is_ride_car(GtmodeControl *ctl)
  * do-while wrapper: its loop notes would change the code.)  Not functions of
  * the binary; they only shorten the source. */
 static inline void set_entry(MenuHook *e, const char *name, MenuHookFn *create,
-                             int p8, int pC, int p10, int p14)
+                             intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     e->name   = name;
     e->create = create;
@@ -2161,7 +2161,7 @@ static inline void set_entry(MenuHook *e, const char *name, MenuHookFn *create,
 
 /* An entry of create_callback_text (T239): p8 the text callback, pC 1 when
  * the text is made once. */
-#define TEXT(name, text, once)      ENTRY(name, create_callback_text, (int)(GtmodeTextFn *)text, once)
+#define TEXT(name, text, once)      ENTRY(name, create_callback_text, (intptr_t)(GtmodeTextFn *)text, once)
 
 /* The hook table (T036 .data 0x00296B90..0x00298048, 221 entries of 0x18
  * bytes): zero in retail's image, T036_static_init fills it at boot.  No
@@ -2216,7 +2216,7 @@ void T036_static_init(void)
     HOOK("blink",                  create_blink, 0, 0);
     TEXT("car_buy_price",          text_car_buy_price,         0);
     HOOK("car_color_box",          create_color_box,
-         (int)car_color_box_colors, (int)car_color_box_select);
+         (intptr_t)car_color_box_colors, (intptr_t)car_color_box_select);
     TEXT("car_color_name",         text_car_color_name,        0);
     TEXT("car_current_torque",     text_current_power,         0);
     TEXT("car_drive_type",         text_car_drive_type,        0);
@@ -2313,7 +2313,7 @@ void T036_static_init(void)
     TEXT("focused_wheel_name",     text_focused_wheel_name,    0);
     HOOK("goods_car_price",        make_goods_car_price,       0, 0);
     HOOK("ignore_control",         make_ignore_control,        0, 0);
-    HOOK("is_ride_car",            create_bool_item, (int)is_ride_car, 1);
+    HOOK("is_ride_car",            create_bool_item, (intptr_t)is_ride_car, 1);
     HOOK("license_car_name",       make_license_car_name,      0, 0);
     HOOK("license_launch_speed",   make_license_launch_speed,  0, 0);
     HOOK("license_mark",           make_license_mark,          0, 0);
@@ -2390,7 +2390,7 @@ void T036_static_init(void)
     HOOK("regulation_power",       make_regulation_power,      0, 0);
     HOOK("regulation_tire",        make_regulation_tire,       0, 0);
     HOOK("regulation_tuning",      make_regulation_tuning,     0, 0);
-    HOOK("scroll_bar",             create_scroll_bar, (int)scroll_bar_list, 0);
+    HOOK("scroll_bar",             create_scroll_bar, (intptr_t)scroll_bar_list, 0);
     HOOK("slow_decay",             make_slow_decay,            0, 0);
     TEXT("spec_aspiration",        text_spec_aspiration,       0);
     TEXT("spec_displacement",      text_spec_displacement,     0);

@@ -367,7 +367,7 @@ void draw_trophy_ring(PrizeBase *prize, int count, f32 alpha, f32 focus, f32 eye
 /* LicenseGetControl's (T059_static_init): 6 passes, 2 s, 1 s. */
 // FUNC 0x00139870 create_trophy_license
 Transitive *create_trophy_license(void *ctx, PageLayout *layout, Object *parent,
-                                  MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                  MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     PrizeControlBase *screen = (PrizeControlBase *)ctx;
     PrizeBase *prize = &screen->prize;      /* $s0, before operator new */
@@ -381,7 +381,7 @@ Transitive *create_trophy_license(void *ctx, PageLayout *layout, Object *parent,
  * the prize is at +0xDE8 in both bases). */
 // FUNC 0x00139908 create_trophy_unused
 Transitive *create_trophy_unused(void *ctx, PageLayout *layout, Object *parent,
-                                 MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                 MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     PrizeControlBase *screen = (PrizeControlBase *)ctx;
     PrizeBase *prize = &screen->prize;      /* $s0, before operator new */
@@ -394,7 +394,7 @@ Transitive *create_trophy_unused(void *ctx, PageLayout *layout, Object *parent,
  * 2 s. */
 // FUNC 0x001399A0 create_trophy_arcade
 Transitive *create_trophy_arcade(void *ctx, PageLayout *layout, Object *parent,
-                                 MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                 MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MiniPrizeControlBase *screen = (MiniPrizeControlBase *)ctx;
     PrizeBase *prize = &screen->prize;      /* $s0, before operator new */
@@ -406,7 +406,7 @@ Transitive *create_trophy_arcade(void *ctx, PageLayout *layout, Object *parent,
 /* GTmodeTrophyControl's (T056_static_init). */
 // FUNC 0x00139A38 create_trophy_gtmode
 Transitive *create_trophy_gtmode(void *ctx, PageLayout *layout, Object *parent,
-                                 MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                 MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MiniPrizeControlBase *screen = (MiniPrizeControlBase *)ctx;
     PrizeBase *prize = &screen->prize;      /* $s0, before operator new */
@@ -418,7 +418,7 @@ Transitive *create_trophy_gtmode(void *ctx, PageLayout *layout, Object *parent,
 /* ConsolationControl's (T057_static_init): 7 passes. */
 // FUNC 0x00139AD0 create_trophy_consolation
 Transitive *create_trophy_consolation(void *ctx, PageLayout *layout, Object *parent,
-                                      MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                      MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MiniPrizeControlBase *screen = (MiniPrizeControlBase *)ctx;
     PrizeBase *prize = &screen->prize;      /* $s0, before operator new */
@@ -467,7 +467,7 @@ void ChampionShipTrophyItem::virtual_2()
  * 1.5 s. */
 // FUNC 0x00139C08 create_trophy_championship
 Transitive *create_trophy_championship(void *ctx, PageLayout *layout, Object *parent,
-                                       MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                       MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     PrizeControlBase *screen = (PrizeControlBase *)ctx;
     PrizeBase *prize = &screen->prize;      /* $s0, before operator new */

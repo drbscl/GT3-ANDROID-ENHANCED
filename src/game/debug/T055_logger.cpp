@@ -110,7 +110,7 @@ using namespace gt2k_menu;
 
 /* The 64-byte aligned start of a buffer.  logger_main evaluates it at each
  * use (retail recomputes the `and' after the join, CSE'd within a block). */
-#define LOGGER_ALIGN64(p)   ((void *)(((int)(p) + 0x3F) & ~0x3F))
+#define LOGGER_ALIGN64(p)   (reinterpret_cast<void *>((reinterpret_cast<uintptr_t>(p) + 0x3F) & ~uintptr_t(0x3F)))
 
 /* ------------------------------------------------------------------------ */
 /* T055's .sdata (0x00351544..0x00351574; the "" before it, 0x00351540, is a */
@@ -1023,7 +1023,7 @@ void LoggerControl::run()
     u8 stack[LOGGER_THREAD_STACK + 0x40];  /* sp+0x00000 */
     u8 work[LOGGER_WORK_SIZE];              /* sp+0x04040 */
     LoggerData data;                        /* sp+0x36040 */
-    g_00351554 = (void *)(((int)stack + 0x3F) & ~0x3F);
+    g_00351554 = LOGGER_ALIGN64(stack);
     g_00351558 = LOGGER_THREAD_STACK;
     g_00353218 = work;
     g_0035321C = LOGGER_WORK_SIZE;
@@ -1198,7 +1198,7 @@ void logger_set_next(int next)
 /* One table entry: the inline constructor of the original's MenuHook (u006's
  * form, as T104's and u019's static initialisers). */
 static inline void set_entry(MenuHook *e, const char *name, MenuHookFn *create,
-                             int p8, int pC, int p10, int p14)
+                             intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     e->name   = name;
     e->create = create;
@@ -1213,9 +1213,16 @@ static inline void set_entry(MenuHook *e, const char *name, MenuHookFn *create,
  * left (`left', dead) stepped. */
 #define HOOK(name, create, p8, pC, p10, p14)                                      { MenuHook *e = base; set_entry(e, name, create, p8, pC, p10, p14); }       base++;                                                                       left--
 
+template <class Window>
+static Transitive *create_logger_window(void *owner, PageLayout *layout, Object *parent, MenuLayoutItem *item,
+                                        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
+{
+    return Window::factory(owner, layout, parent, item, static_cast<int>(p8), static_cast<int>(pC),
+                           static_cast<int>(p10), static_cast<int>(p14));
+}
+
 /* Static initialiser (.ctors entry 0x0028F064): the logger's two item
- * factories (the RawWindow factories take the hook's arguments with other
- * types: cast).  Compiler-generated in the original (g_0029DE48 defined
+ * factories. Compiler-generated in the original (g_0029DE48 defined
  * with MenuHook objects built by a constructor, filled at run time by
  * build_vec_init; .data stays zero, as above); written out the way
  * build_vec_init expands it (HOOK): an exact form, not the original; it
@@ -1226,8 +1233,8 @@ void T055_static_init(void)
     MenuHook *base = g_0029DE48;
     int left = 1;                           /* build_vec_init's iterator: elements - 1 */
 
-    HOOK("logger_top_page", (MenuHookFn *)LoggerTop::factory,    0, 0, 0, 0);
-    HOOK("replay_logger",   (MenuHookFn *)LoggerReplay::factory, 0, 0, 0, 0);
+    HOOK("logger_top_page", create_logger_window<LoggerTop>,    0, 0, 0, 0);
+    HOOK("replay_logger",   create_logger_window<LoggerReplay>, 0, 0, 0, 0);
 }
 PC_STATIC_INIT(T055_static_init, 0x001372A8);
 

@@ -45,7 +45,7 @@ void SliderItem::virtual_2()
  * p8 is the getter, ctx (the hook context) its context. */
 // FUNC 0x001C21C0 gt2k_menu::create_slider_item
 Transitive *create_slider_item(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                               int p8, int pC, int p10, int p14)
+                               intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     SliderGetter getter = (SliderGetter)p8;
     MenuTexture *tex = layout->getTexture(item);

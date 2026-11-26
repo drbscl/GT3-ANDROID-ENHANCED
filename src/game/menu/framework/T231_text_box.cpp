@@ -245,7 +245,7 @@ void TextBox::virtual_2()
 /* Hook: the TextBox (ctx = the page's MenuControl). */
 // FUNC 0x001C4050 gt2k_menu::create_text_box
 Transitive *create_text_box(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                            int p8, int pC, int p10, int p14)
+                            intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MenuTexture *tex = layout->getTexture(item);
     /* PC: ctx is the page's controller (NameEntryControl, T097;

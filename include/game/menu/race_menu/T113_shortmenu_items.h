@@ -59,7 +59,7 @@ EGCS_SIZE(gt2k_menu::ShortMenuText, 0x180);
  * p8 .. p14 are not used. */
 gt2k_menu::Transitive *kjm_test_image(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x0012D7F0 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x0012D7F0 */
 /* The static initialiser of the two tables (.ctors entry 0x0028F0DC; the
  * compiler's _GLOBAL_$I$ function in the original). */
 void T113_static_init(void);                /* 0x0012D8C0 */

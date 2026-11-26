@@ -24,6 +24,6 @@ struct MenuLayoutItem;                      /* T229 */
  * ctx, parent and p8..p14 are not used (the page attaches the result). */
 gt2k_menu::Transitive *create_blink(void *ctx, gt2k_menu::PageLayout *layout,
                                     gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-                                    int p8, int pC, int p10, int p14);  /* 0x001B3B58 */
+                                    intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001B3B58 */
 
 #endif /* GAME_T205_BLINK_H */

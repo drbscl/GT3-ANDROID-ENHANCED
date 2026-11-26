@@ -77,7 +77,7 @@ typedef MenuBgMovie MenuMovie;              /* 0x64 bytes (T253; stream at +0x60
 /* "mpeg": a MpegImage (T249) of the item. */
 gt2k_menu::Transitive *make_mpeg(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x0011C9C8 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x0011C9C8 */
 void text_user_carname(gt2k_menu::GtmodeControl *ctl, char *buf, int size);      /* 0x0011CA40 name 1 of
                                                the ridden car, "" */
 void text_user_carname_full(gt2k_menu::GtmodeControl *ctl, char *buf, int size); /* 0x0011CA90 names 1 and 2 */
@@ -87,7 +87,7 @@ void text_user_day(gt2k_menu::GtmodeControl *ctl, char *buf, int size);         
  * item's own text as the format; NULL without a text. */
 gt2k_menu::Transitive *make_user_day_unit(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x0011CB60 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x0011CB60 */
 void text_user_money(gt2k_menu::GtmodeControl *ctl, char *buf, int size);        /* 0x0011CC20 */
 void text_focused_carname(gt2k_menu::GtmodeControl *ctl, char *buf, int size);   /* 0x0011CC50 name 1 of
                                                the garage / shop car */
@@ -113,7 +113,7 @@ void text_car_weight(gt2k_menu::GtmodeControl *ctl, char *buf, int size);       
  * last '_'), "----" with car flag bit 0; NULL for an unknown car. */
 gt2k_menu::Transitive *make_goods_car_price(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x0011D2F8 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x0011D2F8 */
 /* The status page (GameStatus counters, T429; licence medals, T420). */
 void text_status_complete(gt2k_menu::GtmodeControl *ctl, char *buf, int size);       /* 0x0011D460 */
 void text_status_ave_prize_car(gt2k_menu::GtmodeControl *ctl, char *buf, int size);  /* 0x0011D4F8 */
@@ -133,43 +133,43 @@ void text_status_ttl_milage(gt2k_menu::GtmodeControl *ctl, char *buf, int size);
  * item; NULL if none. */
 gt2k_menu::Transitive *make_license_mark(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x0011D890 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x0011D890 */
 gt2k_menu::Transitive *make_license_mark_rally(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x0011D9D0 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x0011D9D0 */
 /* "user_license": the licence card of the highest licence passed, at the
  * hidden item's own place. */
 gt2k_menu::Transitive *make_user_license(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x0011DAC0 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x0011DAC0 */
 /* "need_license": the mark of the licence the focused event needs. */
 gt2k_menu::Transitive *make_need_license(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x0011DBF8 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x0011DBF8 */
 /* "disp_license_cup_<licence><n>" (test = licence << 4 | n - 1; licences b
  * 0, a 1, ib 2, ia 3, s 4, r 5): the cup won in that test, NULL if none. */
 gt2k_menu::Transitive *make_license_cup(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int test, int pC, int p10, int p14);    /* 0x0011DDA0 */
+        intptr_t test, intptr_t pC, intptr_t p10, intptr_t p14);    /* 0x0011DDA0 */
 /* "disp_time_gold" / "_silver" / "_bronze": that time of the licence test
  * named by the item (up to its last '_'), as an Item text. */
 gt2k_menu::Transitive *make_time_gold(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x0011E0A8 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x0011E0A8 */
 gt2k_menu::Transitive *make_time_silver(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x0011E0D0 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x0011E0D0 */
 gt2k_menu::Transitive *make_time_bronze(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x0011E0F8 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x0011E0F8 */
 /* "license_car_name" / "license_launch_speed": names 1 and 2 of the test's
  * entry car 0 ("error" if none) / its start speed and the speed unit. */
 gt2k_menu::Transitive *make_license_car_name(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x0011E120 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x0011E120 */
 gt2k_menu::Transitive *make_license_launch_speed(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x0011E2C0 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x0011E2C0 */
 /* A gt2k_menu::Car (T212) showing car in camera preset view (Car::
  * setCameraMode), placed on the item, its dirt from the car's condition, its
  * wheel getWheelModelName(), its colour; also MenuStatus::carItem.  The
@@ -182,25 +182,25 @@ gt2k_menu::Car *make_car_render(GarageCar *car, gt2k_menu::PageLayout *layout,
  * car, which also becomes MenuStatus::car; without one carItem = NULL. */
 gt2k_menu::Transitive *make_car_render_current(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int view, int pC, int p10, int p14);    /* 0x0011E630 */
+        intptr_t view, intptr_t pC, intptr_t p10, intptr_t p14);    /* 0x0011E630 */
 /* "car_render_wheel" (6): MenuStatus::car (the code of make_car_render_focused). */
 gt2k_menu::Transitive *make_car_render_wheel(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int view, int pC, int p10, int p14);    /* 0x0011E700 */
+        intptr_t view, intptr_t pC, intptr_t p10, intptr_t p14);    /* 0x0011E700 */
 /* "car_render_from" / "car_render_shop" (4), "car_render_garage" (5):
  * MenuStatus::car. */
 gt2k_menu::Transitive *make_car_render_focused(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int view, int pC, int p10, int p14);    /* 0x0011E770 */
+        intptr_t view, intptr_t pC, intptr_t p10, intptr_t p14);    /* 0x0011E770 */
 /* "car_render_buy" (11): MenuStatus::car in MenuStatus::color, at z 300. */
 gt2k_menu::Transitive *make_car_render_buy(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int view, int pC, int p10, int p14);    /* 0x0011E7E0 */
+        intptr_t view, intptr_t pC, intptr_t p10, intptr_t p14);    /* 0x0011E7E0 */
 /* "car_logo": the hidden item named after MenuStatus::car's code, at its
  * own place; NULL if none. */
 gt2k_menu::Transitive *make_car_logo(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x0011E888 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x0011E888 */
 /* "car_color_box": the colours of the car on show | 0x80000000, in the
  * static table g_0049BC20 (T036 .bss), and their count; the setter repaints
  * MenuStatus::carItem and sets MenuStatus::color. */
@@ -312,7 +312,7 @@ void text_price_wheel(gt2k_menu::GtmodeControl *ctl, char *buf, int size);      
  * (NULL if none). */
 gt2k_menu::Transitive *make_race_item(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00120E80 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00120E80 */
 /* Whether an event is open: GameStatus::isLicenseSPassed() (0 / 1) >= the
  * product database's requirement of it (ProductConfig::eventValue, T435).
  * EventHider::isOpen. */
@@ -320,71 +320,71 @@ int  event_unlocked(const char *event);     /* 0x00120F30 */
 /* "event_hide": an EventHider (T042) over the current list. */
 gt2k_menu::Transitive *make_event_hide(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00120F80 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00120F80 */
 /* "event_flyer" / "event_text": the item, or the hidden "hide_plate" /
  * "hide_text" while the focused event is closed. */
 gt2k_menu::Transitive *make_event_flyer(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00121038 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00121038 */
 gt2k_menu::Transitive *make_event_text(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00121130 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00121130 */
 /* "event_status": an EventStatusObject (T041) of the focused event. */
 gt2k_menu::Transitive *make_event_status(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00121228 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00121228 */
 /* "event_status_button01" .. "11": an EventStatusButtonObject (T041) of the
  * button in cell `cell' of the current list. */
 gt2k_menu::Transitive *make_event_status_button(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int cell, int pC, int p10, int p14);    /* 0x001212E0 */
+        intptr_t cell, intptr_t pC, intptr_t p10, intptr_t p14);    /* 0x001212E0 */
 /* "arrow_dec" (dec 1) / "arrow_inc" (0): an Arrow (T210) of the current list. */
 gt2k_menu::Transitive *make_arrow(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int dec, int pC, int p10, int p14);     /* 0x001213A0 */
+        intptr_t dec, intptr_t pC, intptr_t p10, intptr_t p14);     /* 0x001213A0 */
 /* "event_course_doc" / "event_course_logo": the hidden picture
  * "<course>_doc" / "<course>" of the focused event's course, at the item. */
 gt2k_menu::Transitive *make_event_course_doc(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00121450 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00121450 */
 gt2k_menu::Transitive *make_event_course_logo(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00121598 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00121598 */
 /* "regulation_license": the icon of the licence MenuStatus::event needs,
  * its text red (Item::textColor 0x804040FF) when the player has not passed
  * it. */
 gt2k_menu::Transitive *make_regulation_license(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x001216D0 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001216D0 */
 
 /* ---- u012 ---------------------------------------------------------------
  * The regulation icons of MenuStatus::event, red (Item::textColor
  * 0x804040FF) when the ridden car breaks the rule (or none is ridden). */
 gt2k_menu::Transitive *make_regulation_power(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x001218F0 always "power_unlimited" */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001218F0 always "power_unlimited" */
 gt2k_menu::Transitive *make_regulation_tuning(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x001219F0 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001219F0 */
 gt2k_menu::Transitive *make_regulation_dr_type(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00121BB8 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00121BB8 */
 gt2k_menu::Transitive *make_regulation_aspiration(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00121D98 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00121D98 */
 gt2k_menu::Transitive *make_regulation_tire(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00121F38 RegurationResult::flags[0] */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00121F38 RegurationResult::flags[0] */
 /* "regulation_car": "car_limited" when the race allows only some cars (red
  * unless the ridden car is one), else "car_unlimited". */
 gt2k_menu::Transitive *make_regulation_car(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x001220E8 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001220E8 */
 /* "violated_license": the picture of the licence the race needs ("error"
  * for none), never red. */
 gt2k_menu::Transitive *make_violated_license(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00122260 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00122260 */
 /* "spec_*": the spec sheet.  Most read the catalogue data of MenuStatus::car
  * (its CarEquipments); "spec_max_power_real" its GarageCar::getPower; the
  * ratios, the treads, the weight and "spec_max_torque_real" the car on show
@@ -421,20 +421,20 @@ void text_race_prize_6(gt2k_menu::GtmodeControl *ctl, char *buf, int size);     
  * OilChangeCylinder sets it back when its animation ends). */
 gt2k_menu::Transitive *make_ignore_control(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00123020 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00123020 */
 /* "oil_change_cylinder": an OilChangeCylinder (T040) as dirty as
  * MenuStatus::car's oil; also GtmodeControl::oilCylinder. */
 gt2k_menu::Transitive *make_oil_change_cylinder(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00123048 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00123048 */
 /* "slow_decay": the item as a DecayItem. */
 gt2k_menu::Transitive *make_slow_decay(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00123110 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00123110 */
 /* "tuner_logo": the hidden picture named after the ridden car's maker. */
 gt2k_menu::Transitive *make_tuner_logo(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00123198 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00123198 */
 int  is_ride_car(gt2k_menu::GtmodeControl *ctl);    /* 0x00123248 "is_ride_car": a car is ridden */
 
 /* T036 .data 0x00296B90..0x00298048: {"arrow_dec", make_arrow, 1, 0, 0, 0}

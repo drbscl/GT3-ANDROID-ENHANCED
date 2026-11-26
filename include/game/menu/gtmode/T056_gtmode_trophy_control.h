@@ -206,13 +206,13 @@ EGCS_SIZE(gt2k_menu::ConsolationControl, 0xF30);
  * only. */
 gt2k_menu::Transitive *create_rank_disp(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00137840 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00137840 */
 gt2k_menu::Transitive *create_get_cr_mini(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00137988 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00137988 */
 gt2k_menu::Transitive *create_get_cr_prize(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00137A50 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00137A50 */
 /* trophy_prize_screen: in its own header (its callers did not see the
  * classes above: u016's data pass). */
 #include "game/menu/gtmode/T056_trophy_prize_entry.h"

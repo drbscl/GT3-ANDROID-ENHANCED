@@ -140,7 +140,7 @@ void GearChart::virtual_2()
  * at Item's). */
 // FUNC 0x001C62C8 gt2k_menu::create_gear_chart
 Transitive *create_gear_chart(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *res,
-                              int p8, int pC, int p10, int p14)
+                              intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     GearChartCarFn *getCar = (GearChartCarFn *)p8;
     MenuTexture *tex = layout->getTexture(res);

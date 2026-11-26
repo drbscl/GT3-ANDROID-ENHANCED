@@ -41,8 +41,7 @@ int g_00350C18 = 0;                         /* 0x00350C18 gp-0x6DD8 */
 
 /* One instruction of the scripts below: code (T217's Operator::op* index),
  * arg, the operands f10..f20, result (1 ends the frame); arg2 and the
- * unknown bytes are 0.  An opCall function goes in as (int)fn: the union's
- * first member is the int (as u004's U004_OP). */
+ * unknown bytes are 0. */
 #define U002_OP(code, arg, f10, f14, f18, f1C, f20, result) \
     { (code), (arg), 0, { 0, 0, 0, 0 }, (f10), (f14), (f18), (f1C), (f20), \
       { 0, 0, 0, 0, 0, 0, 0, 0 }, (result) }
@@ -81,7 +80,11 @@ const gt2k_menu::OperatorCode g_00309A38[5] = {     /* 0x00309A38 */
     U002_OP( 7 /* opSetRect */,    0,                      320.0f, 224.0f, 640.0f, 448.0f, 0.0f,  0),
     U002_OP(18 /* opSetColors */,  0,                        0.0f,   0.0f,   0.0f,   0.0f, 0.0f,  0),
     U002_OP(20 /* opFadeColors */, 0,                        0.0f,   0.0f,   0.0f,   4.0f, 0.25f, 1),
-    U002_OP(30 /* opCall */,       (int)transitionOutDone,   0.0f,   0.0f,   0.0f,   0.0f, 0.0f,  0),
+    [] {
+        gt2k_menu::OperatorCode op = U002_OP(30, 0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0);
+        op.func = [](gt2k_menu::Transitive *) { transitionOutDone(); };
+        return op;
+    }(),
     U002_OP( 3 /* opRemove */,     0,                        0.0f,   0.0f,   0.0f,   0.0f, 0.0f,  1)
 };
 

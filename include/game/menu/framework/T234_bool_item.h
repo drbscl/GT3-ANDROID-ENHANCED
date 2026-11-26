@@ -39,7 +39,7 @@ EGCS_SIZE(gt2k_menu::BoolItem, 0x110);
  * (called with the hook context), pC the mode (1: tested once, else at
  * every draw). */
 Transitive *create_bool_item(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                             int p8, int pC, int p10, int p14);  /* 0x001C50D8 */
+                             intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001C50D8 */
 
 } /* namespace gt2k_menu */
 

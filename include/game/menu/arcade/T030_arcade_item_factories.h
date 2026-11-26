@@ -28,74 +28,74 @@ typedef gt2k_menu::MenuHook ItemFactoryEntry;  /* 0x18 bytes: name, create, p8, 
 /* "mpeg": a MpegImage (T249) of the item. */
 gt2k_menu::Transitive *arcade_create_mpeg(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x0010FF90 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x0010FF90 */
 /* "mpeg_course" / "mpeg_class": the same, kept in ArcadeControl::mpegCourse
  * / mpegClass. */
 gt2k_menu::Transitive *arcade_create_mpeg_course(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00110008 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00110008 */
 gt2k_menu::Transitive *arcade_create_mpeg_class(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00110030 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00110030 */
 /* The selector of "my_name": the console's own i.LINK node (T473
  * F_0022D830; -1 when not linked: nothing shown). */
 int arcade_my_name_index(void *ctx);        /* 0x00110058 */
 /* "my_name": a CallbackItem (T221) of the hidden items "namea" .. "nameh". */
 gt2k_menu::Transitive *arcade_create_my_name(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00110078 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00110078 */
 /* The selector of "countdown": the seconds left of g_00350FC8 (1..539
  * frames: 0..8), else 10 ("count_none"). */
 int arcade_countdown_index(void *ctx);      /* 0x00110220 */
 /* "countdown": a CallbackItem of "count_0" .. "count_9", "count_none". */
 gt2k_menu::Transitive *arcade_create_countdown(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00110258 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00110258 */
 /* "connect_status": a ConnectStatus (T034). */
 gt2k_menu::Transitive *arcade_create_connect_status(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00110470 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00110470 */
 /* "diagonal_in" / "diagonal_out": an Item running the diagonal wipe
  * g_0030D3C0 / g_0030D210 (T030 .rodata: in then out / out then in,
  * looping; the two items take turns). */
 gt2k_menu::Transitive *arcade_create_diagonal_in(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x001104E8 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001104E8 */
 gt2k_menu::Transitive *arcade_create_diagonal_out(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00110588 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00110588 */
 /* "end_button" (flashing, g_0030BFF8) / "end_message": only once the
  * ending is open (EventResults::beginnerLeagueWon / amateurLeagueWon /
  * professionalLeagueWon, T425, or GameStatus::arcadeLevel >= 6: every arcade
  * course level passed). */
 gt2k_menu::Transitive *arcade_create_end_button(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00110628 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00110628 */
 gt2k_menu::Transitive *arcade_create_end_message(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00110730 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00110730 */
 /* "course_logo_NN" / "course_name_NN" (course = NN - 1 in the T435
  * "SINGLE_RACE" list): the picture "<course>_mini" / "<course>_doc", only
  * for an open course (ProductConfig::courseLevel <= GameStatus::arcadeLevel). */
 gt2k_menu::Transitive *arcade_create_course_logo(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int course, int pC, int p10, int p14);  /* 0x00110820 */
+        intptr_t course, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00110820 */
 gt2k_menu::Transitive *arcade_create_course_name(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int course, int pC, int p10, int p14);  /* 0x00110910 */
+        intptr_t course, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00110910 */
 /* "mark_<difficulty>_NN" (difficulty 0 easy, 1 normal, 2 hard, 3 pro: no
  * case, never an item): "clear_easy" / ... when the course is cleared at
  * that difficulty or a harder one (T424 records "AECT0001" / "ANCT0001" /
  * "AHCT0001"). */
 gt2k_menu::Transitive *arcade_create_clear_mark(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int course, int difficulty, int p10, int p14);  /* 0x00110A00 */
+        intptr_t course, intptr_t difficulty, intptr_t p10, intptr_t p14);  /* 0x00110A00 */
 /* "prize_<difficulty>_<letter>" (the courses [first, end) of a group):
  * "prize_item_<difficulty>", flashing (g_0030C130) once every course of the
  * group is cleared, else dimmed (Drawable::setColor(0x20808080)). */
 gt2k_menu::Transitive *arcade_create_prize_item(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int first, int end, int difficulty, int p14);   /* 0x00110BB8 */
+        intptr_t first, intptr_t end, intptr_t difficulty, intptr_t p14);   /* 0x00110BB8 */
 
 /* T030 .data 0x00292A18..0x00294008, filled by T030_static_init (234
  * entries, sorted by name; "blink" is T205's create_blink, "flash_item"

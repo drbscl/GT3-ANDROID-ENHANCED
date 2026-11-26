@@ -280,31 +280,31 @@ EGCS_SIZE(gt2k_menu::PrizeCounterRemainItem, 0x114);
  * (u020). */
 gt2k_menu::Transitive *create_count_T056(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x001294E0 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001294E0 */
 gt2k_menu::Transitive *create_count_T057(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x001295E8 (the same code) */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001295E8 (the same code) */
 gt2k_menu::Transitive *create_count_T060(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x001296F0 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001296F0 */
 gt2k_menu::Transitive *create_count_shadow_T056(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x001297F8 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001297F8 */
 gt2k_menu::Transitive *create_count_shadow_T057(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x001298D0 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001298D0 */
 gt2k_menu::Transitive *create_count_shadow_T060(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x001299A8 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001299A8 */
 gt2k_menu::Transitive *create_get_money_disp_T060(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00129A80 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00129A80 */
 gt2k_menu::Transitive *create_get_money_disp_T056(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00129B78 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00129B78 */
 gt2k_menu::Transitive *create_get_money_disp_T057(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00129C70 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00129C70 */
 
 
 #endif /* GAME_T099_PRIZE_COUNTER_H */

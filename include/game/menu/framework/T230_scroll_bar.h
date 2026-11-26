@@ -39,7 +39,7 @@ EGCS_SIZE(gt2k_menu::ScrollBar, 0x208);
 /* The scroll bar hook (a MenuHookFn, T229): p8 gives the list,
  * ButtonList *(*)(void *ctx). */
 Transitive *create_scroll_bar(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                              int p8, int pC, int p10, int p14);  /* 0x001C36B0 */
+                              intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001C36B0 */
 
 } /* namespace gt2k_menu */
 

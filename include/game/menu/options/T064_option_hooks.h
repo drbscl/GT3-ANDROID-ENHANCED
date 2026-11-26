@@ -32,18 +32,18 @@ class Transitive;                           /* T216 */
  * operator new 0x1180, of ctx's control1 and pages; mode 1, port 0). */
 gt2k_menu::Transitive *option_create_key_config_1(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x001404F8 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001404F8 */
 /* "handicap_1p" (p8 1) / "handicap_2p" (p8 2): a HandicapItem (0x228) of
  * ctx's options for player p8. */
 gt2k_menu::Transitive *option_create_handicap(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00140AC0 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00140AC0 */
 /* "calib_steer_bar" (p8 0), "calib_center_bar" (1), "calib_accel_bar" (2),
  * "calib_brake_bar" (3): a CalibrationItem (0x2F0) of axis p8 for ctx's
  * calibPort and calibWheel. */
 gt2k_menu::Transitive *option_create_calib_bar(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00140B58 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00140B58 */
 
 /* T064 .data, filled by T064_static_init (105 entries, sorted by name;
  * every word of every entry is stored), 0x002A0AD0..0x002A14A8. */

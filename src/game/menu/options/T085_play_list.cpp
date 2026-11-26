@@ -389,7 +389,7 @@ int PlayMusicBoxPop::canCreate(const RawWindowArgs *args)
 // FUNC 0x00169FC0 gt2k_menu::PlayMusicBoxPop::PlayMusicBoxPop
 PlayMusicBoxPop::PlayMusicBoxPop(const RawWindowArgs &args)
     : PlayMusicBox(RawWindowArgsInit(args.owner, args.loader, args.parent, args.node,
-                                     (int)"pop_check_box", (int)"pop_label_box", 0, 0))
+                                     (intptr_t)"pop_check_box", (intptr_t)"pop_label_box", 0, 0))
 {
     noParentClip = 1;
     RawList::virtual_31(1);                 /* 0x001D4B88 */

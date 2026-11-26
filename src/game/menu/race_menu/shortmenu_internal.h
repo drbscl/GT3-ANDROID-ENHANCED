@@ -139,7 +139,7 @@ void qm_dummy(QM_ACTION_ARGS);              /* 0x0012CCA0 */
  * the table's words (the line, the licence target, the place), p10 / p14
  * are 0. */
 #define QM_HOOK_ARGS void *ctx, gt2k_menu::PageLayout *layout, gt2k_menu::Object *parent, \
-                     gt2k_menu::MenuLayoutItem *item, int p8, int pC, int p10, int p14
+                     gt2k_menu::MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14
 gt2k_menu::Transitive *qm_best_time(QM_HOOK_ARGS);          /* 0x0012CCA8 */
 gt2k_menu::Transitive *qm_rank_speed(QM_HOOK_ARGS);         /* 0x0012CD60 */
 gt2k_menu::Transitive *qm_rank_time(QM_HOOK_ARGS);          /* 0x0012CE68 */

@@ -40,7 +40,7 @@ EGCS_SIZE(gt2k_menu::SliderItem, 0x208);
 /* The "slider" hook (a MenuHookFn, T229): p8 is the SliderGetter, ctx (the
  * hook context) its context; parent, pC..p14 are not used. */
 Transitive *create_slider_item(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                               int p8, int pC, int p10, int p14);  /* 0x001C21C0 a SliderItem */
+                               intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x001C21C0 a SliderItem */
 
 } /* namespace gt2k_menu */
 

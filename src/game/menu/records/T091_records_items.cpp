@@ -158,7 +158,7 @@ static inline void set_action(ExecuteFuncData *e, const char *name,
 }
 
 static inline void set_hook(MenuHook *e, const char *name, MenuHookFn *create,
-                            int p8, int pC, int p10, int p14)
+                            intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     e->name   = name;
     e->create = create;
@@ -200,8 +200,8 @@ void T091_static_init(void)
 
     MenuHook *hooks = g_002B1450;
     int hooksLeft = 2;                      /* the same (dead) */
-    T091_HOOK("entry_code1", create_callback_text, (int)records_text_code1, 0);
-    T091_HOOK("entry_code2", create_callback_text, (int)records_text_code2, 0);
-    T091_HOOK("entry_code3", create_callback_text, (int)records_text_code3, 0);
+    T091_HOOK("entry_code1", create_callback_text, (intptr_t)records_text_code1, 0);
+    T091_HOOK("entry_code2", create_callback_text, (intptr_t)records_text_code2, 0);
+    T091_HOOK("entry_code3", create_callback_text, (intptr_t)records_text_code3, 0);
 }
 PC_STATIC_INIT(T091_static_init, 0x001734C8);

@@ -187,7 +187,7 @@ void MiniPrizeControlBase::run()
 /* One table entry: the inline constructor of the original's MenuHook (u006's
  * form, as u019's T056_static_init). */
 static inline void set_entry(MenuHook *e, const char *name, MenuHookFn *create,
-                             int p8, int pC, int p10, int p14)
+                             intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     e->name   = name;
     e->create = create;
@@ -215,7 +215,7 @@ void T104_static_init(void)
     MenuHook *base = g_0049BCB8;
     int left = 1;                           /* build_vec_init's iterator: elements - 1 */
 
-    HOOK("rank_disp",    create_rank_disp,     (int)&g_003515B0, (int)&g_003515B0, 0, 0);
+    HOOK("rank_disp",    create_rank_disp,     (intptr_t)&g_003515B0, (intptr_t)&g_003515B0, 0, 0);
     HOOK("render_model", create_trophy_arcade, 0, 0, 0, 0);
 }
 PC_STATIC_INIT(T104_static_init, 0x001377D8);

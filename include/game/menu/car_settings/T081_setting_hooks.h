@@ -226,7 +226,7 @@ int setting_attach_vcd_on(gt2k_menu::SettingControl *ctl);          /* 0x0016110
  * gearSliders / gearAutoLevel; ratio sliders 1..7 get showPrev 0. */
 gt2k_menu::Transitive *setting_create_gear_setup(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00161158 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00161158 */
 
 /* ---- the disable_* predicates: !(the T084 check of the setting) -----------
  * The listing inverts with xori 1, egcs's `!' of a bool (of an int it is
@@ -255,7 +255,7 @@ int setting_disable_vcd(gt2k_menu::SettingControl *ctl);            /* 0x0016173
  * "name_none" (also without a setting car). */
 gt2k_menu::Transitive *setting_create_turbine_zero_name(void *ctx, gt2k_menu::PageLayout *layout,
         gt2k_menu::Object *parent, gt2k_menu::MenuLayoutItem *item,
-        int p8, int pC, int p10, int p14);  /* 0x00161750 */
+        intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14);  /* 0x00161750 */
 /* "user_carname": name 1 of the setting car, "" without one. */
 void setting_text_user_carname(gt2k_menu::SettingControl *ctl, char *buf, int size);       /* 0x00161840 */
 /* "car_current_power": "<power> <unit>" of the working copy (GarageCar::

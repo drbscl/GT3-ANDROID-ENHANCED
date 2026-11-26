@@ -201,7 +201,7 @@ int g_00351454 = sizeof(g_0029C6B0) / sizeof(g_0029C6B0[0]);   /* 0x00351454 */
 /* "qm_best_time": ShortMenuArgs::bestTime as a time. */
 // FUNC 0x0012CCA8 qm_best_time
 Transitive *qm_best_time(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                         int p8, int pC, int p10, int p14)
+                         intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MenuTexture *texture = layout->getTexture(item);
     ShortMenuText *text = new ShortMenuText(item, texture);     /* Item(item, texture) */ /* implicit: Object::operator delete (if the constructor throws) */
@@ -218,7 +218,7 @@ Transitive *qm_best_time(void *ctx, PageLayout *layout, Object *parent, MenuLayo
  * in $s0 across both calls). */
 // FUNC 0x0012CD60 qm_rank_speed
 Transitive *qm_rank_speed(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                          int p8, int pC, int p10, int p14)
+                          intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MenuTexture *texture = layout->getTexture(item);
     ShortMenuText *text = new ShortMenuText(item, texture);     /* Item(item, texture) */ /* implicit: Object::operator delete (if the constructor throws) */
@@ -234,7 +234,7 @@ Transitive *qm_rank_speed(void *ctx, PageLayout *layout, Object *parent, MenuLay
 /* "qm_rank_time1".."5" (p8 = 0..4): the time of rank line p8. */
 // FUNC 0x0012CE68 qm_rank_time
 Transitive *qm_rank_time(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                         int p8, int pC, int p10, int p14)
+                         intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MenuTexture *texture = layout->getTexture(item);
     ShortMenuText *text = new ShortMenuText(item, texture);     /* Item(item, texture) */ /* implicit: Object::operator delete (if the constructor throws) */
@@ -251,7 +251,7 @@ Transitive *qm_rank_time(void *ctx, PageLayout *layout, Object *parent, MenuLayo
  * "Polyphony Digital" when it has none. */
 // FUNC 0x0012CF50 qm_rank_name
 Transitive *qm_rank_name(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                         int p8, int pC, int p10, int p14)
+                         intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MenuTexture *texture = layout->getTexture(item);
     ShortMenuText *text = new ShortMenuText(item, texture);     /* Item(item, texture) */ /* implicit: Object::operator delete (if the constructor throws) */
@@ -274,7 +274,7 @@ Transitive *qm_rank_name(void *ctx, PageLayout *layout, Object *parent, MenuLayo
  * race has more than 6 cars). */
 // FUNC 0x0012D040 qm_list_car_name
 Transitive *qm_list_car_name(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                             int p8, int pC, int p10, int p14)
+                             intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     char name[0x80];                        /* sp+0x00 */
 
@@ -298,7 +298,7 @@ Transitive *qm_list_car_name(void *ctx, PageLayout *layout, Object *parent, Menu
  * test record table p8 (the table the names give: the 0-1000 m times). */
 // FUNC 0x0012D158 qm_mt_1000_time_rank
 Transitive *qm_mt_1000_time_rank(void *ctx, PageLayout *layout, Object *parent,
-                                 MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                 MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MenuTexture *texture = layout->getTexture(item);
     ShortMenuText *text = new ShortMenuText(item, texture);     /* Item(item, texture) */ /* implicit: Object::operator delete (if the constructor throws) */
@@ -312,7 +312,7 @@ Transitive *qm_mt_1000_time_rank(void *ctx, PageLayout *layout, Object *parent,
  * the list of every car, as qm_list_car_name.) */
 // FUNC 0x0012D240 qm_list_time
 Transitive *qm_list_time(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                         int p8, int pC, int p10, int p14)
+                         intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MenuTexture *texture = layout->getTexture(item);
     ShortMenuText *text = new ShortMenuText(item, texture);     /* Item(item, texture) */ /* implicit: Object::operator delete (if the constructor throws) */
@@ -331,7 +331,7 @@ Transitive *qm_list_time(void *ctx, PageLayout *layout, Object *parent, MenuLayo
  * qm_list_car_name.) */
 // FUNC 0x0012D328 qm_pt
 Transitive *qm_pt(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                  int p8, int pC, int p10, int p14)
+                  intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MenuTexture *texture = layout->getTexture(item);
     ShortMenuText *text = new ShortMenuText(item, texture);     /* Item(item, texture) */ /* implicit: Object::operator delete (if the constructor throws) */
@@ -351,7 +351,7 @@ Transitive *qm_pt(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem 
 /* "qm_laps": ShortMenuArgs::laps, "%d Lap" or (2 and more) "%d Laps". */
 // FUNC 0x0012D450 qm_laps
 Transitive *qm_laps(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                    int p8, int pC, int p10, int p14)
+                    intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MenuTexture *texture = layout->getTexture(item);
     ShortMenuText *text = new ShortMenuText(item, texture);     /* Item(item, texture) */ /* implicit: Object::operator delete (if the constructor throws) */
@@ -378,7 +378,7 @@ Transitive *qm_laps(void *ctx, PageLayout *layout, Object *parent, MenuLayoutIte
  * the text from the uninitialised buffer. */
 // FUNC 0x0012D540 qm_license
 Transitive *qm_license(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                       int p8, int pC, int p10, int p14)
+                       intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     char label[0x80];                       /* sp+0x00 */
     int kind;                               /* sp+0x80 the race kind (RACE_KIND_LICENSE_B ..) */
@@ -419,7 +419,7 @@ Transitive *qm_license(void *ctx, PageLayout *layout, Object *parent, MenuLayout
  * "No." N "race"). */
 // FUNC 0x0012D720 qm_session_num
 Transitive *qm_session_num(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                           int p8, int pC, int p10, int p14)
+                           intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MenuTexture *texture = layout->getTexture(item);
     ShortMenuText *text = new ShortMenuText(item, texture);     /* Item(item, texture) */ /* implicit: Object::operator delete (if the constructor throws) */
@@ -437,7 +437,7 @@ Transitive *qm_session_num(void *ctx, PageLayout *layout, Object *parent, MenuLa
  * cannot be read (then NULL). */
 // FUNC 0x0012D7F0 kjm_test_image
 Transitive *kjm_test_image(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                           int p8, int pC, int p10, int p14)
+                           intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     /* PC (ROADMAP 18): as big as the file (0x4000 bytes at least) */
     u32 size = 0x4000;
@@ -487,7 +487,7 @@ static inline void set_action(ExecuteFuncData *e, const char *name,
 }
 
 static inline void set_hook(MenuHook *e, const char *name, MenuHookFn *create,
-                            int p8, int pC, int p10, int p14)
+                            intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     e->name   = name;
     e->create = create;

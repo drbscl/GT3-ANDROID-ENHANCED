@@ -54,7 +54,7 @@ using gt2k_menu::Transitive;
  * delete on the landing pad). */
 // FUNC 0x0010FF90 arcade_create_mpeg
 Transitive *arcade_create_mpeg(void *ctx, PageLayout *layout, Object *parent, MenuLayoutItem *item,
-                               int p8, int pC, int p10, int p14)
+                               intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     return new MpegImage(item, layout); /* implicit: Object::operator delete (if the constructor throws) */
 }
@@ -63,7 +63,7 @@ Transitive *arcade_create_mpeg(void *ctx, PageLayout *layout, Object *parent, Me
  * course movie of "ar/select_course"; the inline setMpegCourse, T010). */
 // FUNC 0x00110008 arcade_create_mpeg_course
 Transitive *arcade_create_mpeg_course(void *ctx, PageLayout *layout, Object *parent,
-                                      MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                      MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     ArcadeControl *control = static_cast<ArcadeControl *>(ctx);
     MpegImage *movie =
@@ -76,7 +76,7 @@ Transitive *arcade_create_mpeg_course(void *ctx, PageLayout *layout, Object *par
  * "ar/select_class"; the inline setMpegClass). */
 // FUNC 0x00110030 arcade_create_mpeg_class
 Transitive *arcade_create_mpeg_class(void *ctx, PageLayout *layout, Object *parent,
-                                     MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                     MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     ArcadeControl *control = static_cast<ArcadeControl *>(ctx);
     MpegImage *movie =
@@ -97,7 +97,7 @@ int arcade_my_name_index(void *ctx)
  * (Object::operator new(0xD8); operator delete on the landing pad). */
 // FUNC 0x00110078 arcade_create_my_name
 Transitive *arcade_create_my_name(void *ctx, PageLayout *layout, Object *parent,
-                                  MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                  MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     CallbackItem *names = new CallbackItem(8, arcade_my_name_index, ctx); /* implicit: Object::operator delete (if the constructor throws) */
     names->setItem(layout->findHiddenItem("namea"), layout, 0);
@@ -128,7 +128,7 @@ int arcade_countdown_index(void *ctx)
  * (Object::operator new(0xD8); operator delete on the landing pad). */
 // FUNC 0x00110258 arcade_create_countdown
 Transitive *arcade_create_countdown(void *ctx, PageLayout *layout, Object *parent,
-                                    MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                    MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     CallbackItem *digits = new CallbackItem(11, arcade_countdown_index, ctx); /* implicit: Object::operator delete (if the constructor throws) */
     digits->setItem(layout->findHiddenItem("count_0"), layout, 0);
@@ -149,7 +149,7 @@ Transitive *arcade_create_countdown(void *ctx, PageLayout *layout, Object *paren
  * new(0x128); operator delete on the landing pad). */
 // FUNC 0x00110470 arcade_create_connect_status
 Transitive *arcade_create_connect_status(void *ctx, PageLayout *layout, Object *parent,
-                                         MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                         MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     return new ConnectStatus(item, layout); /* implicit: Object::operator delete (if the constructor throws) */
 }
@@ -193,7 +193,7 @@ static const OperatorCode g_0030D3C0[9] = {     /* 0x0030D3C0 */
  * texture is looked up before the allocation. */
 // FUNC 0x001104E8 arcade_create_diagonal_in
 Transitive *arcade_create_diagonal_in(void *ctx, PageLayout *layout, Object *parent,
-                                      MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                      MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MenuTexture *texture = layout->getTexture(item);
     Item *wipe = new Item(item, texture); /* implicit: Object::operator delete (if the constructor throws) */
@@ -204,7 +204,7 @@ Transitive *arcade_create_diagonal_in(void *ctx, PageLayout *layout, Object *par
 /* "diagonal_out": the same with the opposite wipe g_0030D210. */
 // FUNC 0x00110588 arcade_create_diagonal_out
 Transitive *arcade_create_diagonal_out(void *ctx, PageLayout *layout, Object *parent,
-                                       MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                       MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MenuTexture *texture = layout->getTexture(item);
     Item *wipe = new Item(item, texture);   /* Object::operator new(0x100), operator delete */ /* implicit: Object::operator delete (if the constructor throws) */
@@ -218,7 +218,7 @@ Transitive *arcade_create_diagonal_out(void *ctx, PageLayout *layout, Object *pa
  * delete on the landing pad); else nothing. */
 // FUNC 0x00110628 arcade_create_end_button
 Transitive *arcade_create_end_button(void *ctx, PageLayout *layout, Object *parent,
-                                     MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                     MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     int open = 0;
     if (getGameStatus()->getEventResults()->beginnerLeagueWon() != 0 ||
@@ -248,7 +248,7 @@ Transitive *arcade_create_end_button(void *ctx, PageLayout *layout, Object *pare
  * new(0x100), operator delete on the landing pad). */
 // FUNC 0x00110730 arcade_create_end_message
 Transitive *arcade_create_end_message(void *ctx, PageLayout *layout, Object *parent,
-                                      MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                      MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     int open = 0;
     if (getGameStatus()->getEventResults()->beginnerLeagueWon() != 0 ||
@@ -269,7 +269,7 @@ Transitive *arcade_create_end_message(void *ctx, PageLayout *layout, Object *par
  * new(0x100), operator delete on the landing pad. */
 // FUNC 0x00110820 arcade_create_course_logo
 Transitive *arcade_create_course_logo(void *ctx, PageLayout *layout, Object *parent,
-                                      MenuLayoutItem *item, int course, int pC, int p10, int p14)
+                                      MenuLayoutItem *item, intptr_t course, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     char picture[64];
     const char *name = product_config()->courseName(course, ARCADE_COURSE_LIST);
@@ -286,7 +286,7 @@ Transitive *arcade_create_course_logo(void *ctx, PageLayout *layout, Object *par
  * (Object::operator new(0x100), operator delete on the landing pad). */
 // FUNC 0x00110910 arcade_create_course_name
 Transitive *arcade_create_course_name(void *ctx, PageLayout *layout, Object *parent,
-                                      MenuLayoutItem *item, int course, int pC, int p10, int p14)
+                                      MenuLayoutItem *item, intptr_t course, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     char picture[64];
     const char *name = product_config()->courseName(course, ARCADE_COURSE_LIST);
@@ -308,7 +308,7 @@ Transitive *arcade_create_course_name(void *ctx, PageLayout *layout, Object *par
 // FUNC 0x00110A00 arcade_create_clear_mark
 Transitive *arcade_create_clear_mark(void *ctx, PageLayout *layout, Object *parent,
                                      MenuLayoutItem *item, int course, int difficulty,
-                                     int p10, int p14)
+                                     intptr_t p10, intptr_t p14)
 {
     const char *picture = NULL;
     int cleared = 0;
@@ -355,7 +355,7 @@ Transitive *arcade_create_clear_mark(void *ctx, PageLayout *layout, Object *pare
 // FUNC 0x00110BB8 arcade_create_prize_item
 Transitive *arcade_create_prize_item(void *ctx, PageLayout *layout, Object *parent,
                                      MenuLayoutItem *item, int course, int end, int difficulty,
-                                     int p14)
+                                     intptr_t p14)
 {
     const char *picture = NULL;
     ArcadeRecords *records = getGameStatus()->getArcadeRecords();
@@ -434,7 +434,7 @@ MenuHook g_00292A18[234];                   /* 0x00292A18 */
 /* One table entry: the inline constructor of the original's MenuHook (see
  * T030_static_init). */
 static inline void set_entry(MenuHook *e, const char *name, MenuHookFn *create,
-                             int p8, int pC, int p10, int p14)
+                             intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     e->name   = name;
     e->create = create;

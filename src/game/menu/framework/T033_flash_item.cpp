@@ -42,7 +42,7 @@ void FlashItem::virtual_2()
 gt2k_menu::Transitive *create_flash_item(void *ctx, gt2k_menu::PageLayout *layout,
                                          gt2k_menu::Object *parent,
                                          gt2k_menu::MenuLayoutItem *item,
-                                         int p8, int pC, int p10, int p14)
+                                         intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     return new gt2k_menu::FlashItem(item, layout); /* implicit: Object::operator delete (if the constructor throws) */
 }

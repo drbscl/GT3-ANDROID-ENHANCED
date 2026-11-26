@@ -1190,7 +1190,7 @@ struct IconSysBuffer {
             *p++ = 0;
     }
     ~IconSysBuffer() {}
-    MemorycardIconSys *get() { return (MemorycardIconSys *)(((int)buf + 0x3F) & ~0x3F); }
+    MemorycardIconSys *get() { return reinterpret_cast<MemorycardIconSys *>((reinterpret_cast<uintptr_t>(buf) + 63) & ~uintptr_t(63)); }
     u8 buf[0x440];
 };
 

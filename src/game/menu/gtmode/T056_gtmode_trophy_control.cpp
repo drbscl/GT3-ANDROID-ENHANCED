@@ -88,7 +88,7 @@ static MenuHook g_0049BCE8[5];              /* 0x0049BCE8 */
  * which follows the switch. */
 // FUNC 0x00137840 create_rank_disp
 Transitive *create_rank_disp(void *ctx, PageLayout *layout, Object *parent,
-                             MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                             MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MiniPrizeControlBase *screen = (MiniPrizeControlBase *)ctx;
     char text[0x40];                        /* sp+0x00 */
@@ -122,7 +122,7 @@ Transitive *create_rank_disp(void *ctx, PageLayout *layout, Object *parent,
  * mini prize screen. */
 // FUNC 0x00137988 create_get_cr_mini
 Transitive *create_get_cr_mini(void *ctx, PageLayout *layout, Object *parent,
-                               MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                               MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     MiniPrizeControlBase *screen = (MiniPrizeControlBase *)ctx;
     char num[0x40];                         /* sp+0x00 */
@@ -141,7 +141,7 @@ Transitive *create_get_cr_mini(void *ctx, PageLayout *layout, Object *parent,
  * a member of the derived screen, see T059's PrizeControlBase). */
 // FUNC 0x00137A50 create_get_cr_prize
 Transitive *create_get_cr_prize(void *ctx, PageLayout *layout, Object *parent,
-                                MenuLayoutItem *item, int p8, int pC, int p10, int p14)
+                                MenuLayoutItem *item, intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     TrophyGetControl *screen = (TrophyGetControl *)ctx;
     char num[0x40];                         /* sp+0x00 */
@@ -405,7 +405,7 @@ void T056_static_init(void)
     HOOK("count",          create_count_T056,          0, 0, 0, 0);
     HOOK("count_shadow",   create_count_shadow_T056,   0, 0, 0, 0);
     HOOK("get_money_disp", create_get_money_disp_T056, 0, 0, 0, 0);
-    HOOK("rank_disp",      create_rank_disp,           (int)&g_003515F0, (int)&g_003515F0, 0, 0);  /* gp-0x6400: 1.25 */
+    HOOK("rank_disp",      create_rank_disp,           (intptr_t)&g_003515F0, (intptr_t)&g_003515F0, 0, 0);  /* gp-0x6400: 1.25 */
     HOOK("render_model",   create_trophy_gtmode,       0, 0, 0, 0);
 }
 PC_STATIC_INIT(T056_static_init, 0x00138790);

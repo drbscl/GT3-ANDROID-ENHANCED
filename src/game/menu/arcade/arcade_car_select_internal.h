@@ -160,9 +160,7 @@ enum {
 };
 
 /* One instruction: code, arg, the operands f10..f20, result (1 ends the
- * frame); arg2 and the unknown bytes are 0 in every T023 script.  An opCall
- * function goes in as (int)fn: the union's first member is the int, and
- * both compilers fold the address into a static initializer. */
+ * frame); arg2 and the unknown bytes are 0 in every T023 script. */
 #define U004_OP(code, arg, f10, f14, f18, f1C, f20, result) \
     { (code), (arg), 0, { 0, 0, 0, 0 }, (f10), (f14), (f18), (f1C), (f20), \
       { 0, 0, 0, 0, 0, 0, 0, 0 }, (result) }

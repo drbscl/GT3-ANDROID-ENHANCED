@@ -102,7 +102,7 @@ enum { TROPHY_ITEM_WAITING = 0, TROPHY_ITEM_FADING_IN = 1, TROPHY_ITEM_SHOWN = 2
 /* One table entry: the inline constructor of the original's MenuHook (u006's
  * form, see the static initialisers). */
 static inline void set_entry(gt2k_menu::MenuHook *e, const char *name, gt2k_menu::MenuHookFn *create,
-                             int p8, int pC, int p10, int p14)
+                             intptr_t p8, intptr_t pC, intptr_t p10, intptr_t p14)
 {
     e->name   = name;
     e->create = create;

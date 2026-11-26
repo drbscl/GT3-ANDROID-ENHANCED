@@ -503,17 +503,25 @@ void specPanelShowWheelBase(TransitiveEX *panel)
     specPanelAddText(panel, buf);
 }
 
+template <void (*Show)(TransitiveEX *)>
+static OperatorCode specPanelCall()
+{
+    OperatorCode op = U004_OP(OPC_CALL, 0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0);
+    op.func = [](Transitive *panel) { Show(static_cast<TransitiveEX *>(panel)); };
+    return op;
+}
+
 /* The spec panel, forever: 1 s, length, 1 s, height, 1 s, width, 1 s,
  * wheel base, 0.5 s, again. */
 const OperatorCode g_0030AA58[] = {         /* 0x0030AA58 */
     U004_OP(OPC_WAIT,    0,                           1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1),
-    U004_OP(OPC_CALL,    (int)specPanelShowLength,    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0),
+    specPanelCall<specPanelShowLength>(),
     U004_OP(OPC_WAIT,    0,                           1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1),
-    U004_OP(OPC_CALL,    (int)specPanelShowHeight,    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0),
+    specPanelCall<specPanelShowHeight>(),
     U004_OP(OPC_WAIT,    0,                           1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1),
-    U004_OP(OPC_CALL,    (int)specPanelShowWidth,     0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0),
+    specPanelCall<specPanelShowWidth>(),
     U004_OP(OPC_WAIT,    0,                           1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1),
-    U004_OP(OPC_CALL,    (int)specPanelShowWheelBase, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0),
+    specPanelCall<specPanelShowWheelBase>(),
     U004_OP(OPC_WAIT,    0,                           0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 1),
     U004_OP(OPC_RESTART, 0,                           0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0)
 };
