@@ -44,7 +44,10 @@ private:
     bool define_target(const pglr::CmdTarget &target);
     static bool prepare(Frame &frame);
     bool draw(const pglr::CmdPrim &prim);
-    bool draw(uint32_t bits, const pgl::prim::GsVertex *vertices, int count);
+    bool draw(uint32_t bits, const pgl::prim::GsVertex *vertices, int count,
+              const pglr::CmdStrip *strip = nullptr, const pglr::CmdTri16 *tri16 = nullptr);
+    bool draw_strip(const pglr::CmdStrip &strip);
+    bool draw_tri16(const pglr::CmdTri16 &tri16);
     bool gif(const pglr::CmdGif &cmd);
     bool gif_write(unsigned reg, uint64_t value);
     bool gif_packed(unsigned reg, const uint8_t *word);
@@ -73,6 +76,7 @@ private:
     gstex::ClutBuffer clut_;
     GlesTextureStaging staging_;
     GlesSprites sprites_;
+    std::vector<GlesSprites::Vertex> projected_;
     uint64_t uploadGeneration_ = 1;
     uint64_t paletteGeneration_ = 1;
 };

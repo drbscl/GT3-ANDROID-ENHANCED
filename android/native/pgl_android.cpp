@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -265,6 +266,32 @@ void pglr_prim(uint32_t prim, const pgl::prim::GsVertex *vertices, int count, ui
     std::memcpy(c + 1, vertices, sizeof(*vertices) * count);
 }
 void pglr_gif(const void *data, uint32_t qwc, uint32_t flags) { add(CMD_GIF, CmdGif{data, qwc, flags}); }
+
+void pglr_strip(const PglrVu1 *vu, uint32_t prim, const float *xyz, const float *st, const uint32_t *rgba,
+                uint32_t constRgba, int n, const uint8_t *lengths, int nStrips, uint32_t flags)
+{
+    if (!vu || !xyz || n < 3)
+        return;
+    auto *strip = new (recording->add(CMD_STRIP, sizeof(CmdStrip))) CmdStrip;
+    strip->vu = *vu;
+    strip->prim = prim;
+    strip->xyz = xyz;
+    strip->st = st;
+    strip->rgba = rgba;
+    strip->constRgba = constRgba;
+    strip->n = n;
+    strip->flags = flags;
+    strip->nStrips = lengths ? std::clamp(nStrips, 0, 64) : 0;
+    if (strip->nStrips)
+        std::memcpy(strip->lengths, lengths, strip->nStrips);
+}
+
+void pglr_tri16(const PglrVu1 *vu, uint32_t prim, const int16_t *xyzw, const int16_t *st,
+                const uint32_t *rgba, int nTris, uint32_t flags)
+{
+    if (vu && xyzw && nTris > 0)
+        add(CMD_TRI16, CmdTri16{*vu, prim, xyzw, st, rgba, nTris, flags});
+}
 
 void pglr_upload(uint32_t dbp, uint32_t dbw, uint32_t dpsm, int dx, int dy, int w, int h,
                  const void *data, int immediate)

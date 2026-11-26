@@ -76,6 +76,8 @@ bool GlesSpriteExecutor::command(pglr::CmdType type, const void *payload)
     }
     case pglr::CMD_UPLOAD: return upload(*static_cast<const pglr::CmdUpload *>(payload));
     case pglr::CMD_PRIM: return draw(*static_cast<const pglr::CmdPrim *>(payload));
+    case pglr::CMD_STRIP: return draw_strip(*static_cast<const pglr::CmdStrip *>(payload));
+    case pglr::CMD_TRI16: return draw_tri16(*static_cast<const pglr::CmdTri16 *>(payload));
     case pglr::CMD_GIF: return gif(*static_cast<const pglr::CmdGif *>(payload));
     default: return false;
     }
@@ -239,7 +241,7 @@ bool GlesSpriteExecutor::draw(const pglr::CmdPrim &cmd)
 {
     if (cmd.n == 0)
         return true;
-    if (cmd.n < 0 || (cmd.n & 1) || cmd.flags)
+    if (cmd.n < 0 || (cmd.n & 1) || (cmd.flags & ~uint32_t(PGLR_HALF_HEIGHT)))
         return false;
     const auto *vertices = reinterpret_cast<const prim::GsVertex *>(&cmd + 1);
     for (int i = 0; i < cmd.n; i += 2)
@@ -248,12 +250,34 @@ bool GlesSpriteExecutor::draw(const pglr::CmdPrim &cmd)
     return draw(cmd.prim, vertices, cmd.n);
 }
 
-bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int count)
+bool GlesSpriteExecutor::draw_strip(const pglr::CmdStrip &strip)
+{
+    if (strip.flags & ~uint32_t(PGLR_HALF_HEIGHT))
+        return false;
+    if (strip.vu.prog == 0)
+        return true; // VU1 drawing is disabled by the original program selector.
+    if (!strip.xyz || strip.n < 3 || strip.nStrips < 0 || strip.nStrips > 64)
+        return false;
+    return draw(strip.prim, nullptr, strip.n, &strip);
+}
+
+bool GlesSpriteExecutor::draw_tri16(const pglr::CmdTri16 &tri16)
+{
+    if ((tri16.flags & ~uint32_t(PGLR_HALF_HEIGHT)) || !tri16.xyzw || tri16.nTris <= 0 ||
+        tri16.nTris > INT32_MAX / 4)
+        return false;
+    return draw(tri16.prim, nullptr, tri16.nTris * 3, nullptr, &tri16);
+}
+
+bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int count,
+                             const pglr::CmdStrip *strip, const pglr::CmdTri16 *tri16)
 {
     const auto &r = contexts_[(bits & prim::PRIM_CTXT) != 0];
     const auto state = gs::translate(r, bits);
     constexpr uint16_t manualBlendFlags = gs::INEXACT_BLEND_FORM | gs::INEXACT_BLEND_FIX | gs::INEXACT_BLEND_AD;
-    if (state.prim.type != gs::PrimType::Sprite || state.date || state.fog || state.scanmask ||
+    const bool projected = strip || tri16;
+    const auto expected = strip ? gs::PrimType::TriStrip : tri16 ? gs::PrimType::Triangle : gs::PrimType::Sprite;
+    if (state.prim.type != expected || state.date || state.fog || state.scanmask ||
         (state.inexact & ~manualBlendFlags))
         return false;
     const auto reg = gs::decodeFrame(r.reg[gs::REG_FRAME]);
@@ -278,10 +302,11 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
 
     GlesSprites::Texture input{};
     const GlesSprites::Texture *sampling = nullptr;
+    float texW = 1, texH = 1;
     if (state.prim.tme) {
         const auto format = gstex::Tex0::decode(r.reg[gs::REG_TEX0]);
         const auto filter = gstex::Tex1::decode(r.reg[gs::REG_TEX1]);
-        if (!state.prim.fst || filter.mxl || filter.mmin > 1 || filter.mmin != filter.mmag)
+        if ((state.prim.fst == projected) || filter.mxl || filter.mmin > 1 || filter.mmin != filter.mmag)
             return false;
         const GLuint id = texture(format, r.gen[gs::GEN_TEXA]);
         if (!id)
@@ -289,6 +314,8 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
         input = {id, gstex::Clamp::decode(r.reg[gs::REG_CLAMP]), format.tfx, format.tcc != 0,
                  (bits & prim::PRIM_FULL_COLOR) != 0, filter.mmag != 0};
         sampling = &input;
+        texW = format.width();
+        texH = format.height();
     }
     if (!prepare(frame))
         return false;
@@ -313,12 +340,111 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
     }
     const GlesSprites::View view{state.offset.ofx, state.offset.ofy, float(frame.width), float(frame.height),
                                  frame.target.width(), frame.target.height(), state.zpsm};
-    const auto drawPass = [&](const gs::Pass &pass, const prim::GsVertex *pairs, GLsizei count,
-                              const GlesSprites::Blend *blend = nullptr) {
+    const auto passState = [&](const gs::Pass &pass) {
         glDepthMask(pass.depthWrite);
         glColorMask((pass.writeMask & gs::WRITE_R) != 0, (pass.writeMask & gs::WRITE_G) != 0,
                     (pass.writeMask & gs::WRITE_B) != 0, (pass.writeMask & gs::WRITE_A) != 0);
-        const GlesSprites::Alpha alpha{pass.gate, state.alphaFunc, state.aref, state.fba};
+        return GlesSprites::Alpha{pass.gate, state.alphaFunc, state.aref, state.fba};
+    };
+    if (projected && state.passCount) {
+        const auto &vu = strip ? strip->vu : tri16->vu;
+        if (!vu.prog)
+            return true;
+        const uint32_t program = vu.prog >= 0x33e ? vu.prog - 0x33e : vu.prog - 0x320;
+        if (program != 0 && program != 0xa && program != 0x14)
+            return false;
+        projected_.resize(count);
+        const float sx = 2.0f * vu.viewScale[0] / view.gsWidth;
+        const float sy = -2.0f * vu.viewScale[1] / view.gsHeight;
+        const float cx = 2.0f * (vu.viewCenter[0] - view.offsetX * (1.0f / 16) + 0.5f * view.gsWidth / view.pixelWidth) /
+                         view.gsWidth - 1.0f;
+        const float cy = 1.0f - 2.0f * (vu.viewCenter[1] - view.offsetY * (1.0f / 16) +
+                                       0.4375f * view.gsHeight / view.pixelHeight) / view.gsHeight;
+        const float sz = 2.0f * prim::depthOf(1, view.zPsm);
+        for (int i = 0; i < count; ++i) {
+            const float x = strip ? strip->xyz[3 * i] : tri16->xyzw[4 * i];
+            const float y = strip ? strip->xyz[3 * i + 1] : tri16->xyzw[4 * i + 1];
+            const float z = strip ? strip->xyz[3 * i + 2] : tri16->xyzw[4 * i + 2];
+            float clip[4];
+            for (unsigned j = 0; j < 4; ++j)
+                clip[j] = x * vu.m[j] + y * vu.m[j + 4] + z * vu.m[j + 8] + vu.m[j + 12];
+            const float w = clip[3];
+            auto &v = projected_[i];
+            v.xyzw[0] = clip[0] * sx + w * cx;
+            v.xyzw[1] = clip[1] * sy + w * cy;
+            v.xyzw[2] = (clip[2] * vu.viewScale[2] + w * vu.viewCenter[2]) * sz - w;
+            v.xyzw[3] = w;
+            if (strip) {
+                v.st[0] = strip->st ? strip->st[2 * i] * texW : 0;
+                v.st[1] = strip->st ? strip->st[2 * i + 1] * texH : 0;
+                v.rgba = strip->rgba ? strip->rgba[i] : strip->constRgba;
+            } else {
+                v.st[0] = tri16->st ? tri16->st[2 * i] * (texW * (1.0f / 4096.0f)) : 0;
+                v.st[1] = tri16->st ? tri16->st[2 * i + 1] * (texH * (1.0f / 4096.0f)) : 0;
+                v.rgba = tri16->rgba ? tri16->rgba[i] : 0x80808080;
+            }
+        }
+        sprites_.load_triangles(projected_.data(), count);
+        if (program) {
+            glEnable(GL_CULL_FACE);
+            const bool mirror = (vu.viewScale[0] < 0) != (vu.viewScale[1] > 0);
+            glCullFace((program == 0xa) != mirror ? GL_BACK : GL_FRONT);
+            glFrontFace(GL_CCW);
+        }
+        const auto equation = gs::decodeAlpha(r.reg[gs::REG_ALPHA]);
+        const int height = frame.target.height();
+        const int glBottom = height - bottom, glTop = height - top;
+        const GLenum mode = strip ? GL_TRIANGLE_STRIP : GL_TRIANGLES;
+        const auto render = [&](int first, int n, const GlesSprites::Blend *b) {
+            for (unsigned p = 0; p < state.passCount; ++p)
+                sprites_.draw_triangles(mode, first, n, state.prim.iip, sampling, passState(state.pass[p]), b);
+        };
+        const int groups = strip && strip->nStrips ? strip->nStrips : 1;
+        for (int g = 0, first = 0; g < groups && first < count; ++g) {
+            const int n = strip && strip->nStrips ? std::min<int>(strip->lengths[g], count - first) : count;
+            if (!manualBlend && state.passCount == 1) {
+                if (n >= 3)
+                    render(first, n, nullptr);
+            } else {
+                for (int i = 0; i + 2 < n; i += strip ? 1 : 3) {
+                    if (program && strip)
+                        glFrontFace(i & 1 ? GL_CW : GL_CCW);
+                    if (!manualBlend) {
+                        render(first + i, 3, nullptr);
+                        continue;
+                    }
+                    float x0 = right, x1 = left, y0 = glTop, y1 = glBottom;
+                    for (int j = 0; j != 3; ++j) {
+                        const auto &v = projected_[first + i + j];
+                        if (!(v.xyzw[3] > 0) || !std::isfinite(v.xyzw[0]) || !std::isfinite(v.xyzw[1])) {
+                            x0 = left; x1 = right; y0 = glBottom; y1 = glTop;
+                            break;
+                        }
+                        const float x = (v.xyzw[0] / v.xyzw[3] + 1) * (0.5f * frame.target.width());
+                        const float y = (v.xyzw[1] / v.xyzw[3] + 1) * (0.5f * height);
+                        x0 = std::min(x0, x); x1 = std::max(x1, x);
+                        y0 = std::min(y0, y); y1 = std::max(y1, y);
+                    }
+                    const int l = static_cast<int>(std::floor(std::max<float>(left, x0)));
+                    const int r = static_cast<int>(std::ceil(std::min<float>(right, x1)));
+                    const int b = static_cast<int>(std::floor(std::max<float>(glBottom, y0)));
+                    const int t = static_cast<int>(std::ceil(std::min<float>(glTop, y1)));
+                    if (r <= l || t <= b)
+                        continue;
+                    sprites_.capture(l, b, r - l, t - b);
+                    const GlesSprites::Blend blend{equation, l, b, reg.psm == gs::PSMCT24};
+                    render(first + i, 3, &blend);
+                }
+            }
+            first += n;
+        }
+        return true;
+    }
+    if (projected)
+        return true;
+    const auto drawPass = [&](const gs::Pass &pass, const prim::GsVertex *pairs, GLsizei count,
+                              const GlesSprites::Blend *blend = nullptr) {
+        const auto alpha = passState(pass);
         sprites_.draw(pairs, count, view, sampling, &alpha, blend);
     };
     if (manualBlend && state.passCount) {

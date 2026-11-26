@@ -16,18 +16,30 @@ layout(location = 2) in vec4 lastRGBA;
 layout(location = 3) in uvec2 firstUV;
 layout(location = 4) in uvec2 lastUV;
 layout(location = 5) in uint lastZ;
+layout(location = 6) in vec4 clipPosition;
+layout(location = 7) in vec2 clipST;
+layout(location = 8) in vec4 clipColor;
+uniform bool projected;
 uniform vec4 gsTransform;
 uniform vec2 gsPixelCenter;
 uniform vec2 gsDepth;
-flat out vec4 color;
+out vec4 color;
+flat out vec4 flatColor;
 out vec2 texel;
 void main() {
+    if (projected) {
+        gl_Position = clipPosition;
+        texel = clipST;
+        color = clipColor * clipPosition.w;
+        flatColor = clipColor;
+        return;
+    }
     uvec2 xy = uvec2((gl_VertexID & 1) == 0 ? firstXY.x : lastXY.x,
                      (gl_VertexID & 2) == 0 ? firstXY.y : lastXY.y);
     vec2 windowPx = (vec2(xy) - gsTransform.xy) * (1.0 / 16.0) + gsPixelCenter;
     float z = min(float(lastZ) * gsDepth.x, gsDepth.y);
     gl_Position = vec4(windowPx * gsTransform.zw + vec2(-1.0, 1.0), 2.0 * z - 1.0, 1.0);
-    color = lastRGBA;
+    color = flatColor = lastRGBA;
     uvec2 uv = uvec2((gl_VertexID & 1) == 0 ? firstUV.x : lastUV.x,
                      (gl_VertexID & 2) == 0 ? firstUV.y : lastUV.y);
     vec2 delta = vec2(lastXY) - vec2(firstXY);
@@ -41,7 +53,9 @@ void main() {
 constexpr const char *kFragment = R"(#version 300 es
 precision highp float;
 precision highp int;
-flat in vec4 color;
+in vec4 color;
+flat in vec4 flatColor;
+uniform bool gouraud;
 in vec2 texel;
 uniform highp sampler2D tex;
 uniform ivec4 tfx; // function, use alpha, full vertex colour, linear
@@ -91,7 +105,7 @@ ivec3 selectColor(int mode, ivec3 src, ivec3 dst) {
 }
 
 void main() {
-    vec4 c = floor(color * 255.0 + 0.5);
+    vec4 c = floor((gouraud ? color * gl_FragCoord.w : flatColor) * 255.0 + 0.5);
     if (tfx.x >= 0) {
         vec4 t = floor(sampleGS() * 255.0 + 0.5);
         vec3 rgb = tfx.x == 1 ? t.rgb : tfx.z != 0 ? floor(t.rgb * c.rgb / 255.0 + 0.5)
@@ -147,6 +161,8 @@ GlesSprites::~GlesSprites()
 {
     glDeleteBuffers(1, &buffer_);
     glDeleteVertexArrays(1, &vao_);
+    if (triangleVao_)
+        glDeleteVertexArrays(1, &triangleVao_);
     if (destination_)
         glDeleteTextures(1, &destination_);
     if (program_)
@@ -210,13 +226,22 @@ bool GlesSprites::init()
         glEnableVertexAttribArray(i);
         glVertexAttribDivisor(i, 1);
     }
+    glGenVertexArrays(1, &triangleVao_);
+    glBindVertexArray(triangleVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, buffer_);
+    glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<const void *>(offsetof(Vertex, xyzw)));
+    glVertexAttribPointer(7, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<const void *>(offsetof(Vertex, st)));
+    glVertexAttribPointer(8, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Vertex), reinterpret_cast<const void *>(offsetof(Vertex, rgba)));
+    for (GLuint i = 6; i <= 8; ++i)
+        glEnableVertexAttribArray(i);
     GLenum error = glGetError();
     if (error != GL_NO_ERROR) {
         pclog::write("GLES sprites: vertex stream setup failed (0x%04X)", error);
         glDeleteBuffers(1, &buffer_);
         glDeleteVertexArrays(1, &vao_);
+        glDeleteVertexArrays(1, &triangleVao_);
         glDeleteProgram(program);
-        buffer_ = vao_ = 0;
+        buffer_ = vao_ = triangleVao_ = 0;
         return false;
     }
     transform_ = glGetUniformLocation(program, "gsTransform");
@@ -229,6 +254,8 @@ bool GlesSprites::init()
     blendEquation_ = glGetUniformLocation(program, "blendEquation");
     blendFactor_ = glGetUniformLocation(program, "blendFactor");
     destinationOrigin_ = glGetUniformLocation(program, "destinationOrigin");
+    projected_ = glGetUniformLocation(program, "projected");
+    gouraud_ = glGetUniformLocation(program, "gouraud");
     glUseProgram(program);
     glUniform1i(glGetUniformLocation(program, "destination"), 1);
     program_ = program;
@@ -267,6 +294,34 @@ void GlesSprites::draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, co
     glUniform2f(pixelCenter_, 0.5f * view.gsWidth / view.pixelWidth,
                 (0.5f - 1.0f / 16.0f) * view.gsHeight / view.pixelHeight);
     glUniform2f(depthScale_, pgl::prim::depthOf(1, view.zPsm), pgl::prim::depthOf(UINT32_MAX, view.zPsm));
+    glUniform1i(projected_, false);
+    glUniform1i(gouraud_, false);
+    fragment_state(texture, alpha, blend);
+    glBindVertexArray(vao_);
+    glBindBuffer(GL_ARRAY_BUFFER, buffer_);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(spriteCount) * 2 * sizeof(*pairs), pairs, GL_STREAM_DRAW);
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, spriteCount);
+}
+
+void GlesSprites::load_triangles(const Vertex *vertices, GLsizei count)
+{
+    glBindBuffer(GL_ARRAY_BUFFER, buffer_);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(count) * sizeof(*vertices), vertices, GL_STREAM_DRAW);
+}
+
+void GlesSprites::draw_triangles(GLenum mode, GLint first, GLsizei count, bool gouraud, const Texture *texture,
+                                 const Alpha &alpha, const Blend *blend)
+{
+    glUseProgram(program_);
+    glUniform1i(projected_, true);
+    glUniform1i(gouraud_, gouraud);
+    fragment_state(texture, &alpha, blend);
+    glBindVertexArray(triangleVao_);
+    glDrawArrays(mode, first, count);
+}
+
+void GlesSprites::fragment_state(const Texture *texture, const Alpha *alpha, const Blend *blend)
+{
     if (alpha)
         glUniform4i(alphaTest_, static_cast<int>(alpha->gate), static_cast<int>(alpha->compare),
                     alpha->reference, alpha->forceHighBit);
@@ -290,8 +345,4 @@ void GlesSprites::draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, co
     } else {
         glUniform4i(textureMode_, -1, 0, 0, 0);
     }
-    glBindVertexArray(vao_);
-    glBindBuffer(GL_ARRAY_BUFFER, buffer_);
-    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(spriteCount) * 2 * sizeof(*pairs), pairs, GL_STREAM_DRAW);
-    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, spriteCount);
 }
