@@ -26,17 +26,21 @@ bool GlesRenderTarget::resize(GLsizei width, GLsizei height)
     GLuint framebuffer = 0, color = 0, depth = 0;
     glGenFramebuffers(1, &framebuffer);
     glGenTextures(1, &color);
-    glGenRenderbuffers(1, &depth);
-    if (framebuffer && color && depth) {
+    if (depthStencil_)
+        glGenRenderbuffers(1, &depth);
+    if (framebuffer && color && (!depthStencil_ || depth)) {
         glBindTexture(GL_TEXTURE_2D, color);
         glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glBindRenderbuffer(GL_RENDERBUFFER, depth);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
+        if (depth) {
+            glBindRenderbuffer(GL_RENDERBUFFER, depth);
+            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
+        }
         glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color, 0);
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depth);
+        if (depth)
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depth);
         const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
         const GLenum error = glGetError();
         if (status == GL_FRAMEBUFFER_COMPLETE && error == GL_NO_ERROR) {

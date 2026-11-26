@@ -290,6 +290,17 @@ void pglr_sync()
 void pglr_set_picture_aspect(float aspect) { pictureAspect = std::isfinite(aspect) ? aspect : 0; }
 void pglr_set_menu_aspect(float aspect) { menuAspect = std::isfinite(aspect) ? aspect : 0; }
 
+void pglr_set_design_scale(float kx, float ky)
+{
+    add(CMD_DESIGN, CmdDesign{std::isfinite(kx) && kx > 0.0f ? kx : 1.0f,
+                              std::isfinite(ky) && ky > 0.0f ? ky : 1.0f});
+}
+
+void pglr_half_blend(int begin, uint32_t block, uint32_t fbw, uint32_t psm, int w, int h)
+{
+    add(CMD_HALF_BLEND, CmdHalfBlend{begin, block, fbw, psm, w, h});
+}
+
 void pglr_display(uint32_t block, uint32_t psm, uint32_t, int x, int y, int w, int h)
 {
     display = {block, psm, x, y, w, h};

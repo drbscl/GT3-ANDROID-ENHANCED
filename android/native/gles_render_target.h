@@ -2,11 +2,11 @@
 
 #include <GLES3/gl3.h>
 
-// A native RGBA8 render target with a matching depth/stencil attachment.
+// A native RGBA8 render target, optionally with a depth/stencil attachment.
 // All methods, including destruction, run with the owning context current.
 class GlesRenderTarget {
 public:
-    GlesRenderTarget() = default;
+    explicit GlesRenderTarget(bool depthStencil = true) : depthStencil_(depthStencil) {}
     ~GlesRenderTarget();
     GlesRenderTarget(const GlesRenderTarget &) = delete;
     GlesRenderTarget &operator=(const GlesRenderTarget &) = delete;
@@ -28,6 +28,7 @@ public:
 
 private:
     void release();
+    bool depthStencil_;
     GLuint framebuffer_ = 0, color_ = 0, depth_ = 0;
     GLsizei width_ = 0, height_ = 0;
 };

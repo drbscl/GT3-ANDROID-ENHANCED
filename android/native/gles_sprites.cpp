@@ -22,6 +22,7 @@ layout(location = 8) in vec4 clipColor;
 uniform bool projected;
 uniform vec4 gsTransform;
 uniform vec2 gsPixelCenter;
+uniform vec2 gsDesignScale;
 uniform vec2 gsDepth;
 out vec4 color;
 flat out vec4 flatColor;
@@ -46,7 +47,7 @@ void main() {
     vec2 duv = vec2(lastUV) - vec2(firstUV);
     vec2 slope = vec2(delta.x != 0.0 ? duv.x / delta.x : 0.0,
                       delta.y != 0.0 ? duv.y / delta.y : 0.0);
-    texel = vec2(uv) * (1.0 / 16.0) + slope * (gsPixelCenter - 0.5);
+    texel = vec2(uv) * (1.0 / 16.0) + slope * (gsPixelCenter - 0.5 * gsDesignScale);
 }
 )";
 
@@ -246,6 +247,7 @@ bool GlesSprites::init()
     }
     transform_ = glGetUniformLocation(program, "gsTransform");
     pixelCenter_ = glGetUniformLocation(program, "gsPixelCenter");
+    designScale_ = glGetUniformLocation(program, "gsDesignScale");
     textureMode_ = glGetUniformLocation(program, "tfx");
     clampU_ = glGetUniformLocation(program, "wrapU");
     clampV_ = glGetUniformLocation(program, "wrapV");
@@ -293,6 +295,7 @@ void GlesSprites::draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, co
     // their leading edge and end before the next sprite's first sample.
     glUniform2f(pixelCenter_, 0.5f * view.gsWidth / view.pixelWidth,
                 (0.5f - 1.0f / 16.0f) * view.gsHeight / view.pixelHeight);
+    glUniform2f(designScale_, view.designX, view.designY);
     glUniform2f(depthScale_, pgl::prim::depthOf(1, view.zPsm), pgl::prim::depthOf(UINT32_MAX, view.zPsm));
     glUniform1i(projected_, false);
     glUniform1i(gouraud_, false);

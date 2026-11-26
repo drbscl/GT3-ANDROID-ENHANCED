@@ -51,6 +51,8 @@ bool blend(const gs::Blend &b)
 
 bool GlesSpriteExecutor::submit(const pglr::CmdList &list, const Sublists *sublists)
 {
+    designX_ = designY_ = 1.0f;
+    halfBlock_.reset();
     return sprites_.init() && execute(list, sublists, 0) && glGetError() == GL_NO_ERROR;
 }
 
@@ -93,6 +95,13 @@ bool GlesSpriteExecutor::command(pglr::CmdType type, const void *payload)
     case pglr::CMD_TRI16: return draw_tri16(*static_cast<const pglr::CmdTri16 *>(payload));
     case pglr::CMD_GIF: return gif(*static_cast<const pglr::CmdGif *>(payload));
     case pglr::CMD_READBACK: return readback(*static_cast<const pglr::CmdReadback *>(payload));
+    case pglr::CMD_HALF_BLEND: return half_blend(*static_cast<const pglr::CmdHalfBlend *>(payload));
+    case pglr::CMD_DESIGN: {
+        const auto &design = *static_cast<const pglr::CmdDesign *>(payload);
+        designX_ = design.kx;
+        designY_ = design.ky;
+        return true;
+    }
     default: return false;
     }
 }
@@ -100,6 +109,8 @@ bool GlesSpriteExecutor::command(pglr::CmdType type, const void *payload)
 bool GlesSpriteExecutor::define_target(const pglr::CmdTarget &cmd)
 {
     if (cmd.w < 0) {
+        if (halfBlock_ == cmd.base)
+            halfBlock_.reset();
         targets_.erase(cmd.base);
         return true;
     }
@@ -149,6 +160,58 @@ bool GlesSpriteExecutor::prepare(Frame &frame)
     glClearDepthf(0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     frame.needsClear = false;
+    return true;
+}
+
+bool GlesSpriteExecutor::half_blend(const pglr::CmdHalfBlend &cmd)
+{
+    if (cmd.begin) {
+        halfBlock_.reset();
+        const auto it = targets_.find(cmd.base);
+        if (it == targets_.end())
+            return false;
+        auto &frame = it->second;
+        if (!frame.declared || frame.psm != cmd.psm || frame.width != cmd.w || frame.height != cmd.h || !prepare(frame))
+            return false;
+        const int w = frame.target.width(), h = frame.target.height();
+        if (!halfSnapshot_.resize(w, h))
+            return false;
+        const GlesRenderTarget::Rect rect{0, 0, w, h};
+        glDisable(GL_SCISSOR_TEST);
+        frame.target.blit(halfSnapshot_.framebuffer(), rect, rect, GL_NEAREST);
+        halfBlock_ = cmd.base;
+        return true;
+    }
+    if (!halfBlock_)
+        return true;
+    const auto it = targets_.find(*halfBlock_);
+    halfBlock_.reset();
+    if (it == targets_.end())
+        return true;
+    auto &frame = it->second;
+    const int w = frame.target.width(), h = frame.target.height();
+    if (frame.needsClear || w != halfSnapshot_.width() || h != halfSnapshot_.height())
+        return true;
+
+    // Average the old and new RGB. Alpha and depth belong to the new draw.
+    frame.target.bind();
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_CULL_FACE);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+    glEnable(GL_BLEND);
+    glBlendColor(0, 0, 0, 0.5f);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+    const GlesSprites::Vertex triangle[]{
+        {{-1, -1, 0, 1}, {0, 0}, 0xffffffffu},
+        {{ 3, -1, 0, 1}, {2.0f * w, 0}, 0xffffffffu},
+        {{-1,  3, 0, 1}, {0, 2.0f * h}, 0xffffffffu},
+    };
+    const GlesSprites::Texture colors{halfSnapshot_.colorTexture(), {1, 1}, 1, true, false, false};
+    sprites_.load_triangles(triangle, 3);
+    sprites_.draw_triangles(GL_TRIANGLES, 0, 3, false, &colors, {}, nullptr);
     return true;
 }
 
@@ -424,7 +487,7 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
         glDisable(GL_DEPTH_TEST);
     }
     const GlesSprites::View view{state.offset.ofx, state.offset.ofy, float(frame.width), float(frame.height),
-                                 frame.target.width(), frame.target.height(), state.zpsm};
+                                 frame.target.width(), frame.target.height(), state.zpsm, designX_, designY_};
     const auto passState = [&](const gs::Pass &pass) {
         glDepthMask(pass.depthWrite);
         glColorMask((pass.writeMask & gs::WRITE_R) != 0, (pass.writeMask & gs::WRITE_G) != 0,

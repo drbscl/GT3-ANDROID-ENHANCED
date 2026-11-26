@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -48,6 +49,7 @@ private:
     bool command(pglr::CmdType type, const void *payload);
     bool define_target(const pglr::CmdTarget &target);
     bool readback(const pglr::CmdReadback &read);
+    bool half_blend(const pglr::CmdHalfBlend &cmd);
     static bool prepare(Frame &frame);
     bool draw(const pglr::CmdPrim &prim);
     bool draw(uint32_t bits, const pgl::prim::GsVertex *vertices, int count,
@@ -88,8 +90,11 @@ private:
     gstex::ClutBuffer clut_;
     GlesTextureStaging staging_;
     GlesSprites sprites_;
-    GlesRenderTarget readbackTarget_;
+    GlesRenderTarget readbackTarget_{false};
+    GlesRenderTarget halfSnapshot_{false};
+    std::optional<uint32_t> halfBlock_;
     std::vector<GlesSprites::Vertex> projected_;
+    float designX_ = 1.0f, designY_ = 1.0f;
     uint64_t uploadGeneration_ = 1;
     uint64_t paletteGeneration_ = 1;
 };
