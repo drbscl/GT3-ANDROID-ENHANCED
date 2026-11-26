@@ -1,6 +1,7 @@
 package org.gt3enhanced.android;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -23,17 +24,26 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
 public final class LauncherActivity extends Activity {
     private static final int PICK_ISO = 1;
     private static final String ISO_URI = "iso_uri";
+    private static final String GAME_LANGUAGE = "game_language";
+    private static final int AUTO_LANGUAGE = -1;
+    // Indices are the shared language.h country ids.
+    private static final int[] LANGUAGE_LABELS = {
+            R.string.language_ja, R.string.language_us, R.string.language_uk, R.string.language_fr,
+            R.string.language_de, R.string.language_it, R.string.language_es
+    };
     // Native mounts are process-wide. Serialize probes across Activity recreation.
     private static final Executor DISC_IO = Executors.newSingleThreadExecutor();
     private static final int MUTED = 0xffc5cbd7;
@@ -42,10 +52,14 @@ public final class LauncherActivity extends Activity {
         System.loadLibrary("gt3_android_launcher");
     }
 
-    private static native int indexDisc(int fd) throws IOException;
+    private static native int[] indexDisc(int fd) throws IOException;
+    private static native void setGameLanguage(int language);
 
     private SharedPreferences preferences;
     private Button choose;
+    private Button languageButton;
+    private int availableLanguages;
+    private int discLanguage;
     private TextView discName;
     private TextView status;
     private Uri pending;
@@ -54,6 +68,7 @@ public final class LauncherActivity extends Activity {
     public void onCreate(Bundle state) {
         super.onCreate(state);
         preferences = getSharedPreferences("launcher", MODE_PRIVATE);
+        setGameLanguage(preferences.getInt(GAME_LANGUAGE, AUTO_LANGUAGE));
         setContentView(createLauncher());
         String saved = state == null ? null : state.getString(ISO_URI);
         if (saved == null) {
@@ -139,21 +154,86 @@ public final class LauncherActivity extends Activity {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setPadding(0, dp(8), 0, dp(8));
         card.addView(status);
-        choose = new Button(this);
-        choose.setText(R.string.choose_iso);
-        choose.setTextColor(Color.WHITE);
-        choose.setMinHeight(dp(56));
-        choose.setFocusable(true);
-        choose.setBackgroundTintList(new ColorStateList(new int[][] {
-                {-android.R.attr.state_enabled}, {android.R.attr.state_focused}, {}
-        }, new int[] {0xff4b5262, 0xffb8263d, 0xff565f74}));
+        choose = launcherButton(R.string.choose_iso);
         choose.setOnClickListener(v -> pickIso());
         card.addView(choose, new LinearLayout.LayoutParams(-1, -2));
+        languageButton = launcherButton(R.string.game_language);
+        languageButton.setEnabled(false);
+        languageButton.setOnClickListener(v -> pickLanguage());
+        card.addView(languageButton, new LinearLayout.LayoutParams(-1, -2));
 
         TextView availability = text(R.string.runtime_unavailable, 15, MUTED, false);
         availability.setPadding(0, dp(compact ? 6 : 12), 0, 0);
         content.addView(availability);
         return root;
+    }
+
+    private Button launcherButton(int label) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setTextColor(Color.WHITE);
+        button.setMinHeight(dp(56));
+        button.setFocusable(true);
+        button.setBackgroundTintList(new ColorStateList(new int[][] {
+                {-android.R.attr.state_enabled}, {android.R.attr.state_focused}, {}
+        }, new int[] {0xff4b5262, 0xffb8263d, 0xff565f74}));
+        return button;
+    }
+
+    private int languageLabel(int language) {
+        return language >= 0 && language < LANGUAGE_LABELS.length
+                ? LANGUAGE_LABELS[language] : R.string.language_auto;
+    }
+
+    private void updateLanguageButton(int effective) {
+        languageButton.setText(getString(R.string.game_language_value, getString(languageLabel(effective))));
+    }
+
+    private void pickLanguage() {
+        ArrayList<Integer> ids = new ArrayList<>();
+        ArrayList<CharSequence> labels = new ArrayList<>();
+        ids.add(AUTO_LANGUAGE);
+        labels.add(getString(R.string.language_auto_value, getString(languageLabel(discLanguage))));
+        for (int i = 0; i < LANGUAGE_LABELS.length; ++i) {
+            if ((availableLanguages & (1 << i)) != 0) {
+                ids.add(i);
+                labels.add(getText(LANGUAGE_LABELS[i]));
+            }
+        }
+        int checked = Math.max(0, ids.indexOf(preferences.getInt(GAME_LANGUAGE, AUTO_LANGUAGE)));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.game_language)
+                .setSingleChoiceItems(labels.toArray(new CharSequence[0]), checked, (popup, which) -> {
+                    int language = ids.get(which);
+                    preferences.edit().putInt(GAME_LANGUAGE, language).apply();
+                    setGameLanguage(language);
+                    updateLanguageButton(language == AUTO_LANGUAGE ? discLanguage : language);
+                    popup.dismiss();
+                })
+                .create();
+        dialog.setOnKeyListener((popup, key, event) -> {
+            if (key != KeyEvent.KEYCODE_BUTTON_A) {
+                return false;
+            }
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                ListView list = dialog.getListView();
+                int pos = list.getSelectedItemPosition();
+                if (pos < 0) {
+                    pos = list.getCheckedItemPosition();
+                }
+                if (pos >= 0) {
+                    list.performItemClick(null, pos, list.getItemIdAtPosition(pos));
+                }
+            }
+            return true;
+        });
+        dialog.show();
+        ListView list = dialog.getListView();
+        list.post(() -> {
+            if (dialog.isShowing() && !list.isInTouchMode()) {
+                list.setSelection(checked);
+            }
+        });
     }
 
     private TextView text(int label, int sp, int color, boolean bold) {
@@ -204,30 +284,34 @@ public final class LauncherActivity extends Activity {
     private void checkDisc(Uri uri) {
         pending = uri;
         choose.setEnabled(false);
+        languageButton.setEnabled(false);
+        languageButton.setText(R.string.game_language);
         discName.setVisibility(View.GONE);
         status.setText(R.string.reading_iso);
         DISC_IO.execute(() -> {
             String name = null;
             String result;
-            boolean indexed = false;
+            int[] info = null;
             try {
                 name = displayName(uri);
                 try (ParcelFileDescriptor descriptor = getContentResolver().openFileDescriptor(uri, "r")) {
                     if (descriptor == null) {
                         throw new IOException(getString(R.string.document_unavailable));
                     }
-                    result = getString(R.string.disc_ready, indexDisc(descriptor.getFd()));
+                    info = indexDisc(descriptor.getFd());
+                    result = getString(R.string.disc_ready, info[0]);
                 }
-                indexed = true;
             } catch (IOException e) {
+                info = null;
                 result = getString(R.string.disc_error, e.getMessage());
             } catch (SecurityException | IllegalArgumentException e) {
+                info = null;
                 result = getString(R.string.document_unavailable);
             }
             String label = name;
             String message = result;
-            boolean success = indexed;
-            runOnUiThread(() -> finishDiscCheck(uri, label, message, success));
+            int[] disc = info;
+            runOnUiThread(() -> finishDiscCheck(uri, label, message, disc));
         });
     }
 
@@ -238,7 +322,7 @@ public final class LauncherActivity extends Activity {
         }
     }
 
-    private void finishDiscCheck(Uri uri, String name, String message, boolean success) {
+    private void finishDiscCheck(Uri uri, String name, String message, int[] disc) {
         if (isDestroyed()) {
             return;
         }
@@ -249,11 +333,15 @@ public final class LauncherActivity extends Activity {
         }
         status.setText(message);
         choose.setEnabled(true);
-        if (!choose.isInTouchMode()) {
+        if (getCurrentFocus() == null && !choose.isInTouchMode()) {
             choose.requestFocus();
         }
         String previous = preferences.getString(ISO_URI, null);
-        if (success) {
+        if (disc != null) {
+            availableLanguages = disc[1];
+            discLanguage = disc[2];
+            updateLanguageButton(disc[3]);
+            languageButton.setEnabled(true);
             preferences.edit().putString(ISO_URI, uri.toString()).apply();
             if (previous != null && !previous.equals(uri.toString())) {
                 releaseReadPermission(Uri.parse(previous));
@@ -273,11 +361,15 @@ public final class LauncherActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_A && choose.isEnabled()) {
-            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
-                choose.performClick();
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_A) {
+            View focused = getCurrentFocus();
+            View action = focused == languageButton ? languageButton : choose;
+            if (action.isEnabled()) {
+                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                    action.performClick();
+                }
+                return true;
             }
-            return true;
         }
         return super.dispatchKeyEvent(event);
     }

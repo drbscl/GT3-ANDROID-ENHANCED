@@ -45,7 +45,7 @@ if(ANDROID)
     )
     target_link_libraries(gt3_android_kernel PRIVATE log)
 
-    add_library(gt3_android_language STATIC ../../src/platform/language.cpp)
+    add_library(gt3_android_language STATIC ../../src/platform/language.cpp language_settings.cpp)
     target_link_libraries(gt3_android_language PUBLIC gt3_android_disc PRIVATE gt3_android_kernel)
 
     add_library(gt3_android_pad STATIC pad.cpp)

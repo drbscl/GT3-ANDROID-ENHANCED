@@ -2,7 +2,9 @@
 
 The Android project builds a launcher that opens a user-selected GT3 ISO with Android's system file picker and indexes `GT3.VOL` through the fork's existing native disc reader. The URI grant survives an app restart. Disc data is read in place; the app does not request broad storage access or extract the disc. The selected file must be readable by position, so use a local ISO if your document provider only streams files. A D-pad and the controller's south button can open the picker.
 
-This APK is a **disc launcher, not a playable build**. It does not launch the Windows executable or include a PS2 emulator. Game settings and the in-game controls are not exposed until a native game session can consume them.
+After indexing a disc, **Game language** offers the languages present in its menu assets. Automatic uses the disc's default. The launcher saves the choice and passes it to the shared runtime language resolver. On the ARM64 emulator, the PAL ISO defaulted to English (UK); French was selectable by touch and D-pad/A and survived an app restart.
+
+This APK is a **disc launcher, not a playable build**. It does not launch the Windows executable or include a PS2 emulator. In-game controls and the remaining runtime settings are not exposed.
 
 ## Build and install
 

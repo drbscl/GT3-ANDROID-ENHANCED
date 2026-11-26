@@ -3,11 +3,11 @@
 #include "platform/host_file.h"
 #include "platform/log.h"
 #include "launcher/disc_release.h"
+#include "platform/settings.h"
 #ifdef __ANDROID__
 #include "platform/disc_image.h"
 #else
 #include "platform/paths.h"
-#include "platform/settings.h"
 #endif
 
 #include "platform/ui_text.h"                  /* translation marker N_ */
@@ -118,6 +118,10 @@ const char *name(int lang)
 
 bool installed(int lang)
 {
+#ifdef __ANDROID__
+    // The launcher can replace its ISO in the same process.
+    return lang >= 0 && lang < kCount && present(std::string("menu/") + kCodes[lang] + "/gt_mode301.pmb");
+#else
     /* probed once (the settings menu asks every frame) */
     static std::once_flag once;
     static bool has[kCount];
@@ -126,6 +130,7 @@ bool installed(int lang)
             has[i] = present(std::string("menu/") + kCodes[i] + "/gt_mode301.pmb");
     });
     return lang >= 0 && lang < kCount && has[lang];
+#endif
 }
 
 int disc_language()
@@ -140,11 +145,9 @@ int disc_language()
 
 int chosen()
 {
-#ifndef __ANDROID__
     const int s = settings::language();
     if (s != settings::kLanguageAuto && installed(s))
         return s;
-#endif
     return disc_language();
 }
 

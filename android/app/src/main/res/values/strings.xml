@@ -10,5 +10,16 @@
     <string name="disc_error">Could not read the disc: %1$s</string>
     <string name="document_unavailable">The file is unavailable. Choose it again from local storage.</string>
     <string name="picker_unavailable">No Android file picker is available.</string>
+    <string name="game_language">Game language</string>
+    <string name="game_language_value">Game language: %1$s</string>
+    <string name="language_auto">Automatic</string>
+    <string name="language_auto_value">Automatic (%1$s)</string>
+    <string name="language_ja">Japanese</string>
+    <string name="language_us">English (US)</string>
+    <string name="language_uk">English (UK)</string>
+    <string name="language_fr">French</string>
+    <string name="language_de">German</string>
+    <string name="language_it">Italian</string>
+    <string name="language_es">Spanish</string>
     <string name="runtime_unavailable">Game playback is not available in this build.</string>
 </resources>
