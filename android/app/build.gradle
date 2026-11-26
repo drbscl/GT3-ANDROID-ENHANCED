@@ -3,6 +3,8 @@ plugins {
 }
 
 def packageGame = providers.gradleProperty('gt3PackageGame').map { it.toBoolean() }.orElse(true).get()
+def splitAbis = providers.gradleProperty('gt3SplitApks').map { it.toBoolean() }.orElse(false).get()
+def gameAbis = ['arm64-v8a', 'armeabi-v7a']
 
 android {
     namespace 'org.gt3enhanced.android'
@@ -16,12 +18,21 @@ android {
         versionCode 1
         versionName '0.1'
         buildConfigField 'boolean', 'PACKAGE_GAME', packageGame.toString()
-        ndk {
-            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        if (!splitAbis) {
+            ndk { abiFilters.addAll(gameAbis) }
         }
         externalNativeBuild.cmake {
             arguments '-DANDROID_STL=c++_static'
             arguments "-DGT3_ANDROID_PACKAGE_GAME=${packageGame ? 'ON' : 'OFF'}"
+        }
+    }
+
+    if (splitAbis) {
+        splits.abi {
+            enable true
+            reset()
+            include(*gameAbis)
+            universalApk false
         }
     }
 

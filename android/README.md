@@ -21,6 +21,8 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 
 The debug APK includes the native launcher and game libraries for `arm64-v8a` and `armeabi-v7a`. No ISO or extracted game files are included.
 
+To produce separate installable APKs instead, run `gradle -p android -Pgt3SplitApks=true :app:assembleDebug`. The files in `android/app/build/outputs/apk/debug/` are `app-arm64-v8a-debug.apk` and `app-armeabi-v7a-debug.apk`.
+
 ## Upstream integration and runtime work
 
 Keep the Windows entry point, launcher, renderer and build tree in place. Android owns its UI, JNI and platform implementations here; both platforms compile the same game, engine and disc-format sources where portable. Merge upstream source changes into their existing paths rather than keeping an Android copy of `src/game` or `src/engine`. The descriptor branch in `src/launcher/iso9660.*` and `src/platform/disc_image.*` is the shared storage interface; the Windows path and CHD reader remain the desktop route.
