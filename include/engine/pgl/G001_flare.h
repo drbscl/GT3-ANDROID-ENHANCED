@@ -1338,10 +1338,12 @@ void gfx_set_menu_aspect(float aspect);
  * to their shape, the alignment kept (font_apply_align measures the
  * squeezed text); (1, 1) none.  pgl_font.cpp. */
 void font_set_squeeze(f32 kx, f32 ky);
+#ifdef _WIN32
 /* PC (no original, ROADMAP 36): the palette ("#n") of the face font_set
  * selected, for its vector glyphs (engine/pgl/native/pgl_vfont.h; T498
  * Font::begin).  pgl_font.cpp. */
 void font_set_palette(int palette);
+#endif
 /* PC (no original): the 2D drawn next was designed for the 4:3 screen and
  * squeezed by (kx, ky) into the GS frame (pc_hud_begin): the renderer keeps
  * its textures' texel centres in design pixels, and gfx_offset_xy's steps

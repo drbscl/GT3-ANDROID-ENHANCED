@@ -16,7 +16,9 @@
  * passes ints and pointers in 4 bytes and floats as doubles, so the slot
  * walk is replaced, conversion by conversion (docs/runtime.md). */
 #include "engine/pgl/pgl_port.h"
+#ifdef _WIN32
 #include "engine/pgl/native/pgl_vfont.h"        /* PC: vector fonts (ROADMAP 36) */
+#endif
 #include "engine/pgl/native/pgl_state_prim.h"   /* PC: fullColor: text in pgl_color's colour whole */
 
 /* EE COP1 max.s */
@@ -455,6 +457,7 @@ KanjiFontFile *kanjifile_relocate(KanjiFontFile *f)
     return f;
 }
 
+#ifdef _WIN32
 /* PC (ROADMAP 36, vector fonts: engine/pgl/native/pgl_vfont.h): the face's
  * vector side (font_set; NULL: none), the TEX0 the open text packet's
  * context 1 holds (font_begin, font_use_tex0: a vector glyph's page, or the
@@ -466,6 +469,7 @@ KanjiFontFile *kanjifile_relocate(KanjiFontFile *f)
 static void *s_pcVf;
 static u64 s_pcTex0;
 static u32 s_pcLastId;
+#endif
 
 // FUNC 0x00249DB8 font_set
 void font_set(const PglFont *font, const GsTexRegs *tex)
@@ -478,9 +482,12 @@ void font_set(const PglFont *font, const GsTexRegs *tex)
         st->fontTex1 = tex->tex1;
     }
     st->lastChar = -1;
+#ifdef _WIN32
     s_pcVf = font != NULL ? pgl_vfont_face(font) : NULL;   /* PC */
+#endif
 }
 
+#ifdef _WIN32
 /* PC (no original; G001_flare.h): Font::begin's palette ("#n") for the
  * vector glyphs. */
 void font_set_palette(int palette)
@@ -488,6 +495,7 @@ void font_set_palette(int palette)
     if (s_pcVf != NULL)
         pgl_vfont_palette(s_pcVf, palette);
 }
+#endif
 
 // FUNC 0x00249DE8 font_set_kanji
 void font_set_kanji(const KanjiFont *kf, const void *clut, s32 vram)
@@ -727,9 +735,12 @@ void font_begin(void)
     st->open = 1;
     st->run = NULL;
     st->kinit = 0;
+#ifdef _WIN32
     s_pcTex0 = st->fontTex0;                /* PC */
+#endif
 }
 
+#ifdef _WIN32
 /* PC (ROADMAP 36, no original): the open text packet's TEX0_1 made tex0 -
  * the sprite run closed (as a change of PRIM or colour closes it), an A+D
  * write.  The vector glyphs' pages and the face's own texture (the glyphs
@@ -854,6 +865,7 @@ static void font_measure_vglyph(GsLibState *st, const PglVGlyph *g, f32 xScale)
     st->lastChar = FONT_PC_LAST_VECTOR;
     s_pcLastId = g->id;
 }
+#endif
 
 // FUNC 0x0024A5F8 font_end
 /* Closes the text packet; ALPHA..TEX0 of both contexts dirty (the packet
@@ -903,6 +915,7 @@ int font_put_kanji(int code)
     const u8 *glyph;
     u64 *p, *q;
 
+#ifdef _WIN32
     /* PC (ROADMAP 36): the kanji font's (or the face's vector font's) glyph,
      * drawn as the face's other vector glyphs (context 1, its pages) */
     if (s_pcVf != NULL) {
@@ -917,6 +930,7 @@ int font_put_kanji(int code)
             return 0;
         }
     }
+#endif
     st->lastChar = -1;
     if (kf == NULL)
         return -1;
@@ -1055,6 +1069,7 @@ int font_putc(int c)
         st->lastChar = -1;
         break;
     default:
+#ifdef _WIN32
         /* PC (ROADMAP 36): the face's vector font's glyph, when it has one */
         if (s_pcVf != NULL && c >= 0x20) {
             PglVGlyph vg;
@@ -1064,6 +1079,7 @@ int font_putc(int c)
                 break;
             }
         }
+#endif
         if (c < font->first || font->last < c) {
             st->lastChar = -1;
             return 0;
@@ -1101,8 +1117,10 @@ int font_putc(int c)
         xy0.s.y = (s16)(s32)y0;
         xy1.s.x = (s16)(s32)x1;
         xy1.s.y = (s16)(s32)y1;
+#ifdef _WIN32
         if (s_pcVf != NULL)
             font_use_tex0(st, st->fontTex0);    /* PC: the face's own texture (after vector glyphs) */
+#endif
         if (st->lastPrim != prim || pgl::prim::fullColor(*ctx) != st->lastColor) {
             run = st->run;
             p = st->pktEnd;
@@ -1310,7 +1328,9 @@ f32 font_text_width(const u8 *s)
     s32 lastChar;
     f32 width;
     int c;
+#ifdef _WIN32
     const u32 pcLastId = s_pcLastId;        /* PC: (restored with lastChar) */
+#endif
 
     startX = st->startX;
     startY = st->startY;
@@ -1338,7 +1358,9 @@ f32 font_text_width(const u8 *s)
     st->curY = curY;
     st->maxX = maxX;
     st->lastChar = lastChar;
+#ifdef _WIN32
     s_pcLastId = pcLastId;
+#endif
     return width;
 }
 
@@ -1398,6 +1420,7 @@ int font_measure_kanji(int code)
     GsLibState *st = &g_002F72C0;
     const PglFont *font = st->font;
 
+#ifdef _WIN32
     /* PC (ROADMAP 36): a vector glyph's advance (font_put_kanji's) */
     if (s_pcVf != NULL) {
         PglVGlyph vg;
@@ -1407,6 +1430,7 @@ int font_measure_kanji(int code)
             return 0;
         }
     }
+#endif
     (void)code;
     st->lastChar = -1;
     if (st->kfont == NULL)
@@ -1452,6 +1476,7 @@ int font_measure_char(int c)
         st->lastChar = -1;
         break;
     default:
+#ifdef _WIN32
         /* PC (ROADMAP 36): the face's vector font's glyph, when it has one */
         if (s_pcVf != NULL && c >= 0x20) {
             PglVGlyph vg;
@@ -1461,6 +1486,7 @@ int font_measure_char(int c)
                 break;
             }
         }
+#endif
         if (c < font->first || font->last < c) {
             st->lastChar = -1;
             return 0;

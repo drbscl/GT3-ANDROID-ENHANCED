@@ -16,7 +16,9 @@
 #include "engine/pdistd/T532_heap.h"                     /* free */
 #include "game/data/car_database_internal.h"                               /* hash_string, FONT_PARAM_* */
 #include "engine/text/T496_font.h"
+#ifdef _WIN32
 #include "engine/pgl/native/pgl_vfont.h"            /* PC: vector fonts (ROADMAP 36) */
+#endif
 #include "engine/text/bitmap_font_file.h"
 #include "engine/text/kanji_file.h"
 
@@ -107,7 +109,9 @@ int Font::loadFile(const char *path)
     file = fontset_relocate(file);
 #endif
     files[slot] = file;
+#ifdef _WIN32
     pgl_vfont_set_loaded(path, file);       /* PC: the faces' vector fonts, if any */
+#endif
     for (i = 0; i < file->count; i++) {
         PglFont *font = file->fonts[i];
 
@@ -138,7 +142,9 @@ void Font::releaseFile(int slot)
                 if (found == font)
                     dict.remove(found->name);
             }
+#ifdef _WIN32
             pgl_vfont_set_released(file);   /* PC */
+#endif
 #if UINTPTR_MAX > UINT32_MAX
             bitmap_font_release(file, [](void *p) { free(p); });
 #else
@@ -178,7 +184,9 @@ int Font::loadKanjiFont(const char *path)
     kanjiFile = file;
     kanjiFont = file->fonts[0];
     kanjiCluts = file->cluts;
+#ifdef _WIN32
     pgl_vfont_kanji_loaded(path);           /* PC: its vector font, if any */
+#endif
     return 0;
 }
 
@@ -190,7 +198,9 @@ void Font::releaseKanjiFont(int unused)
     kanjiFile = 0;
     kanjiFont = 0;
     kanjiCluts = 0;
+#ifdef _WIN32
     pgl_vfont_kanji_loaded(NULL);           /* PC */
+#endif
 }
 
 /* The default face = the face `name'; 0, or -1 if there is none (the

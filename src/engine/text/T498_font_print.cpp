@@ -24,8 +24,15 @@ void Font::begin()
     if (face == 0 || active != 0)
         return;
     g_002F4250.loadTex1(face->tex);
-    font_set(face, &face->tex->tex[palette]);
+#if UINTPTR_MAX > UINT32_MAX
+    const int bitmapPalette = palette >= 0 && palette < face->tex->nTex ? palette : 0;
+#else
+    const int bitmapPalette = palette;
+#endif
+    font_set(face, &face->tex->tex[bitmapPalette]);
+#ifdef _WIN32
     font_set_palette(palette);              /* PC: the vector glyphs' (ROADMAP 36) */
+#endif
     const u32 *clut = kanjiCluts;
     if (clut) {
 #if UINTPTR_MAX > UINT32_MAX
