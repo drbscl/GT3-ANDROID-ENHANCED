@@ -47,6 +47,10 @@ if(ANDROID)
     add_library(gt3_android_language STATIC ../../src/platform/language.cpp)
     target_link_libraries(gt3_android_language PUBLIC gt3_android_disc PRIVATE gt3_android_kernel)
 
+    add_library(gt3_android_pad STATIC pad.cpp)
+    target_compile_features(gt3_android_pad PRIVATE cxx_std_17)
+    target_include_directories(gt3_android_pad PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ../../src PRIVATE ../../include)
+
     add_library(gt3_android_gpu STATIC
         egl_context.cpp
         gles_render_target.cpp
