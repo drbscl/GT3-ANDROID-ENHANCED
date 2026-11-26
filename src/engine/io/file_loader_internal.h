@@ -185,16 +185,6 @@ extern FileQueueEntry *volatile g_00352F9C;     /* gp-0x4A54 the queue */
 bool  host_file_exists(const char *path);       /* 0x00242000 (no callers) */
 
 /* ======================================================================== */
-/* T506: image packs                                                        */
-/* ======================================================================== */
-void  image_pack_free(ImagePack *pack);                     /* 0x002420A0 */
-Tex1Image *image_pack_nth(ImagePack *pack, int index);      /* 0x002420C0 */
-void  image_pack_entry_relocate(ImagePackEntry *entry, ImagePack *pack); /* 0x002420F0 */
-void  image_pack_relocate(ImagePack *pack);                 /* 0x00242128 */
-ImagePackEntry *image_pack_bsearch(ImagePackEntry *entries, int count,
-                                   const char *name);       /* 0x00242200 */
-
-/* ======================================================================== */
 /* T507: the background loader object                                       */
 /* ======================================================================== */
 /* AsyncLoader::state */

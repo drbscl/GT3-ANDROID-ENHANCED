@@ -164,6 +164,7 @@ if(ANDROID)
 
     add_library(gt3_android_menu_assets STATIC
         ../../src/game/common/T494_text_utils.cpp
+        ../../src/engine/io/T506_image_pack.cpp
         ../../src/game/menu/framework/T204_menu_heap.cpp
         ../../src/game/menu/framework/T213_menu_item.cpp
         ../../src/game/menu/framework/T225_menu_item_array.cpp

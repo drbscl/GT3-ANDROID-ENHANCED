@@ -209,13 +209,12 @@ static void race_display_log_new_images(void)
 }
 
 // FUNC 0x001918A0 RaceDisplay::releaseResources
-//   The pack was loaded whole (image_pack_load: malloc), so free() releases
-//   it.
+//   Release the pack and any backing storage it owns.
 void RaceDisplay::releaseResources()
 {
     g_002F1968.releaseFile(g_00351FA8);
     g_00351FA8 = -1;
-    free(g_00351FA4);
+    image_pack_free(g_00351FA4);
     g_00351FA4 = NULL;
 }
 

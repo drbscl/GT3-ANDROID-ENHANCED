@@ -28,10 +28,14 @@ struct ImagePack {
     u8             unk_00[8];                   /* 0x00 */
     int            count;                       /* 0x08 entries */
     u8            *images;                      /* 0x0C in the file: the offset of the first image */
+#if UINTPTR_MAX > UINT32_MAX
+    void           *backing;                   /* retail pixels and palettes borrowed by native Tex1 records */
+#endif
     ImagePackEntry entries[1];                  /* 0x10 [count], sorted by name */
 };
 
 ImagePack *image_pack_load(const char *path);   /* 0x00242058 */
+void image_pack_free(ImagePack *pack);        /* 0x002420A0 */
 /* The image named name, else the one named "00no_texture", else NULL. */
 Tex1Image *image_pack_find(ImagePack *pack, const char *name);  /* 0x00242198 */
 
