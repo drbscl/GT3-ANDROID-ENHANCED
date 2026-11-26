@@ -34,6 +34,7 @@ if(ANDROID)
         ../../src/platform/scheduler.cpp
         ../../src/platform/ee_kernel.cpp
         ../../src/platform/frame_step.cpp
+        ../../src/platform/pc_libc.cpp
         ../../src/platform/pc_time.cpp
         log.cpp
     )
@@ -197,6 +198,18 @@ if(ANDROID)
     target_compile_definitions(gt3_android_movie PRIVATE GT3_PC=1)
     target_compile_options(gt3_android_movie PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
     target_link_libraries(gt3_android_movie PRIVATE gt3_android_media gt3_android_volume gt3_android_kernel)
+
+    add_library(gt3_android_iop_boot STATIC
+        ../../src/game/app/T008_build_switches.cpp
+        ../../src/game/app/T009_race_iop_load_modules.cpp
+        ../../src/engine/input/usb_pc.cpp
+        ../../src/engine/pdi/pdi1394_rpc.cpp
+        ../../src/engine/pdi/T524_iop_load_module_base.cpp
+    )
+    target_compile_definitions(gt3_android_iop_boot PRIVATE GT3_PC=1)
+    target_compile_options(gt3_android_iop_boot PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
+    target_link_libraries(gt3_android_iop_boot PRIVATE
+        gt3_android_volume gt3_android_iop_sound gt3_android_movie gt3_android_format gt3_android_kernel)
 
     option(GT3_ANDROID_TEST_KERNEL "Build the existing EE scheduler test for adb shell" OFF)
     if(GT3_ANDROID_TEST_KERNEL)
