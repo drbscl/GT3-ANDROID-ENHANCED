@@ -1,0 +1,8 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Geometric wide capitals, in the style of the original Enhanced wordmark. -->
+    <path android:strokeColor="#FFDA72" android:strokeWidth="1.05"
+        android:strokeLineJoin="round"
+        android:pathData="M33,69.5 H28 V74.5 H33 M28,72 H32 M34.8,74.5 V69.5 L40,74.5 V69.5 M41.9,69.5 V74.5 M41.9,72 H47.1 M47.1,69.5 V74.5 M49,74.5 V69.5 H54.2 V74.5 M49,72 H54.2 M56.1,74.5 V69.5 L61.3,74.5 V69.5 M68.4,69.5 H63.2 V74.5 H68.4 M75.5,69.5 H70.3 V74.5 H75.5 M70.3,72 H74.5 M77.4,69.5 H81.3 L82.8,71 V73 L81.3,74.5 H77.4 Z" />
+</vector>

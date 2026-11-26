@@ -21,6 +21,8 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 
 The debug APK includes the native launcher and game libraries for `arm64-v8a` and `armeabi-v7a`. No ISO or extracted game files are included.
 
+Both debug and release APKs use the original [`gt3pc.ico`](../gt3pc.ico) artwork with an Android **Enhanced** wordmark. Android 8.0 and later apply the launcher’s adaptive icon mask; Android 7 uses the square fallback.
+
 To produce separate installable APKs instead, run `gradle -p android -Pgt3SplitApks=true :app:assembleDebug`. The files in `android/app/build/outputs/apk/debug/` are `app-arm64-v8a-debug.apk` and `app-armeabi-v7a-debug.apk`.
 
 ### Build all APKs
