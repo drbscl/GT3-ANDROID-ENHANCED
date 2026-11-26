@@ -27,6 +27,7 @@
 // DATA_START 0x003520E8
 #define GAME_T160_INLINE_DRAW_SCALE         /* RaceRoundMeterBase::draw_scale, inline in T160 only */
 #include "types.h"
+#include <stdint.h>
 #include <new>                              /* "bad_alloc" (retail's first .rodata string) */
 /* The race display's header first (it includes T160's after the parts):
  * retail's T160 type names are the display header's in its order
@@ -296,8 +297,10 @@ RaceRoundMeter::RaceRoundMeter()
     /* implicit: RaceRoundMeterBase (base constructor), ~RaceRoundMeterBase (exception cleanup) */
     dialPacket = NULL;
     dialIndex = -1;
-    dialBuf[0] = (void *)(((int)dialData + 0xF) & ~0xF);
-    dialBuf[1] = (void *)(((int)(dialData + 0x1800) + 0xF) & ~0xF);
+    const uintptr_t pad = -reinterpret_cast<uintptr_t>(dialData) & 0xF;
+    u8 *aligned = dialData + pad;
+    dialBuf[0] = aligned;
+    dialBuf[1] = aligned + 0x1800;
     setCenter(0.5f, 0.5f);
     setRadius(150.0f, 1.0f);
     scale = 1.0f;
@@ -336,14 +339,14 @@ void RaceRoundMeter::updateScale()
 //   address bits, hence the rounding down here), then the rest one by one.
 void T160_fill_words(u32 *dst, int count, u32 value)
 {
-    int lead = ((int)dst >> 2) & 3;
+    int lead = (reinterpret_cast<uintptr_t>(dst) >> 2) & 3;
 
     while (lead > 0) {
         *dst++ = value;
         lead--;
     }
     while (count >= 4) {
-        u32 *q = (u32 *)((u32)dst & ~0xF);
+        u32 *q = reinterpret_cast<u32 *>(reinterpret_cast<uintptr_t>(dst) & ~uintptr_t(0xF));
         q[0] = value;
         q[1] = value;
         q[2] = value;

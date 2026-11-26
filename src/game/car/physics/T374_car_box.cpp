@@ -7,6 +7,8 @@
  * blocks, ref/data/u087/pending.md). */
 // DATA_START 0x0033DE68
 #include <new>
+#include <stddef.h>
+#include <string.h>
 #define GAME_T153_EMITS_TYPEINFO           /* UnitArena<64>'s type name */
 #include "game/race/core/T153_race_course.h"
 #include "game/car/physics/T374_car_box.h"
@@ -473,27 +475,35 @@ void car_box_impact_feedback(CarBox *b, RaceCarState *car)
     }
 }
 
+/* The fields before and after the wall pointer have the same representation
+ * as the serialized corner. Copy their bytes, including unused field values,
+ * without copying the native pointer or its padding. */
+static constexpr size_t savedWallOffset = offsetof(BoxVertexSave, wallIndex);
+static constexpr size_t savedTailOffset = offsetof(BoxVertexSave, wallDir);
+static constexpr size_t nativeTailOffset = offsetof(BoxVertex, wallDir);
+static constexpr size_t tailSize = sizeof(BoxVertexSave) - savedTailOffset;
+static_assert(offsetof(BoxVertex, t) + sizeof(f32) == savedWallOffset, "BoxVertex prefix");
+static_assert(offsetof(BoxVertex, otherEdge) + sizeof(s32) - nativeTailOffset == tailSize,
+              "BoxVertex tail");
+
 /* Saves the 8 corners (the wall pointers as indices of the runway's wall
  * records, Runway +0x3C); returns the end of the record.  Caller:
  * DynamicsConductor::saveSector. */
 // FUNC 0x001FBA08 car_box_save
 void *car_box_save(CarBox *b, CarBoxSave *buf)
 {
-    /* The record written through a cursor past its two words (retail
-     * advances the buffer register itself: buf + 8, the end + 0x220 from
-     * there; with buf->v CSE keeps buf and returns buf + 0x228). */
-    int *p = (int *)buf;
-    int k;
-
-    p[1] = car_box_save_size(b);                    /* size */
-    WallSeg *walls = b->course->data->runway->walls;
-    p[0] = 0;                                       /* skip */
-    p += 2;
-    for (k = 0; k < 8; k++) {
-        ((BoxVertex *)p)[k] = b->v[k];
-        ((BoxVertex *)p)[k].wall = (WallSeg *)(((BoxVertex *)p)[k].wall - walls);
+    buf->skip = 0;
+    buf->size = car_box_save_size(b);
+    const WallSeg *walls = b->course->data->runway->walls;
+    for (int k = 0; k < 8; k++) {
+        const BoxVertex &corner = b->v[k];
+        BoxVertexSave &saved = buf->v[k];
+        memcpy(&saved, &corner, savedWallOffset);
+        saved.wallIndex = corner.wall != NULL ? static_cast<s32>(corner.wall - walls) : -1;
+        memcpy(reinterpret_cast<u8 *>(&saved) + savedTailOffset,
+               reinterpret_cast<const u8 *>(&corner) + nativeTailOffset, tailSize);
     }
-    return (BoxVertex *)p + 8;
+    return buf + 1;
 }
 
 /* Restores the corners saved by car_box_save, keeping the box's own shape
@@ -503,25 +513,23 @@ void *car_box_save(CarBox *b, CarBoxSave *buf)
 // FUNC 0x001FBB50 car_box_load
 void *car_box_load(CarBox *b, CarBoxSave *buf)
 {
-    /* (read through a cursor as car_box_save writes it) */
-    int *p = (int *)buf;
-    int k;
-    int skip = p[0];
-    int size = p[1];
+    if (buf->skip != 0)
+        return reinterpret_cast<u8 *>(buf->v) + buf->size;
 
-    p += 2;
-    if (skip != 0)
-        return (u8 *)p + size;
     WallSeg *walls = b->course->data->runway->walls;
-    for (k = 0; k < 8; k++) {
-        Vec2 local = b->v[k].local;     /* sp+0x0 */
-        Vec2 dir = b->v[k].dir;         /* sp+0x10 */
-        b->v[k] = ((BoxVertex *)p)[k];
-        b->v[k].wall = walls + (s32)((BoxVertex *)p)[k].wall;
-        b->v[k].local = local;
-        b->v[k].dir = dir;
+    constexpr size_t posOffset = offsetof(BoxVertexSave, pos);
+    static_assert(posOffset == offsetof(BoxVertex, pos), "BoxVertex pos");
+    for (int k = 0; k < 8; k++) {
+        const BoxVertexSave &saved = buf->v[k];
+        BoxVertex &corner = b->v[k];
+        // Leave the corner's local position and direction unchanged.
+        memcpy(reinterpret_cast<u8 *>(&corner) + posOffset,
+               reinterpret_cast<const u8 *>(&saved) + posOffset, savedWallOffset - posOffset);
+        corner.wall = saved.wallIndex < 0 ? NULL : walls + saved.wallIndex;
+        memcpy(reinterpret_cast<u8 *>(&corner) + nativeTailOffset,
+               reinterpret_cast<const u8 *>(&saved) + savedTailOffset, tailSize);
     }
-    return (BoxVertex *)p + 8;
+    return buf + 1;
 }
 
 /* sizeof(CarBoxSave); b is not read.  Callers: DynamicsConductor::saveSector,
@@ -529,5 +537,5 @@ void *car_box_load(CarBox *b, CarBoxSave *buf)
 // FUNC 0x001FBCE0 car_box_save_size
 int car_box_save_size(CarBox *b)
 {
-    return 0x228;                   /* sizeof(CarBoxSave) */
+    return sizeof(CarBoxSave);
 }

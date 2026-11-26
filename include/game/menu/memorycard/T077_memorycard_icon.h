@@ -61,9 +61,9 @@ struct McIconAnim {
 };
 EGCS_SIZE(McIconAnim, 0x14);
 
-/* An unpacked icon (? name).  0x50 bytes of header; the arrays follow at
- * +0x50 in the same block (positions, uvs, colors, frames, keys, texture,
- * each 16-aligned). */
+/* An unpacked icon. Positions, UVs, colors, frames, keys and texture
+ * share the allocation after the native header; positions, UVs, colors,
+ * frames and texture start at 16-byte boundaries. */
 struct McIconModel {
     int        refCount;                    /* 0x00 icon_model_release frees it below 0 */
     int        ready;                       /* 0x04 drawn only when nonzero */

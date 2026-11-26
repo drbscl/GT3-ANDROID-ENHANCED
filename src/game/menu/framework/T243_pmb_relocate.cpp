@@ -7,6 +7,11 @@
  * (u069's first pass called them MenuArchiveFile, MenuLayer, MenuGroup,
  * MenuResource).  RELOC: menu_links_internal.h.
  *
+ * This in-place path requires 32-bit native pointers. On wide-pointer
+ * builds PageLayout::readFile needs to expand the PMB records and their
+ * offset arrays, and supply native Tex1 records for both embedded images
+ * and the gzip streams handled by Item::setTexture.
+ *
  * Data: none in retail but the frame info (no .rodata, no type name). */
 #include "game/menu/framework/T229_page_layout.h"          /* the records, ITEM_*, relocate_archive */
 #include "game/menu/framework/T213_menu_texture.h"         /* gt2k_menu::MenuTexture (not Item's header: retail's

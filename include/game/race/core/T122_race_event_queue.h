@@ -19,6 +19,7 @@
 #define GAME_T122_RACE_EVENT_QUEUE_H
 
 #include "game/game.h"
+#include <stdint.h>
 
 class type_info;
 
@@ -26,13 +27,13 @@ class type_info;
  * GCC 14 only: egcs generates it itself (a declaration it sees stops it
  * emitting the function; u042 matching). */
 
-/* One queued event.  Size 8 (u042 RaceEvent). */
+/* One queued runtime event. Size 8 in the original 32-bit build. */
 struct RaceQueueEvent {
     s16 type;                               /* 0x0 lower = more important; counts[type] */
     u16 timer;                              /* 0x2 frames until it expires, 0 = never */
-    int arg;                                /* 0x4 */
+    intptr_t arg;                           /* integer argument or error message pointer */
 };
-EGCS_SIZE(RaceQueueEvent, 0x8);
+static_assert(sizeof(void *) != 4 || sizeof(RaceQueueEvent) == 0x8, "RaceQueueEvent");
 
 /* RaceQueueEvent::type: the event types posted / taken by the race (counts[]
  * has room for 0..RACE_EVENT_TYPES - 1; no use of 0 or 6 is known).
@@ -101,11 +102,13 @@ public:
     void clear();                           /* 0x001794D0 count = 0, counts cleared */
     void remove(int index);                 /* 0x00179500 keeps the order of the others */
     void update();                          /* 0x001795A0 counts the timers down, drops the expired */
-    /* The first event of `type': 1 and its arg (arg != NULL); take != 0
-     * removes it.  0 when there is none. */
+    /* The first event of `type': 1 and its numeric arg (arg != NULL);
+     * take != 0 removes it. 0 when there is none. */
     int  find(int type, int *arg, int take);    /* 0x00179640 */
-    void post(int type, int arg, int delay);    /* 0x001796C0 delay: the timer */
-    /* The nth (0 = first) event of `type': 1 and its arg. */
+    void post(int type, intptr_t arg, int delay); /* 0x001796C0 delay: the timer */
+    void postError(const char *message, int delay);
+    int  takeError(const char **message);
+    /* The nth (0 = first) event of `type': 1 and its numeric arg. */
     int  findNth(int type, int *arg, int nth);  /* 0x00179798 */
     u8   getCount(int type);                /* 0x00179808 counts[type] (no callers) */
     void reset();                           /* 0x00179818 clear() (no callers) */
@@ -114,6 +117,9 @@ public:
     u8             counts[RACE_EVENT_TYPES];    /* 0x800 the pending events per type (GT3 0x18) */
     int            count;                   /* 0x81C (GT3 0x818) */
     /*  vptr                                   0x820 (GT3 0x81C) */
+
+private:
+    int findValue(int type, intptr_t *arg, int take);
 };
 EGCS_SIZE(RaceEventQueue, 0x824);
 

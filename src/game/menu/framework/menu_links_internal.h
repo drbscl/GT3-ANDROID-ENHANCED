@@ -32,6 +32,7 @@
 #include "types.h"
 #include "libc.h"                           /* strcpy, strcmp, strlen, free */
 #include <stddef.h>
+#include <stdint.h>
 #include "game/menu/framework/T229_page_layout.h"          /* MenuItemType, MenuText, MenuLayoutItem, MenuLayer,
                                                MenuPage, MenuLayoutData (T243) */
 #include "game/menu/framework/T241_link_manager.h"         /* gt2k_menu::LinkPage */
@@ -87,10 +88,13 @@ LinkPage  **bsearch_page(LinkPage **pages, int count, const char *name); /* 0x00
 #define RELOC(base, off, field) \
     ((off) = (long)(int)(field), (field) = (__typeof__(field))((u8 *)(base) + (off)))
 
-/* T242: every pointer of the file is an offset from its start. */
+/* T242: its in-place relocation requires the native records to have
+ * the same pointer width as the disk records. */
+#if UINTPTR_MAX <= UINT32_MAX
 void relocate_button(void *base, ButtonData *b);    /* 0x001C7A20 the sub list, recursively */
 void relocate_link_page(void *base, LinkPage *p);   /* 0x001C7AA8 */
 void relocate_link_file(void *base, LinkFile *f);   /* 0x001C7B30 (LinkManager::load) */
+#endif
 
 /* Expands a 32-bit disk record graph into one native allocation, or NULL
  * for invalid data or allocation failure. `alloc` must align for pointers. */

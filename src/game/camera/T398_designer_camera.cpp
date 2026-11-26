@@ -440,7 +440,7 @@ int DesignerCamera::update(RaceOrganization *org, RaceInput *input, CameraTarget
             if (param < zoomMin)
                 param = zoomMin;
             if (zoomMax < zoomMin)
-                org->eventQueue.post(RACE_EVENT_ERROR, (int)"ERROR : zoom min-max value", 0);
+                org->eventQueue.postError("ERROR : zoom min-max value", 0);
         }
         hardCut = 0;
         rate = 30.0f / (param * ZOOM_MULT(this));   /* Lupo 2: x zoomMult (L2 0x0021674C) */

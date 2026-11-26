@@ -5,6 +5,7 @@
  * T164 has no header of its own: RaceMiniMapData is in race_meters_internal.h.
  */
 #include "game/race/display/race_meters_internal.h"
+#include <stdint.h>
 #include "game/app/pc_aspect.h"                 /* PC: pc_hud_shift (drawMap) */
 #include "game/app/pc_course_scale.h"           /* PC: pc_course_map_unscale (drawCar) */
 
@@ -20,14 +21,20 @@
 /* ======================================================================== */
 
 // FUNC 0x0019E230 RaceMiniMapData::relocate
-//   ? name.  Caller: course_data_relocate (T179, relocating the loaded course data:
-//   this is CourseData::miniMap).  The map image's offset (from this
-//   record) becomes a pointer, then the image is relocated.
+//   The 32-bit course loader (T179) patches the u32 image offset in place.
+//   A 64-bit course decoder must instead populate a native RaceMiniMapData
+//   and decode the nested Tex1Image before handing them to RaceMiniMap::init.
+//   The original record is only 0x2C bytes and cannot hold a native pointer.
+#if UINTPTR_MAX <= UINT32_MAX
 void RaceMiniMapData::relocate()
 {
-    image = (Tex1Image *)((u32)image + (u32)this);     /* addu offset, this */
+    static_assert(sizeof(RaceMiniMapData) == 0x2C, "RaceMiniMapData disk record");
+    u32 offset;
+    memcpy(&offset, &image, sizeof(offset));
+    image = reinterpret_cast<Tex1Image *>(reinterpret_cast<u8 *>(this) + offset);
     tex1_relocate(image);
 }
+#endif
 
 // FUNC 0x0019E258 RaceMiniMapData::project
 //   ? name.  Caller: RaceMiniMap::drawCar.  (x, z) relative to the origin,

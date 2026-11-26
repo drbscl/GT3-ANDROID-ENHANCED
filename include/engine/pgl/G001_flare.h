@@ -24,7 +24,7 @@
  * of vu0_atan2f.
  *
  * Types used only through pointers stay forward declarations; they are
- * defined by their unit: Weather, WeatherDrop, FlareWork, ClutAnimTable (u113),
+ * defined by their unit: Weather, WeatherDrop, ClutAnimTable (u113),
  * GsFrameHeader, GsSubPacketHeader (u116). */
 #ifndef GAME_G001_FLARE_H
 #define GAME_G001_FLARE_H
@@ -44,7 +44,6 @@ struct GsReadbackRec;
 struct ClutAnimTable;
 struct Weather;
 struct WeatherDrop;
-struct FlareWork;
 struct PglFont;
 struct FontSet;
 struct GsLibState;
@@ -580,6 +579,27 @@ typedef struct Tex1Image {
     u8     unk_28[8];           /* 0x28 zero in startupa.img */
 } Tex1Image;
 EGCS_SIZE(Tex1Image, 0x30);
+
+/* Native flare occlusion state; comments give the retail offsets. */
+typedef struct FlareWork {
+    s32  occVram;           /* 0x00 */
+    s32  occHeight;         /* 0x04 */
+    s32  queries;           /* 0x08 */
+    s32  screenVram;        /* 0x0C */
+    s32  screenWidth;       /* 0x10 */
+    s32  screenHeight;      /* 0x14 */
+    s32  width;             /* 0x18 */
+    s32  height;            /* 0x1C */
+    s32  workVram;          /* 0x20 */
+    s32  workWidth;         /* 0x24 */
+    s32  workHeight;        /* 0x28 */
+    Tex1Image *tex[2];      /* 0x2C */
+    f32  aspect;            /* 0x34 */
+    u32 *results;           /* 0x38 */
+    u32 *reduce[16];        /* 0x3C */
+} FlareWork;
+
+EGCS_SIZE(FlareWork, 0x7C);
 
 /* One glyph of a bitmap font (u114), 16 bytes. */
 typedef struct FontGlyph {

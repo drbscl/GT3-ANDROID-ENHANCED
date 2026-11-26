@@ -31,7 +31,7 @@ struct Vec2 {
 };
 EGCS_SIZE(Vec2, 0x8);
 
-/* A corner of the box, 0x44 bytes (CarBox +0x8 + k x 0x44). */
+/* A runtime corner of the box. Offsets below are for 32-bit builds. */
 struct BoxVertex {
     /* Inline and empty: CarBox's constructor (0x001F42E0) loops over v[8]
      * with nothing in the loop. */
@@ -53,15 +53,32 @@ struct BoxVertex {
     int      otherCar;                      /* 0x3C the box it rests on (flags bit 1) */
     int      otherEdge;                     /* 0x40 that box's edge */
 };
-EGCS_SIZE(BoxVertex, 0x44);
+static_assert(sizeof(void *) != 4 || sizeof(BoxVertex) == 0x44, "BoxVertex");
+
+/* The serialized corner replaces the native wall pointer with a signed index. */
+struct BoxVertexSave {
+    Vec2 local;
+    Vec2 dir;
+    Vec2 pos;
+    Vec2 next;
+    u32  flags;
+    s32  hit;
+    f32  t;
+    s32  wallIndex;                         /* 0x2C index into Runway::walls, -1 for no wall */
+    Vec2 wallDir;
+    u8   unk_38[4];
+    s32  otherCar;
+    s32  otherEdge;
+};
+static_assert(sizeof(BoxVertexSave) == 0x44, "BoxVertexSave");
 
 /* The saved corners of a box (car_box_save / car_box_load), 0x228 bytes. */
 struct CarBoxSave {
-    int       skip;                         /* 0x0 non-zero: nothing to restore */
-    int       size;                         /* 0x4 car_box_save_size() */
-    BoxVertex v[8];                         /* 0x8 (wall: the index of a 16-byte record of Runway +0x3C) */
+    s32           skip;                      /* 0x0 non-zero: nothing to restore */
+    s32           size;                      /* 0x4 car_box_save_size() */
+    BoxVertexSave v[8];                      /* 0x8 */
 };
-EGCS_SIZE(CarBoxSave, 0x228);
+static_assert(sizeof(CarBoxSave) == 0x228, "CarBoxSave");
 
 /* The box of car `index': the corners from the lengths (cut by the
  * chamfers), the edges, the radius, 1 / mass, 1 / (inertia x 10). */

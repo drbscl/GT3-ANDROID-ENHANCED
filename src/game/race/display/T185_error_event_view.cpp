@@ -15,7 +15,7 @@
 #include "game/race/core/T153_race_course.h"          /* (seen, not used) */
 #include "game/race/display/T185_error_event_view.h"
 #include "engine/pgl/G001_flare.h"                /* gfx_disable, PGL_CAP_* */
-#include "game/race/core/T122_race_event_queue.h"     /* RaceEventQueue::find, RACE_EVENT_ERROR */
+#include "game/race/core/T122_race_event_queue.h"     /* RaceEventQueue::takeError */
 #include "game/race/core/T125_race_organization.h"    /* RaceOrganization (eventQueue) */
 #include "engine/text/T496_font.h"                 /* Font, the system font g_002F1968 */
 #include "engine/gfx/T514_gs_buffer.h"            /* GSBuffer */
@@ -95,10 +95,9 @@ void ErrorEventView::tick()
 // FUNC 0x001AE610 ErrorEventView::collect
 void ErrorEventView::collect(RaceOrganization *org)
 {
-    int arg;                                            /* sp+0x00 */
+    const char *msg;
 
-    while (org->eventQueue.find(RACE_EVENT_ERROR, &arg, 1) != 0) {
-        const char *msg = (const char *)arg;
+    while (org->eventQueue.takeError(&msg) != 0) {
         ErrorEntry *e = find(msg);
         if (e == NULL) {
             e = alloc();
@@ -116,9 +115,7 @@ void ErrorEventView::collect(RaceOrganization *org)
 // FUNC 0x001AE6B8 ErrorEventView::drain
 void ErrorEventView::drain(RaceOrganization *org)
 {
-    int arg;                                            /* sp+0x00 */
-
-    while (org->eventQueue.find(RACE_EVENT_ERROR, &arg, 1) != 0)
+    while (org->eventQueue.takeError(NULL) != 0)
         ;
 }
 

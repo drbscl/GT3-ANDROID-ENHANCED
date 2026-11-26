@@ -124,7 +124,7 @@ struct WallCtx {
     int         hit;                        /* 0xC the first wall hit ends the search */
 };
 
-/* ? name (u057's).  One rigid body, 0x50 bytes (RigidBodyManager::pool[]). */
+/* One runtime rigid body in RigidBodyManager::pool[]; offsets below are 32-bit. */
 class Gadget {
 public:
     Gadget() : next(NULL) {}                /* (inline: RigidBodyManager()) */
@@ -161,7 +161,7 @@ public:
                                                deepest ground contact, 0 above the ground;
                                                resting while 3 of them are 2 */
 };
-static_assert(sizeof(Gadget) == 0x50, "Gadget");
+static_assert(sizeof(void *) != 4 || sizeof(Gadget) == 0x50, "Gadget");
 
 /* The car state block of a CarBox (+0x454..+0x473: statePos, stateVel,
  * stateYaw, stateYawRate; T374's in / out record) as one record.  T167

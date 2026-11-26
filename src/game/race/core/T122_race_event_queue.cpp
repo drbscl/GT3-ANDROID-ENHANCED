@@ -74,6 +74,15 @@ void RaceEventQueue::update()
 //   NULL); take != 0 also removes it.  0 when there is none.
 int RaceEventQueue::find(int type, int *arg, int take)
 {
+    intptr_t value;
+    const int found = findValue(type, arg != NULL ? &value : NULL, take);
+    if (found != 0 && arg != NULL)
+        *arg = static_cast<int>(value);
+    return found;
+}
+
+int RaceEventQueue::findValue(int type, intptr_t *arg, int take)
+{
     if (counts[type] == 0)
         return 0;
     int n = count;
@@ -93,7 +102,7 @@ int RaceEventQueue::find(int type, int *arg, int take)
 // FUNC 0x001796C0 RaceEventQueue::post
 //   52 callers.  Appends an event; delay = its timer (0: it stays until
 //   taken).
-void RaceEventQueue::post(int type, int arg, int delay)
+void RaceEventQueue::post(int type, intptr_t arg, int delay)
 {
     if (count == EVENT_QUEUE_SIZE) {
         int worst = 0;
@@ -119,6 +128,20 @@ void RaceEventQueue::post(int type, int arg, int delay)
     count = n + 1;
 }
 
+void RaceEventQueue::postError(const char *message, int delay)
+{
+    post(RACE_EVENT_ERROR, reinterpret_cast<intptr_t>(message), delay);
+}
+
+int RaceEventQueue::takeError(const char **message)
+{
+    intptr_t value;
+    const int found = findValue(RACE_EVENT_ERROR, message != NULL ? &value : NULL, 1);
+    if (found != 0 && message != NULL)
+        *message = reinterpret_cast<const char *>(value);
+    return found;
+}
+
 // FUNC 0x00179798 RaceEventQueue::findNth
 //   The nth (0 = first) event of `type': 1 and its arg (when arg != NULL).
 int RaceEventQueue::findNth(int type, int *arg, int nth)
@@ -129,7 +152,7 @@ int RaceEventQueue::findNth(int type, int *arg, int nth)
             if (e->type == type) {
                 if (nth == 0) {
                     if (arg != 0)
-                        *arg = e->arg;
+                        *arg = static_cast<int>(e->arg);
                     return 1;
                 }
                 nth--;

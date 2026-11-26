@@ -431,7 +431,7 @@ void RacePS2Base::virtual_46(GSBuffer *buf)
 {
     RaceOrganization *o = org;
     if (o->course->data->visionList == NULL)
-        o->eventQueue.post(RACE_EVENT_ERROR, (int)(size_t)"VisionList is invalid or empty", 0);
+        o->eventQueue.postError("VisionList is invalid or empty", 0);
     errorView.draw(buf);
 }
 

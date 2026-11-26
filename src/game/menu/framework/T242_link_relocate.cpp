@@ -7,6 +7,8 @@
 #include "game/menu/framework/T244_button_data.h"          /* gt2k_menu::ButtonData */
 #include "game/menu/framework/menu_links_internal.h"                           /* LinkFile, RELOC */
 
+/* Wide-pointer builds use decode_link_file from LinkManager::load. */
+#if UINTPTR_MAX <= UINT32_MAX
 namespace gt2k_menu {
 
 /* Recursive: the sub list. */
@@ -48,3 +50,4 @@ void relocate_link_file(void *base, LinkFile *f)
 }
 
 } /* namespace gt2k_menu */
+#endif

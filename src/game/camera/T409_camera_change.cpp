@@ -118,8 +118,7 @@ int CameraManager::updateDesigner(int player, RaceOrganization *org, RaceInput *
         if (rec != NULL) {
             views[player].camera = designer;
             designer->setupOnRecord(target, lap, course, rec, camera_record_number(course, rec));
-            org->eventQueue.post(RACE_EVENT_ERROR,
-                                 (int)"TEST : starting camera : set OTHER forcibly !!!!", 0);
+            org->eventQueue.postError("TEST : starting camera : set OTHER forcibly !!!!", 0);
             return 1;
         }
         F_002096C0(player, org, input, 1);
@@ -183,7 +182,7 @@ int CameraManager::updateDesigner(int player, RaceOrganization *org, RaceInput *
         views[player].camera = designer;
         designer->setupOnRecord(target, nextLap, course, rec, camera_record_number(course, rec));
         designer->setGiveup(2, 180);
-        org->eventQueue.post(RACE_EVENT_ERROR, (int)"TEST : set OTHER forcibly !!!!!!!!!", 0);
+        org->eventQueue.postError("TEST : set OTHER forcibly !!!!!!!!!", 0);
         return 1;
     }
 }

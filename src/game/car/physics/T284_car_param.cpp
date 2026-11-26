@@ -409,10 +409,9 @@ int CarDynamics_init(CarDynamics *p, CarSpec *spec, int driver, void *log,
     p->track = (f32)(track + track);
     p->height = (f32)spec->height * 0.001f;
 
-    /* engine, drivetrain (both get the unused log pointer as their int
-     * argument) */
-    engine_setup(&p->engine, spec, rules->powerLimit * 10, (int)log);
-    gear_calc(spec, &p->gear, &p->engine, (int)log);
+    /* Engine and drivetrain take an unused integer log argument. */
+    engine_setup(&p->engine, spec, rules->powerLimit * 10, 0);
+    gear_calc(spec, &p->gear, &p->engine, 0);
     p->driveClass = drive_class(spec->layout, spec->awdType);   /* 0x001F5EF0 */
 
     /* surface slots -> tyre sets (0..2 front, 3..5 rear), count the users */

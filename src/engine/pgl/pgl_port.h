@@ -409,24 +409,6 @@ typedef struct FlareRayVert {
     s32 a;
 } FlareRayVert;
 
-typedef struct FlareWork {
-    s32  occVram;           /* 0x00 */
-    s32  occHeight;         /* 0x04 */
-    s32  queries;           /* 0x08 */
-    s32  screenVram;        /* 0x0C */
-    s32  screenWidth;       /* 0x10 */
-    s32  screenHeight;      /* 0x14 */
-    s32  width;             /* 0x18 */
-    s32  height;            /* 0x1C */
-    s32  workVram;          /* 0x20 */
-    s32  workWidth;         /* 0x24 */
-    s32  workHeight;        /* 0x28 */
-    Tex1Image *tex[2];      /* 0x2C */
-    f32  aspect;            /* 0x34 */
-    u32 *results;           /* 0x38 */
-    u32 *reduce[16];        /* 0x3C */
-} FlareWork;
-
 /* ======================================================================== */
 /* Library globals (defined by the port's pgl files)                        */
 /* ======================================================================== */

@@ -830,11 +830,17 @@ void PageManager::startFade(const OperatorCode *script)
 
 /* One instruction of the fade scripts: code (T217's Operator::op* index),
  * arg, the operands f10..f20, result (1 ends the frame); arg2 and the
- * unknown bytes are 0.  An opCall function goes in as (int)fn: the union's
- * first member is the int (as u002's U002_OP). */
+ * unknown bytes are 0. */
 #define U064_OP(code, arg, f10, f14, f18, f1C, f20, result) \
     { (code), (arg), 0, { 0, 0, 0, 0 }, (f10), (f14), (f18), (f1C), (f20), \
       { 0, 0, 0, 0, 0, 0, 0, 0 }, (result) }
+
+static gt2k_menu::OperatorCode fadeOutSignal()
+{
+    gt2k_menu::OperatorCode op = U064_OP(30 /* opCall */, 0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0);
+    op.func = [](gt2k_menu::Transitive *) { menu_signal_set(); };
+    return op;
+}
 
 /* The fade scripts of the full-screen rectangle (startFade).  File-static:
  * egcs writes internal-linkage const tables at the very end of .rodata,
@@ -850,7 +856,7 @@ static const gt2k_menu::OperatorCode g_00333A40[3] = {  /* 0x00333A40 fade in */
 static const gt2k_menu::OperatorCode g_00333AD0[5] = {  /* 0x00333AD0 fade out */
     U064_OP(18 /* opSetColors */,  0,                     0.0f, 0.0f, 0.0f,  0.0f, 0.0f,  0),
     U064_OP(20 /* opFadeColors */, 0,                     0.0f, 0.0f, 0.0f,  4.0f, 0.25f, 1),
-    U064_OP(30 /* opCall */,       (int)menu_signal_set,  0.0f, 0.0f, 0.0f,  0.0f, 0.0f,  0),
+    fadeOutSignal(),
     U064_OP( 5 /* opWait */,       0,                     0.1f, 0.0f, 0.0f,  0.0f, 0.0f,  1),
     U064_OP( 6 /* opRelease */,    0,                     0.0f, 0.0f, 0.0f,  0.0f, 0.0f,  1)
 };

@@ -1,7 +1,6 @@
 /* T159_flare.cpp - FlareClass (0x0019AD00..0x0019C368): lens flares and
  * glows of the course's flare sources and the cars' lamps, the sun glare
- * and the reflections of the lamps on the road, on G001's flare library
- * (FlareWork = the first 0x7C bytes of the object).
+ * and the reflections of the lamps on the road, on G001's flare library.
  *
  * Per frame (RacePS2Base::drawView / virtual_47): setNoOcclusionTest,
  * begin(screen) sets up G001 (flare_init), empties the lists and keeps the
@@ -23,8 +22,7 @@
 #include "libc.h"                           /* free */
 #include "cxxrt.h"                          /* type_info, __rtti_user (GCC 14's __tf10FlareClass) */
 #include "game/effects/T159_flare.h"                /* own: FlareClass, Vec3 / Vec4, CarLamp, FlareSource ... */
-#include "engine/pgl/G001_flare.h"                /* the pgl library, the flare library (flare_*), Tex1Image,
-                                               VifModel, strip_batch_*, PGL_* */
+#include "engine/pgl/G001_flare.h"                /* pgl and flare APIs */
 #include "engine/media/G002_mpeg_frameq.h"          /* sinf */
 #include "engine/gfx/T512_render_context.h"       /* g_002F424C (wide), g_002F4250 (VramAllocator) */
 #include "engine/gfx/T513_vram_allocator.h"       /* VramAllocator::loadTex1 / flushReleased */
@@ -37,23 +35,6 @@
 /* ======================================================================== */
 /* T159: FlareClass helpers                                                 */
 /* ======================================================================== */
-
-/* The first 0x7C bytes of a FlareClass are G001's FlareWork (defined by
- * u113, forward-declared in G001_flare.h): every flare_* call takes `this'. */
-static inline FlareWork *flare_work(FlareClass *fc)
-{
-    /* PC: the work area is the class's first data member, not the object's
-     * start.  egcs put FlareClass's vptr after the data (+0x23FC), so
-     * `this' was the work area; MSVC puts the vptr at +0, so `this' handed
-     * G001 the vptr (flare_init overwrote it with occVram) and FlareWork
-     * lay 4 bytes before the members that mirror it (flush read
-     * FlareWork::screenVram as the query count). */
-    return (FlareWork *)fc->unk_000;
-}
-/* PC: the FlareWork fields FlareClass reads itself, at their FlareWork
- * offsets from the work area (queries +0x08; the work area is 0x7C bytes). */
-static_assert(offsetof(FlareClass, queries) - offsetof(FlareClass, unk_000) == 0x08, "FlareWork::queries");
-static_assert(offsetof(FlareClass, glareImg) - offsetof(FlareClass, unk_000) == 0x7C, "FlareWork size");
 
 /* A lamp with |sizeA - sizeB| below this is round, else elongated
  * (gp-0x7C28 / gp-0x7C24 = 0x3C23D70A). */
@@ -255,7 +236,7 @@ f32 FlareClass::directionalFactor(const Vec3 *view, const Vec3 *dir, f32 exponen
 //   that when the glow is drawn: flare_draw_glow flags & 1).
 int FlareClass::query(const Vec3 *screen, f32 size, f32 threshold)
 {
-    return flare_query_screen(flare_work(this), &screen->x, size + size, FLARE_QUERY_SIZE) != 0;
+    return flare_query_screen(&work, &screen->x, size + size, FLARE_QUERY_SIZE) != 0;
 }
 
 // FUNC 0x0019B098 FlareClass::FlareClass
@@ -272,7 +253,7 @@ FlareClass::FlareClass()
     /* implicit: GSBuffer (member constructors), ~GSBuffer (exception cleanup) */
     int i;
 
-    results = (u32 *)(((int)resultsBuf + 0x3F) & ~0x3F);
+    results = reinterpret_cast<u32 *>((reinterpret_cast<uintptr_t>(resultsBuf) + 0x3F) & ~uintptr_t(0x3F));
     glareImg = (Tex1Image *)file_read_blocking("race/glare.img", NULL, 0, 1, &vol_device_object);
     tex1_relocate(glareImg);
     flareBin = (VifModel *)file_read_blocking("race/flare.bin", NULL, 0, 1, &vol_device_object);
@@ -337,7 +318,7 @@ void FlareClass::begin(GSBuffer &screen)
     aspect = aspect * pc_aspect_ky() / pc_aspect_kx();
     screenVram = screen.addr;
     screenW = screen.width;
-    flare_init(flare_work(this), aspect, screenVram, screenW, screen.displayHeight(), occBuf.addr,
+    flare_init(&work, aspect, screenVram, screenW, screen.displayHeight(), occBuf.addr,
                FLARE_RESULT_ROWS, workBuf.addr, 0x40, 0x40, glareImg, modelTex2);  /* PC: was 8 */
     sunVisible = 0;
     nLights = 0;
@@ -399,7 +380,7 @@ void FlareClass::setFlareType(int i, f32 r, f32 g, f32 b, f32 glowScale, f32 siz
 //   course_env_draw_sun_disc (the sun direction * 10).
 void FlareClass::drawSunDisc(const Vec3 *pos, f32 r, f32 g, f32 b, f32 a, f32 scale)
 {
-    flare_draw_sun_disc(flare_work(this), &pos->x, r, g, b, a, scale);
+    flare_draw_sun_disc(&work, &pos->x, r, g, b, a, scale);
 }
 
 // FUNC 0x0019B588 FlareClass::setSun
@@ -417,7 +398,7 @@ void FlareClass::setSun(const Vec3 *pos, f32 queryScale, f32 querySize, f32 scal
     sun[1] = r;
     sun[2] = g;
     sun[3] = b;
-    sunVisible = flare_query_sun(flare_work(this), &sunPos.x, queryScale, querySize) != 0;
+    sunVisible = flare_query_sun(&work, &sunPos.x, queryScale, querySize) != 0;
 }
 
 // FUNC 0x0019B5E8 FlareClass::spotFactor
@@ -528,13 +509,13 @@ void FlareClass::addLight(CarLamp *light, f32 intensity, int directional)
 void FlareClass::flush()
 {
     workBuf.freeVram();
-    queryCount = queries;
+    queryCount = work.queries;
     if (queryCount == 0 && nLights == 0 && nSources == 0) {
         occBuf.freeVram();
         return;
     }
     g_002F4250.flushReleased();
-    flare_readback(flare_work(this), results);
+    flare_readback(&work, results);
     occBuf.freeVram();
 }
 
@@ -582,7 +563,7 @@ void FlareClass::draw()
                 sunModel = flare_disc_model();
                 break;
             }
-            flare_draw_sun(flare_work(this), &sunPos.x, sunModel, sun[0], sun[1], sun[2], sun[3]);
+            flare_draw_sun(&work, &sunPos.x, sunModel, sun[0], sun[1], sun[2], sun[3]);
         }
     }
     if (modelTex2 != NULL && (nLights != 0 || nSources != 0))
@@ -621,13 +602,13 @@ void FlareClass::draw()
                 axes[0] = entry->axisX * p->size;
                 axes[3] = axes[0] * k;
                 axes[2] = -axes[1] * k;
-                flare_draw_streak(flare_work(this), &entry->view.x, axes, model, entry->depth,
+                flare_draw_streak(&work, &entry->view.x, axes, model, entry->depth,
                                   r, g, b, params.haloAlpha);
                 continue;
             }
         }
         flags = (entry->queried != 0) + (noOcclusion != 0 ? 2 : 0);
-        flare_draw_glow(flare_work(this), flags, &entry->view.x, model, entry->depth, r, g, b,
+        flare_draw_glow(&work, flags, &entry->view.x, model, entry->depth, r, g, b,
                         entry->intensity, p->glowScale * light->sizeA, params.haloAlpha,
                         p->size * light->sizeA);
     }
@@ -653,7 +634,7 @@ void FlareClass::draw()
         if (0.0f < type->rate)
             att *= sinf((type->phase + src->phase) * FLARE_TWO_PI) * 0.5f + 0.5f;
         flags = (entry->queried != 0) + (noOcclusion != 0 ? 2 : 0);
-        flare_draw_glow(flare_work(this), flags, &entry->view.x, model, 0.5f, type->r * att,
+        flare_draw_glow(&work, flags, &entry->view.x, model, 0.5f, type->r * att,
                         type->g * att, type->b * att, entry->facing, type->glowScale, type->haloAlpha,
                         type->size);
     }

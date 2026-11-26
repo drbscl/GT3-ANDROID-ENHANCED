@@ -32,36 +32,26 @@
 #include "engine/gfx/T514_gs_buffer.h"            /* GSBuffer */
 #include "game/menu/memorycard/memorycard_icon_internal.h"
 #include "engine/pgl/native/vu0_game.h"            /* PC: the MMI operations (pcpyh, pmulth / pmaddh) */
+#include <stdint.h>
 
 /* An 8-byte load from an unaligned address (egcs: ldl / ldr). */
-struct U64Unaligned {
-    u64 v;
-} __attribute__((packed));
-
-static inline u64 load64u(const void *p)
+static inline uint64_t load64u(const void *p)
 {
-    /* PC: memcpy (MSVC has no packed attribute: the struct above is not
-     * packed there) */
-    u64 v;
+    uint64_t v;
     memcpy(&v, p, sizeof v);
     return v;
 }
 
 /* MMI pcpyh: the low halfword of x in all four halfwords (of each half). */
-static inline u64 mmi_pcpyh(s32 x)
+static inline uint64_t mmi_pcpyh(s32 x)
 {
     return vu0g::pcpyh(x);              /* PC: 0x0001000100010001 * (u16)x */
 }
 
-/* PC: the mesh loops' MMI chain (pmulth, pmaddh..., pmflo) over the shapes'
- * vertex quads src[k] (s16 x, y, z, and the next value) and the pcpyh'd
- * weights w[k]: per halfword lane the signed 16 x 16 products summed in 32
- * bits, wrapping (LO.w0 = sum x, LO.w1 = sum y, HI.w0 = sum z); acc = the
- * pmaddh result's low doubleword (LO.w0, HI.w0), lo = pmflo's (LO.w0,
- * LO.w1).  vu0g::pmaddhChain. */
-static inline void mmi_morph(u64 *acc, u64 *lo, const u64 *src, const u64 *w, int shapes)
+/* Align offsets within the 16-byte-aligned model allocation. */
+static inline size_t icon_align(size_t bytes)
 {
-    vu0g::pmaddhChain(src, w, shapes, acc, lo);
+    return (bytes + 15) & ~size_t(15);
 }
 
 /* Checks an icon file and returns the bytes icon_model_build needs for it,
@@ -101,9 +91,9 @@ int icon_model_size(const u32 *ico)
         return -1;
 
     in += (shapes * 2 + 4) * verts;     /* the vertices */
-    uvSize = (verts * 4 + 15) & ~15;
-    /* the positions, the McIconModel header (0x50), the uvs, the colours */
-    size = ((verts * shapes * 6 + 15) & ~15) + 0x50;
+    uvSize = icon_align(verts * 4);
+    /* The unpacked model uses native records; the input remains PS2 words. */
+    size = icon_align(sizeof(McIconModel)) + icon_align(verts * shapes * 6);
     size += uvSize;
     size += uvSize;
 
@@ -127,8 +117,8 @@ int icon_model_size(const u32 *ico)
             if (keys > 10)
                 return -1;
             if (i == 0) {               /* only the first animation is kept */
-                size += 0xC;
-                size += keys * 8;
+                size += sizeof(McIconFrame);
+                size += keys * sizeof(McIconKey);
             }
         }
     }
@@ -138,7 +128,7 @@ int icon_model_size(const u32 *ico)
             if (*in > 0x10004)          /* the compressed size */
                 return -1;
         }
-        size = (size + 15) & ~15;
+        size = icon_align(size);
         size += 0x8000;                 /* 128 x 128 16-bit texels */
     }
     return size;
@@ -151,7 +141,8 @@ int icon_model_size(const u32 *ico)
 McIconModel *icon_model_build(void *mem, int size, const u32 *ico, const McIconLight *light)
 {
     McIconModel *model = (McIconModel *)mem;
-    int p, stride;
+    u8 *arrays = static_cast<u8 *>(mem) + icon_align(sizeof(McIconModel));
+    int stride;
     s16 *positions, *uvs;
     u32 *colors;
     s16 *pos, *uv;
@@ -179,13 +170,12 @@ McIconModel *icon_model_build(void *mem, int size, const u32 *ico, const McIconL
         model->heap        = 0;
     }
 
-    p = (int)(model + 1);               /* the arrays follow the header (+0x50) */
-    positions = (s16 *)p;
+    positions = reinterpret_cast<s16 *>(arrays);
     in = ico;
     if (*in++ != 0x10000)
         return NULL;
     shapes = *in++;
-    model->positions = (s16 *)p;
+    model->positions = positions;
     model->shapes = shapes;
     texType = *in;
     in += 2;                            /* texture type, (unused) */
@@ -194,15 +184,15 @@ McIconModel *icon_model_build(void *mem, int size, const u32 *ico, const McIconL
     model->textured = ((int)texType >> 2) & 1;
     model->vertexCount = verts;
     model->flag0C = texType & 1;
-    uvSize = (verts * 4 + 15) & ~15;
+    uvSize = icon_align(verts * 4);
     stride = shapes * 6;
-    p = (p + ((verts * stride + 15) & ~15) + 15) & ~15;
-    uvs = (s16 *)p;
+    arrays += icon_align(verts * stride);
+    uvs = reinterpret_cast<s16 *>(arrays);
     model->uvs = uvs;
-    p = (p + uvSize + 15) & ~15;
-    colors = (u32 *)p;
+    arrays += uvSize;
+    colors = reinterpret_cast<u32 *>(arrays);
     model->colors = colors;
-    frames = (McIconFrame *)((p + uvSize + 15) & ~15);
+    frames = reinterpret_cast<McIconFrame *>(arrays + uvSize);
     pos = positions;
     uv = uvs;
     color = colors;
@@ -276,7 +266,8 @@ McIconModel *icon_model_build(void *mem, int size, const u32 *ico, const McIconL
     }
 
     if (model->textured != 0) {
-        u16 *tex = (u16 *)(((u32)keys + 15) & ~15);
+        const size_t keyEnd = reinterpret_cast<u8 *>(keys) - static_cast<u8 *>(mem);
+        u16 *tex = reinterpret_cast<u16 *>(static_cast<u8 *>(mem) + icon_align(keyEnd));
 
         model->texture = tex;
         if (texType & 8) {
@@ -711,15 +702,14 @@ void icon_model_draw(McIconModel *icon, f32 time)
         break;
     }
     case 2: {
-        u64 w0 = mmi_pcpyh(weights[0]);
-        u64 w1 = mmi_pcpyh(weights[1]);
+        uint64_t w0 = mmi_pcpyh(weights[0]);
+        uint64_t w1 = mmi_pcpyh(weights[1]);
         int i = left;
         do {
-            u64 acc, lo;
-            /* PC: pmulth / pmaddh x 1 / pmflo (MMI) in C: mmi_morph */
-            const u64 v[2] = { load64u(src), load64u(src + 6) };
-            const u64 wq[2] = { w0, w1 };
-            mmi_morph(&acc, &lo, v, wq, 2);
+            uint64_t acc, lo;
+            const uint64_t v[2] = { load64u(src), load64u(src + 6) };
+            const uint64_t wq[2] = { w0, w1 };
+            vu0g::pmaddhChain(v, wq, 2, &acc, &lo);
             dst->x = (s16)(acc >> 12);
             dst->y = (s16)(lo >> 44);
             dst->z = (s16)((acc >> 12) >> 32);
@@ -729,17 +719,16 @@ void icon_model_draw(McIconModel *icon, f32 time)
         break;
     }
     case 4: {
-        u64 w0 = mmi_pcpyh(weights[0]);
-        u64 w1 = mmi_pcpyh(weights[1]);
-        u64 w2 = mmi_pcpyh(weights[2]);
-        u64 w3 = mmi_pcpyh(weights[3]);
+        uint64_t w0 = mmi_pcpyh(weights[0]);
+        uint64_t w1 = mmi_pcpyh(weights[1]);
+        uint64_t w2 = mmi_pcpyh(weights[2]);
+        uint64_t w3 = mmi_pcpyh(weights[3]);
         int i = left;
         do {
-            u64 acc, lo;
-            /* PC: pmulth / pmaddh x 3 / pmflo (MMI) in C: mmi_morph */
-            const u64 v[4] = { load64u(src), load64u(src + 6), load64u(src + 12), load64u(src + 18) };
-            const u64 wq[4] = { w0, w1, w2, w3 };
-            mmi_morph(&acc, &lo, v, wq, 4);
+            uint64_t acc, lo;
+            const uint64_t v[4] = { load64u(src), load64u(src + 6), load64u(src + 12), load64u(src + 18) };
+            const uint64_t wq[4] = { w0, w1, w2, w3 };
+            vu0g::pmaddhChain(v, wq, 4, &acc, &lo);
             dst->x = (s16)(acc >> 12);
             dst->y = (s16)(lo >> 44);
             dst->z = (s16)((acc >> 12) >> 32);
@@ -749,19 +738,18 @@ void icon_model_draw(McIconModel *icon, f32 time)
         break;
     }
     case 6: {
-        u64 w0 = mmi_pcpyh(weights[0]);
-        u64 w1 = mmi_pcpyh(weights[1]);
-        u64 w2 = mmi_pcpyh(weights[2]);
-        u64 w3 = mmi_pcpyh(weights[3]);
-        u64 w4 = mmi_pcpyh(weights[4]);
-        u64 w5 = mmi_pcpyh(weights[5]);
+        uint64_t w0 = mmi_pcpyh(weights[0]);
+        uint64_t w1 = mmi_pcpyh(weights[1]);
+        uint64_t w2 = mmi_pcpyh(weights[2]);
+        uint64_t w3 = mmi_pcpyh(weights[3]);
+        uint64_t w4 = mmi_pcpyh(weights[4]);
+        uint64_t w5 = mmi_pcpyh(weights[5]);
         int i = left;
         do {
-            u64 acc, lo;
-            /* PC: pmulth / pmaddh x 5 / pmflo (MMI) in C: mmi_morph */
-            const u64 v[6] = { load64u(src), load64u(src + 6), load64u(src + 12), load64u(src + 18), load64u(src + 24), load64u(src + 30) };
-            const u64 wq[6] = { w0, w1, w2, w3, w4, w5 };
-            mmi_morph(&acc, &lo, v, wq, 6);
+            uint64_t acc, lo;
+            const uint64_t v[6] = { load64u(src), load64u(src + 6), load64u(src + 12), load64u(src + 18), load64u(src + 24), load64u(src + 30) };
+            const uint64_t wq[6] = { w0, w1, w2, w3, w4, w5 };
+            vu0g::pmaddhChain(v, wq, 6, &acc, &lo);
             dst->x = (s16)(acc >> 12);
             dst->y = (s16)(lo >> 44);
             dst->z = (s16)((acc >> 12) >> 32);
@@ -771,21 +759,20 @@ void icon_model_draw(McIconModel *icon, f32 time)
         break;
     }
     case 8: {
-        u64 w0 = mmi_pcpyh(weights[0]);
-        u64 w1 = mmi_pcpyh(weights[1]);
-        u64 w2 = mmi_pcpyh(weights[2]);
-        u64 w3 = mmi_pcpyh(weights[3]);
-        u64 w4 = mmi_pcpyh(weights[4]);
-        u64 w5 = mmi_pcpyh(weights[5]);
-        u64 w6 = mmi_pcpyh(weights[6]);
-        u64 w7 = mmi_pcpyh(weights[7]);
+        uint64_t w0 = mmi_pcpyh(weights[0]);
+        uint64_t w1 = mmi_pcpyh(weights[1]);
+        uint64_t w2 = mmi_pcpyh(weights[2]);
+        uint64_t w3 = mmi_pcpyh(weights[3]);
+        uint64_t w4 = mmi_pcpyh(weights[4]);
+        uint64_t w5 = mmi_pcpyh(weights[5]);
+        uint64_t w6 = mmi_pcpyh(weights[6]);
+        uint64_t w7 = mmi_pcpyh(weights[7]);
         int i = left;
         do {
-            u64 acc, lo;
-            /* PC: pmulth / pmaddh x 7 / pmflo (MMI) in C: mmi_morph */
-            const u64 v[8] = { load64u(src), load64u(src + 6), load64u(src + 12), load64u(src + 18), load64u(src + 24), load64u(src + 30), load64u(src + 36), load64u(src + 42) };
-            const u64 wq[8] = { w0, w1, w2, w3, w4, w5, w6, w7 };
-            mmi_morph(&acc, &lo, v, wq, 8);
+            uint64_t acc, lo;
+            const uint64_t v[8] = { load64u(src), load64u(src + 6), load64u(src + 12), load64u(src + 18), load64u(src + 24), load64u(src + 30), load64u(src + 36), load64u(src + 42) };
+            const uint64_t wq[8] = { w0, w1, w2, w3, w4, w5, w6, w7 };
+            vu0g::pmaddhChain(v, wq, 8, &acc, &lo);
             dst->x = (s16)(acc >> 12);
             dst->y = (s16)(lo >> 44);
             dst->z = (s16)((acc >> 12) >> 32);

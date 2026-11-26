@@ -9,6 +9,7 @@
 #include "runtime/newlib/G007_stdio.h"                    /* qsort */
 #include "game/data/car_database_internal.h"
 #include "game/menu/framework/T495_menu_list.h"
+#include <stdint.h>
 
 namespace gt2k_menu {
 
@@ -31,7 +32,7 @@ pCell::~pCell()
 // FUNC 0x0023C120 gt2k_menu::pCell::isBefore
 int pCell::isBefore(pCell *other)
 {
-    return (u32)this < (u32)other;
+    return reinterpret_cast<uintptr_t>(this) < reinterpret_cast<uintptr_t>(other);
 }
 
 /* Slot 2: this != other. */

@@ -118,7 +118,7 @@ int CameraManager::updateMode2(RaceOrganization *org, DynamicsConductor *dc, Rac
             DesignerCamera *designer = &views[player].designer;
             if (designer->isTargetOutOfFrame(target) || designer->isNeedReset(*org, *target)) {
                 forceRecord = 1;
-                org->eventQueue.post(RACE_EVENT_ERROR, (int)"ilegal target reset.\n", 0);
+                org->eventQueue.postError("ilegal target reset.\n", 0);
             }
         }
     }
@@ -181,7 +181,7 @@ run_camera:
                     DesignerCamera *designer = &views[player].designer;
                     designer->setForceOnboard(target);
                     F_00209738(org, other, designer);
-                    org->eventQueue.post(RACE_EVENT_ERROR, (int)"TEST : Automatic ONBOARD ", 0);
+                    org->eventQueue.postError("TEST : Automatic ONBOARD ", 0);
                 }
             }
         }

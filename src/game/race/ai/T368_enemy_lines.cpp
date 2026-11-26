@@ -6,6 +6,8 @@
  * blocks, ref/data/u087/pending.md). */
 // DATA_START 0x0033DD78
 #include <new>
+#include <stdint.h>
+#include <string.h>
 #define GAME_T153_EMITS_TYPEINFO           /* UnitArena<64>'s type name */
 #include "game/race/core/T153_race_course.h"
 #include "game/race/ai/T368_enemy_lines.h"
@@ -246,12 +248,25 @@ int lines_find_sector_on_racing_line(CourseLines *cl, int *sector, f32 *height, 
     return 0;
 }
 
-/* Prepares the loaded lines once (state > 0 the first time): relocates the
- * line offsets (an empty line becomes NULL), converts the fixed point
- * values, then per node finds the runway sector (unless some node of some
- * line already has one), the course distance (line 4: + a lap from the node
- * on where it passes the start), the road height / pitch / roll / surface
- * (not for line 5).  Returns 1.  Caller: lines_init. */
+/* In-place relocation is only a 32-bit operation: the disk header has
+ * eight u32 offsets, not eight native pointers. On 64-bit hosts the course
+ * decoder must supply a separate EnemyLines header with pointers to the
+ * decoded lines, preserving state > 0 until the fixed-point pass below. */
+#if UINTPTR_MAX <= UINT32_MAX
+static Line *relocate_enemy_line32(EnemyLines *file, Line *const &slot)
+{
+    static_assert(sizeof(EnemyLines) == 0x28, "EnemyLines disk header");
+    u32 offset;
+    memcpy(&offset, &slot, sizeof(offset));
+    return offset != 0 ? reinterpret_cast<Line *>(reinterpret_cast<u8 *>(file) + offset) : NULL;
+}
+#endif
+
+/* Prepares the loaded lines once (state > 0 the first time): drops empty
+ * lines, converts the fixed-point values, then per node finds the runway
+ * sector (unless a node already has one), the course distance (line 4:
+ * + a lap after passing the start), and the road height / pitch / roll /
+ * surface (not for line 5). Returns 1. Caller: lines_init. */
 // FUNC 0x001F92F8 lines_prepare
 int lines_prepare(CourseLines *cl)
 {
@@ -267,13 +282,12 @@ int lines_prepare(CourseLines *cl)
     }
     if (raw != 0) {
         for (k = 0; k < 8; k++) {
-            Line **slot = &file->line[g_003529C0[k]];
-            if (*slot != NULL) {
-                Line *line = (Line *)((u8 *)file + (u32)*slot);
-                *slot = line;
-                if (line->count == 0)
-                    *slot = NULL;
-            }
+            Line *&line = file->line[g_003529C0[k]];
+#if UINTPTR_MAX <= UINT32_MAX
+            line = relocate_enemy_line32(file, line);
+#endif
+            if (line != NULL && line->count == 0)
+                line = NULL;
         }
         /* PC: on a scaled course the lines converted and scaled there; the
          * loop below takes them as converted (game/app/pc_course_scale.h) */

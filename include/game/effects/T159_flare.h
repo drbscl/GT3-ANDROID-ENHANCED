@@ -23,9 +23,8 @@
 #include "game/game.h"
 #include "engine/gfx/T514_gs_buffer.h"                /* GSBuffer (members occBuf, workBuf) */
 #include "game/race/core/T131_race_ps2_render.h"          /* Matrix44 (member proj) */
+#include "engine/pgl/G001_flare.h"                /* FlareWork */
 
-struct Tex1Image;                               /* G001 (pointers only) */
-struct VifModel;                                /* G001 (pointers only) */
 class type_info;                                /* T548 */
 
 /* A 3-vector (12 bytes, 4-aligned: the VU0 code moves it through GPRs with
@@ -170,13 +169,12 @@ enum {
 /* vtable 0x0032F220 (1 slot), typeinfo __tf10FlareClass 0x0019C328 (user).
  * The first polymorphic class of its hierarchy: vptr +0x23FC, after the
  * data.  Size 0x2400: a member of RacePS2Base (T130, +0x9830), built by its
- * constructor 0x0017D070.  The first 0x7C bytes are the work area of G001's
- * flare library (FlareWork, u113: flare_init .. flare_draw_sun_disc take
- * `this'): the occlusion queries of the frame are drawn into occBuf (one
- * result texel each), read back into results by flush, and each glow drawn
- * with its query's result.
- *   queries    FlareWork::queries: flare_readback restarts it, every query
- *             and every occluded draw counts one; flush keeps it in queryCount.
+ * constructor 0x0017D070. In retail the first 0x7C bytes were G001's
+ * FlareWork. The native object embeds that record directly. The occlusion
+ * queries of the frame are drawn into occBuf (one result texel each), read
+ * back into results by flush, and each glow drawn with its query's result.
+ *   work.queries  flare_readback restarts it, every query and every
+ *                 occluded draw counts one; flush keeps it in queryCount.
  *   flareBin  the glow model of the lamps and sources (relocated by
  *             vif_model_relocate); NULL: flare_sun_model_b.
  *   results    the read-back occlusion results (64 x 8 RGBA32, 0x800 bytes;
@@ -249,9 +247,7 @@ public:
     int  F_0019C318();                          /* 0x0019C318 returns 0 (no callers) */
     void setSunType(int type);                  /* 0x0019C320 (no callers: T178 stores it) */
 
-    u8               unk_000[8];                /* 0x000 G001's FlareWork: occVram, occHeight */
-    int              queries;                   /* 0x008 FlareWork::queries: the frame's occlusion queries (u055 queries) */
-    u8               unk_00C[0x70];             /* 0x00C the rest of FlareWork (0x7C bytes) */
+    FlareWork        work;                     /* G001's native occlusion state */
     Tex1Image       *glareImg;                  /* 0x07C race/glare.img (FlareWork tex[0]: the models' texture 1) */
     VifModel        *flareBin;                  /* 0x080 race/flare.bin, the glow model (NULL: flare_sun_model_b) */
     Tex1Image       *modelTex2;                 /* 0x084 FlareWork tex[1], the models' texture 2 (? never set; u055 modelTex2) */
