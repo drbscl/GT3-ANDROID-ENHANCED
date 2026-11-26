@@ -119,7 +119,6 @@ double clamp_buffer(double ms)
 }
 /* the volumes ([Audio] MenuBgm .. ReplaySe, percent) */
 const char *const kVolumeKeys[kVolumeCount] = {"MenuBgm", "RaceBgm", "ReplayBgm", "MenuSe", "RaceSe", "ReplaySe"};
-const int kVolumeDefaults[kVolumeCount] = {100, 50, 50, 100, 100, 100};
 std::atomic<int> g_volume[kVolumeCount] = {{100}, {50}, {50}, {100}, {100}, {100}};
 
 int clamp_volume(int percent)

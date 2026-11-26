@@ -45,8 +45,12 @@ if(ANDROID)
     )
     target_link_libraries(gt3_android_kernel PRIVATE log)
 
-    add_library(gt3_android_language STATIC ../../src/platform/language.cpp language_settings.cpp)
-    target_link_libraries(gt3_android_language PUBLIC gt3_android_disc PRIVATE gt3_android_kernel)
+    add_library(gt3_android_settings STATIC settings.cpp)
+    target_compile_features(gt3_android_settings PRIVATE cxx_std_17)
+    target_include_directories(gt3_android_settings PRIVATE ../../src)
+
+    add_library(gt3_android_language STATIC ../../src/platform/language.cpp)
+    target_link_libraries(gt3_android_language PUBLIC gt3_android_disc PRIVATE gt3_android_settings gt3_android_kernel)
 
     add_library(gt3_android_pad STATIC pad.cpp)
     target_compile_features(gt3_android_pad PRIVATE cxx_std_17)
@@ -107,7 +111,7 @@ if(ANDROID)
     )
     target_compile_definitions(gt3_android_iop_sound PRIVATE GT3_PC=1)
     target_compile_options(gt3_android_iop_sound PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
-    target_link_libraries(gt3_android_iop_sound PUBLIC gt3_sound_native PRIVATE gt3_android_kernel)
+    target_link_libraries(gt3_android_iop_sound PUBLIC gt3_sound_native PRIVATE gt3_android_settings gt3_android_kernel)
 
     add_library(gt3_android_audio STATIC audio.cpp)
     target_link_libraries(gt3_android_audio PUBLIC gt3_sound_native PRIVATE gt3_android_kernel OpenSLES)
@@ -203,13 +207,24 @@ if(ANDROID)
     target_compile_features(gt3_android_media PRIVATE cxx_std_17)
     target_link_libraries(gt3_android_media PRIVATE gt3_android_disc gt3_android_kernel gt3_sound_native)
 
+    add_library(gt3_android_render_context STATIC
+        ../../src/engine/gfx/T512_render_context.cpp
+        ../../src/engine/gfx/T513_vram_allocator.cpp
+        ../../src/engine/gfx/T514_gs_buffer.cpp)
+    target_compile_definitions(gt3_android_render_context PRIVATE GT3_PC=1)
+    target_compile_options(gt3_android_render_context PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
+    target_link_libraries(gt3_android_render_context PRIVATE
+        gt3_android_pgl gt3_android_heap gt3_android_format gt3_android_worker)
+
     add_library(gt3_android_movie STATIC
         ../../src/engine/media/T529_mpegif.cpp
         ../../src/engine/media/mpeg_player_pc.cpp
-        ../../src/engine/pdi/T522_pdimpeg.cpp)
+        ../../src/engine/pdi/T522_pdimpeg.cpp
+        ../../src/game/menu/framework/T253_menu_bg_movie.cpp)
     target_compile_definitions(gt3_android_movie PRIVATE GT3_PC=1)
     target_compile_options(gt3_android_movie PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
-    target_link_libraries(gt3_android_movie PRIVATE gt3_android_media gt3_android_volume gt3_android_kernel)
+    target_link_libraries(gt3_android_movie PRIVATE
+        gt3_android_media gt3_android_volume gt3_android_kernel gt3_android_render_context)
 
     add_library(gt3_android_iop_boot STATIC
         ../../src/game/app/T008_build_switches.cpp

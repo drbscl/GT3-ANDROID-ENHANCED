@@ -713,6 +713,7 @@ int audio_generation();
  * once.  Not an output change (audio_generation stays). */
 enum class Volume { menuBgm, raceBgm, replayBgm, menuSe, raceSe, replaySe };
 constexpr int kVolumeCount = 6;
+inline constexpr int kVolumeDefaults[kVolumeCount] = {100, 50, 50, 100, 100, 100};
 int volume(Volume v);
 void set_volume(Volume v, int percent);
 int volume_default(Volume v);
