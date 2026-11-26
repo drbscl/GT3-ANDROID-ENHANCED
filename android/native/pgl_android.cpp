@@ -421,6 +421,12 @@ void pglr_texture_source(const void *tex1Image, uint32_t vramBase, uint64_t tex0
     }
 }
 
+void pglr_readback(uint32_t sbp, uint32_t sbw, uint32_t spsm, int sx, int sy, int w, int h,
+                   void *dst, PglrReadbackFunc callback, uintptr_t madr, uint32_t arg)
+{
+    add(CMD_READBACK, CmdReadback{sbp, sbw, spsm, sx, sy, w, h, dst, callback, madr, arg, 0});
+}
+
 void pglr_sub_begin(const void *header)
 {
     recording = &sublists[header];

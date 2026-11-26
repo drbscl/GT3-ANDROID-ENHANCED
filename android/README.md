@@ -56,6 +56,7 @@ The Android renderer reports native surface dimensions and EGL swap timing throu
 The Android GS backend keeps Tex1 sets that did not fit in VRAM in a separate texture space. The ARM64 emulator switched between an overflow texture and a resident texture with the same GS address through the original `gfx_set_texture_regs`, and verified both pixel values.
 Menu factory tables carry both pointer and scalar arguments at native width without changing serialized menu layouts. The ARM64 emulator verified hook lookup and dispatch with a function pointer and object address, and ran the original arcade fade's animation callback.
 The original image-pack loader opens the retail race HUD's `display.imgs` on ARM64. Its native texture headers borrow the pixel and palette data from the loaded pack. The emulator found 50 named images in the PAL British-English HUD and checked a texture's transfer data and missing-image lookup.
+The original `gs_download_image` call can read back an RGBA target on Android. The ARM64 emulator checked a cropped readback's row order and bytes and a scaled target's downsampled result.
 
 All 529 shared game translation units have compiled to ARMv7 objects containing the original `gt3_main`; this is not yet a linked game binary. The physics worker also ran on the ARM64 emulator and inherited the game thread's floating-point rounding mode. ARM64 game data layout and remaining native graphics and platform services still block linking the startup into the APK.
 

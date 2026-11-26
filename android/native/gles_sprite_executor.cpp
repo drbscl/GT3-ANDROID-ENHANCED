@@ -92,6 +92,7 @@ bool GlesSpriteExecutor::command(pglr::CmdType type, const void *payload)
     case pglr::CMD_STRIP: return draw_strip(*static_cast<const pglr::CmdStrip *>(payload));
     case pglr::CMD_TRI16: return draw_tri16(*static_cast<const pglr::CmdTri16 *>(payload));
     case pglr::CMD_GIF: return gif(*static_cast<const pglr::CmdGif *>(payload));
+    case pglr::CMD_READBACK: return readback(*static_cast<const pglr::CmdReadback *>(payload));
     default: return false;
     }
 }
@@ -148,6 +149,44 @@ bool GlesSpriteExecutor::prepare(Frame &frame)
     glClearDepthf(0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     frame.needsClear = false;
+    return true;
+}
+
+bool GlesSpriteExecutor::readback(const pglr::CmdReadback &read)
+{
+    auto it = targets_.find(read.sbp);
+    if (read.flags || !read.dst || read.spsm != gs::PSMCT32 || it == targets_.end())
+        return false;
+    auto &frame = it->second;
+    if (!frame.declared || read.w <= 0 || read.h <= 0 || read.sx < 0 || read.sy < 0 ||
+        read.sx > frame.width - read.w || read.sy > frame.height - read.h || !prepare(frame))
+        return false;
+
+    const auto &target = frame.target;
+    const int dw = target.width(), dh = target.height();
+    int x = read.sx, y = frame.height - read.sy - read.h;
+    GLuint source = target.framebuffer();
+    if (dw != frame.width || dh != frame.height) {
+        if (!readbackTarget_.resize(read.w, read.h))
+            return false;
+        const auto scaleX = [&](int v) { return v * dw / frame.width; };
+        const auto scaleY = [&](int v) { return v * dh / frame.height; };
+        glDisable(GL_SCISSOR_TEST);
+        source = readbackTarget_.framebuffer();
+        target.blit(source, {scaleX(x), scaleY(y), scaleX(x + read.w), scaleY(y + read.h)},
+                    {0, 0, read.w, read.h}, GL_NEAREST);
+        x = y = 0;
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
+    glReadPixels(x, y, read.w, read.h, GL_RGBA, GL_UNSIGNED_BYTE, read.dst);
+    if (glGetError() != GL_NO_ERROR)
+        return false;
+    const size_t stride = size_t(read.w) * 4;
+    auto *pixels = static_cast<uint8_t *>(read.dst);
+    for (int i = 0; i < read.h / 2; ++i)
+        std::swap_ranges(pixels + i * stride, pixels + (i + 1) * stride, pixels + (read.h - 1 - i) * stride);
+    if (read.cb)
+        read.cb(read.madr, read.arg);
     return true;
 }
 

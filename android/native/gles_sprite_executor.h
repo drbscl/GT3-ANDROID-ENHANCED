@@ -47,6 +47,7 @@ private:
     bool execute(const pglr::CmdList &list, const Sublists *sublists, unsigned depth);
     bool command(pglr::CmdType type, const void *payload);
     bool define_target(const pglr::CmdTarget &target);
+    bool readback(const pglr::CmdReadback &read);
     static bool prepare(Frame &frame);
     bool draw(const pglr::CmdPrim &prim);
     bool draw(uint32_t bits, const pgl::prim::GsVertex *vertices, int count,
@@ -87,6 +88,7 @@ private:
     gstex::ClutBuffer clut_;
     GlesTextureStaging staging_;
     GlesSprites sprites_;
+    GlesRenderTarget readbackTarget_;
     std::vector<GlesSprites::Vertex> projected_;
     uint64_t uploadGeneration_ = 1;
     uint64_t paletteGeneration_ = 1;
