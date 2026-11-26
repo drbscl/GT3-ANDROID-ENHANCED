@@ -17,7 +17,9 @@
  * uses no game kernel call. */
 #include "engine/pdi/T521_pdibgm.h"
 #include "engine/pdi/pdi_internal.h"
+#ifdef _WIN32
 #include "engine/media/native/mp4_movie.h"      /* PC: Mp4AudioReader, MfScope: an .mp3 */
+#endif
 #include "engine/sound/native/bgm_files.h"      /* PC: bgm_probe (an .mp3's length) */
 #include "engine/sound/native/sound_native.h"
 #include "platform/disc.h"
@@ -25,7 +27,9 @@
 #include "platform/settings.h"                  /* PC: the player's music volumes */
 
 #include <algorithm>
+#ifdef _WIN32
 #include <vector>
+#endif
 
 /* x clamped to [lo, hi]: max.s then min.s, volatile asm statements as every
  * max.s / min.s of the image behaves (u018's T055, u032's T077); an inline
@@ -112,6 +116,7 @@ int bgm_source_read(void *user, uint32_t offset, void *dst, uint32_t size)
     return disc::read_bytes(s->base + offset, dst, size) ? (int)size : -1;
 }
 
+#ifdef _WIN32
 /* PC: an .mp3 (docs/sound.md 2.4): Media Foundation decodes it
  * (Mp4AudioReader), on the BGM player's feeder thread, which opens it too
  * (snd_native_bgm_start_decoded: nothing of it on the game thread but its
@@ -210,6 +215,7 @@ int mp3_start(const char *hostName, const spu2::BgmFileInfo &info, int loop, con
     dec.seek = mp3_seek;
     return snd_native_bgm_start_decoded_from(&dec, loop, from);
 }
+#endif
 
 } // namespace
 
@@ -233,10 +239,8 @@ void pdibgm_start(int lsn, int sectors, int arg, int bufSize, const char *hostNa
     g_002FCE00.time  = -1;
     g_002FCE00.ended = 0;
 
-    /* the previous stream's feeder ends before its source is reused */
-    snd_native_bgm_stop();
-    delete g_mp3;                               /* PC: (its feeder ended) */
-    g_mp3 = NULL;
+    /* The previous stream's feeder ends before its source is reused. */
+    pdibgm_stop();
     if (g_bgmSource.host && g_bgmSource.hostFd >= 0)
         host_file_close(g_bgmSource.hostFd);
     g_bgmSource.host = hostName != NULL && hostName[0] != '\0';
@@ -261,10 +265,14 @@ void pdibgm_start(int lsn, int sectors, int arg, int bufSize, const char *hostNa
      * feeder thread, which reads the samples too) */
     spu2::BgmFileInfo info;
     const bool known = spu2::bgm_probe(bgm_source_read, &g_bgmSource, g_bgmSource.size, &info, true);
-    if (snd_native_bgm_start_from(bgm_source_read, &g_bgmSource, arg, g_pcFrom) != 0 &&
-        !(g_bgmSource.host && known && mp3_start(hostName, info, arg, g_pcFrom) == 0)) {
+    bool started = snd_native_bgm_start_from(bgm_source_read, &g_bgmSource, arg, g_pcFrom) == 0;
+#ifdef _WIN32
+    if (!started && g_bgmSource.host && known)
+        started = mp3_start(hostName, info, arg, g_pcFrom) == 0;
+#endif
+    if (!started) {
         if (g_bgmSource.host)
-            printf("pdibgm: %s is not a .wav, an .mp3 or an .ads the game plays\n", hostName);
+            printf("pdibgm: unsupported music file: %s\n", hostName);
         else
             printf("pdibgm: the stream at lsn %d is not an .ads\n", lsn);
         return;
@@ -314,8 +322,10 @@ void pdibgm_resume(void)
 void pdibgm_stop(void)
 {
     snd_native_bgm_stop();                      /* PC: 'PBGM' fno 2 */
+#ifdef _WIN32
     delete g_mp3;                               /* PC: an .mp3's reader (its feeder ended) */
     g_mp3 = NULL;
+#endif
 }
 
 /* Callers: RaceBGMPS2::update (0x0017DDF0), ads_set_volume (0x0022AC78),

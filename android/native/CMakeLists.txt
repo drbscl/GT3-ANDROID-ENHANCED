@@ -152,6 +152,7 @@ if(ANDROID)
         ../../src/engine/pdi/T523_pdipipe.cpp
         ../../src/engine/pdistd/T536_bit_stream_buffer.cpp
         ../../src/engine/pdistd/T537_gzip_inflate.cpp
+        ../../src/engine/system/scf_lock.cpp
     )
     target_compile_definitions(gt3_android_volume PRIVATE GT3_PC=1)
     target_compile_options(gt3_android_volume PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
