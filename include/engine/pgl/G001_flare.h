@@ -547,6 +547,34 @@ typedef struct GsTexRegs {
 } GsTexRegs;
 EGCS_SIZE(GsTexRegs, 0x28);
 
+/* The CLUT animation records of a Tex1 set. */
+typedef struct ClutKey {
+    f32  time;              /* 0x00 duration; negative = hold on this key */
+    u32 *palette;           /* 0x04 nColors RGBA32 colours */
+} ClutKey;
+
+typedef struct ClutAnimChannel {
+    u16      id;            /* 0x00 */
+    u16      mode;          /* 0x02 0 loop, 1 ping-pong, 2 once, else hold */
+    u16      nColors;       /* 0x04 */
+    u16      nKeys;         /* 0x06 */
+    u32     *dest;          /* 0x08 destination CLUT colours */
+    ClutKey *keys;          /* 0x0C */
+    u16      cur;           /* 0x10 */
+    u16      next;          /* 0x12 */
+    f32      time;          /* 0x14 */
+    f32      lerp;          /* 0x18 weight of keys[cur] */
+    s16      hold;          /* 0x1C > 0: frozen */
+    s8       dir;           /* 0x1E ping-pong direction */
+    u8       dirty;         /* 0x1F */
+} ClutAnimChannel;
+
+typedef struct ClutAnimTable {
+    u16              count; /* 0x00 */
+    u16              pad02;
+    ClutAnimChannel *ch;    /* 0x04 */
+} ClutAnimTable;
+
 /* One upload record of a 'Tex1' texture set (Tex1Image.xfer, stride 0xC):
  * the pixels and the upper word of their BITBLTBUF (tex1_set_vram_base /
  * tex1_upload_*; u023 builds one on the stack for an icon upload). */
@@ -574,7 +602,7 @@ typedef struct Tex1Image {
     u16    nXfer;               /* 0x16 Tex1Xfer entries */
     struct GsTexRegs *tex;      /* 0x18 per-texture GS register blocks (stride 0x28) */
     struct Tex1Xfer *xfer;      /* 0x1C upload list */
-    u32   *ptrTable;            /* 0x20 {count, ptr[count]}: picture / CLUT variations */
+    uintptr_t *ptrTable;        /* 0x20 {count, ptr[count]}: native variation table */
     struct ClutAnimTable *clutAnim; /* 0x24 */
     u8     unk_28[8];           /* 0x28 zero in startupa.img */
 } Tex1Image;

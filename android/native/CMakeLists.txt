@@ -152,6 +152,7 @@ if(ANDROID)
     add_library(gt3_android_fonts STATIC
         ../../src/engine/text/kanji_file.cpp
         ../../src/engine/text/bitmap_font_file.cpp
+        ../../src/engine/pgl/tex1_file.cpp
         ../../src/engine/pgl/native/gs_tex1.cpp
     )
     target_link_libraries(gt3_android_fonts PUBLIC gt3_android_gs PRIVATE gt3_android_kernel)

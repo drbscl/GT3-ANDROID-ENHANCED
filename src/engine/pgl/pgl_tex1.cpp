@@ -160,7 +160,7 @@ Tex1Image *tex1_relocate(Tex1Image *img)
             RELOC(img->xfer[i].data, delta);
     }
     if (img->ptrTable != NULL) {
-        u32 *p;
+        uintptr_t *p;
         int n;
 
         RELOC(img->ptrTable, delta);
@@ -168,7 +168,7 @@ Tex1Image *tex1_relocate(Tex1Image *img)
         n = (int)*p++;
         while (n--) {
             if (*p != 0)
-                *p += (u32)delta;
+                *p += (uintptr_t)delta;
             p++;
         }
     }
@@ -253,19 +253,19 @@ typedef union U113Tex0 {
  * and CSA. */
 void tex1_select_variation(Tex1Image *img, int index)
 {
-    u32 *p = img->ptrTable;
+    const uintptr_t *table = img->ptrTable;
     u64 vb;
     int n;
 
-    if (p == NULL)
+    if (table == NULL)
         return;
     if (index < 0)
         return;
-    n = (int)*p++;
-    if (!(index < n))
+    n = (int)*table++;
+    if (!(index < n) || table[index] == 0)
         return;
     vb = img->vramBase;
-    p = (u32 *)p[index];
+    const u32 *p = reinterpret_cast<const u32 *>(table[index]);
     n = (int)*p++;
     n &= 0xFFFF;
     while (n--) {
@@ -287,8 +287,8 @@ void clut_anim_channel_reset(ClutAnimChannel *ch)
     ch->lerp = 1.0f;
     ch->cur = 0;
     ch->hold = 0;
-    ch->next = (ch->nKeys != 0);
-    if (ch->keys[0].time < ch->time)
+    ch->next = ch->nKeys > 1;
+    if (ch->nKeys && ch->keys[0].time < ch->time)
         ch->hold = 1;
 }
 
@@ -302,7 +302,7 @@ void clut_anim_channel_apply(ClutAnimChannel *ch)
     u32 *dst;
     u32 n;
 
-    if (ch->dirty == 0)
+    if (ch->dirty == 0 || !ch->nKeys)
         return;
 
     w  = (s32)(ch->lerp * 4096.0f);
@@ -352,7 +352,7 @@ static inline void clut_anim_channel_step(ClutAnimChannel *ch, float dt)
     f32 t;
     f32 prev;
 
-    if (ch->hold > 0)
+    if (ch->hold > 0 || ch->nKeys <= 1)
         return;
     prev = ch->time;
     t = prev + dt;
@@ -576,7 +576,7 @@ void clut_anim_table_relocate(ClutAnimTable *tbl, s32 delta)
 // FUNC 0x002496B0 tex1_variation_count
 u32 tex1_variation_count(Tex1Image *img)
 {
-    u32 *tbl = img->ptrTable;
+    const uintptr_t *tbl = img->ptrTable;
 
     if (tbl == NULL)
         return 0;

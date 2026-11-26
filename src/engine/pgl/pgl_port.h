@@ -354,34 +354,6 @@ typedef struct KanaPage {
 
 enum { MATSCALE_AMBIENT = 0, MATSCALE_DIFFUSE = 1, MATSCALE_SPECULAR = 2, MATSCALE_EMISSION = 3 };
 
-/* The CLUT animation records of a Tex1 set. */
-typedef struct ClutKey {
-    f32  time;              /* 0x00 duration; negative = hold on this key */
-    u32 *palette;           /* 0x04 nColors RGBA32 colours */
-} ClutKey;
-
-typedef struct ClutAnimChannel {
-    u16      id;            /* 0x00 */
-    u16      mode;          /* 0x02 0 loop, 1 ping-pong, 2 once, else hold */
-    u16      nColors;       /* 0x04 */
-    u16      nKeys;         /* 0x06 */
-    u32     *dest;          /* 0x08 destination CLUT colours */
-    ClutKey *keys;          /* 0x0C */
-    u16      cur;           /* 0x10 */
-    u16      next;          /* 0x12 */
-    f32      time;          /* 0x14 */
-    f32      lerp;          /* 0x18 weight of keys[cur] */
-    s16      hold;          /* 0x1C > 0: frozen */
-    s8       dir;           /* 0x1E ping-pong direction */
-    u8       dirty;         /* 0x1F */
-} ClutAnimChannel;
-
-typedef struct ClutAnimTable {
-    u16              count; /* 0x00 */
-    u16              pad02;
-    ClutAnimChannel *ch;    /* 0x04 */
-} ClutAnimTable;
-
 /* Weather particles (particles.c). */
 typedef struct WeatherDrop {
     f32 pos[4];         /* 0x00 x, y, z, 1 */

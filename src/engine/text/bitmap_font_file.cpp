@@ -1,8 +1,9 @@
 #include "engine/text/bitmap_font_file.h"
 
 #include "engine/pgl/G001_flare.h"
-#include "engine/pgl/native/gs_tex1.h"
+#include "engine/pgl/tex1_file.h"
 
+#include <cassert>
 #include <cstring>
 #include <new>
 #include <vector>
@@ -36,7 +37,7 @@ struct Storage {
 };
 struct FaceData {
     Face face;
-    gstex::Tex1Set texture;
+    size_t textureOffset, textureWords;
     size_t glyphCount;
 };
 
@@ -95,18 +96,14 @@ FontSet *bitmap_font_decode(void *bytes, size_t length, void *(*alloc)(size_t))
             if ((g.left && !range(length, g.left, d.kernRows)) || (g.right && !range(length, g.right, d.kernRows)))
                 return nullptr;
         }
-        // Bitmap faces use static palettes. Other Tex1 owners handle anims and variations.
-        if (read<uint32_t>(raw + t + 0x20) || read<uint32_t>(raw + t + 0x24) ||
-            !gstex::tex1_parse(raw, length, t, entry.texture) || entry.texture.tex.empty())
+        const auto texBytes = tex1_file_size(raw, length, t);
+        if (!texBytes || !read<uint16_t>(raw + t + 0x14))
             return nullptr;
-        for (const auto &u : entry.texture.uploads)
-            if (!u.data || u.bytes != gstex::image_bytes(u.t.dpsm, u.t.w, u.t.h))
-                return nullptr;
+        entry.textureOffset = t;
+        entry.textureWords = (texBytes + sizeof(uint64_t) - 1) / sizeof(uint64_t);
         reserve<PglFont>(nativeBytes, 1);
-        reserve<Tex1Image>(nativeBytes, 1);
+        reserve<uint64_t>(nativeBytes, entry.textureWords);
         reserve<FontGlyph>(nativeBytes, entry.glyphCount);
-        reserve<GsTexRegs>(nativeBytes, entry.texture.tex.size());
-        reserve<Tex1Xfer>(nativeBytes, entry.texture.uploads.size());
         if (nativeBytes > 64u << 20)
             return nullptr;
     }
@@ -129,12 +126,11 @@ FontSet *bitmap_font_decode(void *bytes, size_t length, void *(*alloc)(size_t))
     for (unsigned i = 0; i < h.count; ++i) {
         const auto &entry = faces[i];
         const auto &d = entry.face;
-        const auto &tex = entry.texture;
         auto *f = new (memory + reserve<PglFont>(used, 1)) PglFont{};
-        auto *t = new (memory + reserve<Tex1Image>(used, 1)) Tex1Image{};
+        auto *t = tex1_file_build(memory + reserve<uint64_t>(used, entry.textureWords),
+                                 entry.textureWords * sizeof(uint64_t), raw, length, entry.textureOffset);
+        assert(t); // The source and layout were already validated in the sizing pass.
         auto *glyphs = reinterpret_cast<FontGlyph *>(memory + reserve<FontGlyph>(used, entry.glyphCount));
-        auto *regs = reinterpret_cast<GsTexRegs *>(memory + reserve<GsTexRegs>(used, tex.tex.size()));
-        auto *xfer = reinterpret_cast<Tex1Xfer *>(memory + reserve<Tex1Xfer>(used, tex.uploads.size()));
         *f = {reinterpret_cast<const char *>(raw + d.name), entry.glyphCount ? glyphs : nullptr,
               d.first, d.last, d.width, d.lineHeight, d.ascent, d.kernRows, d.kanjiW, d.kanjiH, d.kanjiX, d.kanjiY, {}, t};
         std::memcpy(f->unk_14, d.extra, sizeof(d.extra));
@@ -145,24 +141,6 @@ FontSet *bitmap_font_decode(void *bytes, size_t length, void *(*alloc)(size_t))
             new (glyphs + j) FontGlyph{g.bearingX, g.bearingY, g.w, g.h, g.advance, g.u, g.v,
                 g.left ? reinterpret_cast<const s8 *>(raw + g.left) : nullptr,
                 g.right ? reinterpret_cast<const s8 *>(raw + g.right) : nullptr};
-        }
-        t->magic = 0x31786554;
-        t->self = t;
-        t->size = tex.size;
-        t->vramBase = tex.vramBase;
-        t->vramSize = tex.vramSize;
-        t->nTex = tex.tex.size();
-        t->nXfer = tex.uploads.size();
-        t->tex = regs;
-        t->xfer = t->nXfer ? xfer : nullptr;
-        for (size_t j = 0; j < tex.tex.size(); ++j) {
-            const auto &r = tex.tex[j];
-            new (regs + j) GsTexRegs{r.tex0, r.tex1, r.miptbp1, r.miptbp2, r.clamp};
-        }
-        for (size_t j = 0; j < tex.uploads.size(); ++j) {
-            const auto &u = tex.uploads[j];
-            new (xfer + j) Tex1Xfer{const_cast<uint8_t *>(u.data), static_cast<u16>(u.t.dbp), static_cast<u8>(u.t.dbw),
-                                  static_cast<u8>(u.t.dpsm), static_cast<u16>(u.t.w), static_cast<u16>(u.t.h)};
         }
     }
     return &set;
