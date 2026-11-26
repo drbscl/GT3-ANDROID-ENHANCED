@@ -4,11 +4,15 @@
 #include "game/sound/T466_bgm_ads.h"
 #include "engine/io/file_missing.h"             /* PC: IO_PATH_MAX (ads_play's paths) */
 #include "game/app/pc_bgm_list.h"               /* PC: bgm/ads.txt, a file's other format */
+#if UINTPTR_MAX > UINT32_MAX
+#include "game/sound/bgm_archive.h"
+#endif
 
 /* .sdata: the pointer first (written at its definition), then the
  * functions' short literals ("bgm/", "i_"). */
 AdsInf *g_adsInf = NULL;                        /* 0x00352B00 */
 
+#if UINTPTR_MAX <= UINT32_MAX
 /* Relocates the beat markers of a track: base = this, times[] += delta. */
 // FUNC 0x0022AA78 bgm_markers_relocate
 void bgm_markers_relocate(BgmMarkers *m)
@@ -37,17 +41,22 @@ void ads_inf_relocate(AdsInf *inf)
             bgm_markers_relocate(inf->group[group].tracks[track].markers);
     }
 }
+#endif
 
 // FUNC 0x0022ABB0 ads_init
 void ads_init(void)
 {
     if (g_adsInf == NULL) {
+#if UINTPTR_MAX > UINT32_MAX
+        AdsInf *inf = bgm_load_ads_archive("bgm/ads.inf");
+#else
         /* PC: the plain-text list bgm/ads.txt when there is one, built in
          * ads.inf's layout (pc_bgm_list.h); else ads.inf */
         AdsInf *inf = (AdsInf *)pc_ads_list_load();
         if (inf == NULL)
             inf = (AdsInf *)file_read_blocking("bgm/ads.inf", NULL, 0, 1, &vol_device_object);
         ads_inf_relocate(inf);
+#endif
         g_adsInf = inf;
     }
 }
@@ -59,6 +68,9 @@ void ads_term(void)
 
     if (inf != NULL) {
         g_adsInf = NULL;
+#if UINTPTR_MAX > UINT32_MAX
+        free(inf->archive);
+#endif
         free(inf);
     }
 }

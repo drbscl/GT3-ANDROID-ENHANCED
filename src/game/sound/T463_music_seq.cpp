@@ -4,6 +4,9 @@
 #include "game/sound/T463_music_seq.h"
 #include "game/app/pc_sound.h"              /* PC: the sound flush per game tick */
 #include "platform/settings.h"              /* PC: the player's menu music volume */
+#if UINTPTR_MAX > UINT32_MAX
+#include "game/sound/bgm_archive.h"
+#endif
 
 /* The data, in retail's order: initialised words are written where they are
  * defined.  The group table's names are written just before it, each in the
@@ -65,6 +68,7 @@ static int music_pc_volume(void)
     return vol;
 }
 
+#if UINTPTR_MAX <= UINT32_MAX
 // FUNC 0x0022AF18 music_inf_relocate
 void music_inf_relocate(MusicInf *inf)
 {
@@ -75,6 +79,7 @@ void music_inf_relocate(MusicInf *inf)
     for (group = 0; group < inf->ngroups; group++)
         bgm_tracklist_relocate(&inf->group[group], delta, 0);
 }
+#endif
 
 /* Stops the sequence player if a sequence plays (no lock). */
 // FUNC 0x0022AF98 music_seq_stop
@@ -149,10 +154,16 @@ void music_init(void)
 
     g_musicSema = create_mutex_sema(1);
     g_musicSeqPlaying = 0;
+#if UINTPTR_MAX > UINT32_MAX
+    inf = bgm_load_music_archive("music/music.inf");
+#else
     inf = (MusicInf *)file_read_blocking("music/music.inf", NULL, 0, 1, &vol_device_object);
     music_inf_relocate(inf);
+#endif
     g_musicInf = inf;
     for (group = 0; group < inf->ngroups; group++) {
+        if (inf->group[group].count == 0)
+            continue;
         const char *name = inf->group[group].tracks->group;
         for (i = 0; i < MUSIC_GROUP_COUNT; i++) {
             if (strcmp(name, g_musicGroups[i].name) == 0) {
@@ -187,6 +198,9 @@ void music_term(void)
 
     snd_shutdown();                         /* 0x00268430 */
     music_unload();
+#if UINTPTR_MAX > UINT32_MAX
+    free(g_musicInf->archive);
+#endif
     free(g_musicInf);
     DisableIntc(INTC_VBLANK_E);
     RemoveIntcHandler(INTC_VBLANK_E, g_musicVblankHandler);

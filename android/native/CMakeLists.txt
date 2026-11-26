@@ -156,6 +156,11 @@ if(ANDROID)
     )
     target_link_libraries(gt3_android_fonts PUBLIC gt3_android_gs PRIVATE gt3_android_kernel)
 
+    add_library(gt3_android_bgm_archives STATIC ../../src/game/sound/bgm_archive.cpp)
+    target_compile_definitions(gt3_android_bgm_archives PRIVATE GT3_PC=1)
+    target_compile_options(gt3_android_bgm_archives PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
+    target_link_libraries(gt3_android_bgm_archives PRIVATE gt3_android_volume gt3_android_kernel)
+
     option(GT3_ANDROID_TEST_KERNEL "Build the existing EE scheduler test for adb shell" OFF)
     if(GT3_ANDROID_TEST_KERNEL)
         add_executable(schedtest ../../tools/schedtest/main.cpp)

@@ -122,7 +122,11 @@ enum {
  * loads it with lwu (zero-extended) for the 64-bit (long) delta. */
 struct AdsInf {
     u8           unk_00[8];                     /* 0x00 */
-    u32          base;                          /* 0x08 the address it was built for */
+#if UINTPTR_MAX > UINT32_MAX
+    void        *archive;                      /* owns strings and marker samples */
+#else
+    u32          base;                         /* 0x08 the address it was built for */
+#endif
     u32          total;                         /* 0x0C tracks of all groups */
     BgmTrackList group[ADS_GROUP_COUNT];        /* 0x10 */
 };
@@ -130,10 +134,18 @@ struct AdsInf {
 /* music/music.inf: named groups of tracks (BgmTrack.seq = the sequence). */
 struct MusicInf {
     u8           unk_00[8];                     /* 0x00 */
-    u32          base;                          /* 0x08 the address it was built for */
+#if UINTPTR_MAX > UINT32_MAX
+    void        *archive;                      /* owns strings */
+#else
+    u32          base;                         /* 0x08 the address it was built for */
+#endif
     u32          ngroups;                       /* 0x0C */
     u32          total;                         /* 0x10 tracks of all groups */
+#if UINTPTR_MAX > UINT32_MAX
+    BgmTrackList *group;                        /* [ngroups] */
+#else
     BgmTrackList group[1];                      /* 0x14 [ngroups] */
+#endif
 };
 
 /* The music group table (.data of T463): the name of music group i (as

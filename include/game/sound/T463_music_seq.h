@@ -20,7 +20,9 @@
 struct BgmTrackList;                            /* T466_bgm_ads.h */
 struct MusicInf;                                /* u104: music/music.inf */
 
+#if UINTPTR_MAX <= UINT32_MAX
 void music_inf_relocate(struct MusicInf *inf);              /* 0x0022AF18 */
+#endif
 /* Stops the sequence player if a sequence plays (no lock). */
 void music_seq_stop(void);                                  /* 0x0022AF98 */
 /* INTC_VBLANK_E handler: wakes the music thread. */

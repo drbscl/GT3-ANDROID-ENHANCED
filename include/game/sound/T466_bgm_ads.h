@@ -73,10 +73,12 @@ EGCS_SIZE(BgmTrackList, 0x8);
  * markers). */
 typedef BgmTrack MusicInfo;
 
+#if UINTPTR_MAX <= UINT32_MAX
 /* base = this, times[] relocated. */
 void bgm_markers_relocate(struct BgmMarkers *m);                /* 0x0022AA78 */
 /* The 17 groups, their tracks (with the marker pointers) and markers. */
 void ads_inf_relocate(struct AdsInf *inf);                      /* 0x0022AAB8 */
+#endif
 void ads_init(void);                                            /* 0x0022ABB0 loads bgm/ads.inf (once) */
 void ads_term(void);                                            /* 0x0022AC08 */
 /* The tracks of ADS group `group' (-1: all the tracks of ads.inf). */
