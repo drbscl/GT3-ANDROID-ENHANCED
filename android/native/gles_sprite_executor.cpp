@@ -252,7 +252,9 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
 {
     const auto &r = contexts_[(bits & prim::PRIM_CTXT) != 0];
     const auto state = gs::translate(r, bits);
-    if (state.prim.type != gs::PrimType::Sprite || state.date || state.fog || state.scanmask || state.inexact)
+    constexpr uint16_t manualBlendFlags = gs::INEXACT_BLEND_FORM | gs::INEXACT_BLEND_FIX | gs::INEXACT_BLEND_AD;
+    if (state.prim.type != gs::PrimType::Sprite || state.date || state.fog || state.scanmask ||
+        (state.inexact & ~manualBlendFlags))
         return false;
     const auto reg = gs::decodeFrame(r.reg[gs::REG_FRAME]);
     const auto frameBlock = reg.fbp * gstex::GS_PAGE_BLOCKS;
@@ -288,9 +290,12 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
                  (bits & prim::PRIM_FULL_COLOR) != 0, filter.mmag != 0};
         sampling = &input;
     }
-    if (!blend(state.blend) || !prepare(frame))
+    if (!prepare(frame))
         return false;
     frame.target.bind();
+    const bool manualBlend = !blend(state.blend);
+    if (manualBlend)
+        glDisable(GL_BLEND);
     glDisable(GL_CULL_FACE);
     glDisable(GL_STENCIL_TEST);
     glEnable(GL_SCISSOR_TEST);
@@ -308,14 +313,36 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
     }
     const GlesSprites::View view{state.offset.ofx, state.offset.ofy, float(frame.width), float(frame.height),
                                  frame.target.width(), frame.target.height(), state.zpsm};
-    const auto drawPass = [&](const gs::Pass &pass, const prim::GsVertex *pairs, GLsizei count) {
+    const auto drawPass = [&](const gs::Pass &pass, const prim::GsVertex *pairs, GLsizei count,
+                              const GlesSprites::Blend *blend = nullptr) {
         glDepthMask(pass.depthWrite);
         glColorMask((pass.writeMask & gs::WRITE_R) != 0, (pass.writeMask & gs::WRITE_G) != 0,
                     (pass.writeMask & gs::WRITE_B) != 0, (pass.writeMask & gs::WRITE_A) != 0);
         const GlesSprites::Alpha alpha{pass.gate, state.alphaFunc, state.aref, state.fba};
-        sprites_.draw(pairs, count, view, sampling, &alpha);
+        sprites_.draw(pairs, count, view, sampling, &alpha, blend);
     };
-    if (state.passCount == 1) {
+    if (manualBlend && state.passCount) {
+        const auto equation = gs::decodeAlpha(r.reg[gs::REG_ALPHA]);
+        const float sx = float(frame.target.width()) / frame.width / 16.0f;
+        const float sy = float(frame.target.height()) / frame.height / 16.0f;
+        for (int i = 0; i < count; i += 2) {
+            const auto &a = vertices[i];
+            const auto &b = vertices[i + 1];
+            // Match the vertex shader's leading-edge bias. Floor/ceil
+            // enclose any fragments even at fractional render scales.
+            const int x0 = std::max(left, int(std::floor((int(std::min(a.x, b.x)) - int(view.offsetX)) * sx + 0.5f)));
+            const int x1 = std::min(right, int(std::ceil((int(std::max(a.x, b.x)) - int(view.offsetX)) * sx + 0.5f)));
+            const int y0 = std::max(top, int(std::floor((int(std::min(a.y, b.y)) - int(view.offsetY)) * sy + 0.4375f)));
+            const int y1 = std::min(bottom, int(std::ceil((int(std::max(a.y, b.y)) - int(view.offsetY)) * sy + 0.4375f)));
+            if (x1 <= x0 || y1 <= y0)
+                continue;
+            const int glBottom = frame.target.height() - y1;
+            sprites_.capture(x0, glBottom, x1 - x0, y1 - y0);
+            const GlesSprites::Blend blend{equation, x0, glBottom, reg.psm == gs::PSMCT24};
+            for (unsigned p = 0; p < state.passCount; ++p)
+                drawPass(state.pass[p], vertices + i, 1, &blend);
+        }
+    } else if (state.passCount == 1) {
         drawPass(state.pass[0], vertices, count / 2);
     } else if (state.passCount == 2) {
         // Preserve GS draw order when pass and fail sprites overlap.

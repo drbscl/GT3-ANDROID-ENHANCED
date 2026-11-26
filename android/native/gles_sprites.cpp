@@ -2,6 +2,7 @@
 
 #include "platform/log.h"
 
+#include <algorithm>
 #include <cstddef>
 
 namespace {
@@ -46,6 +47,10 @@ uniform highp sampler2D tex;
 uniform ivec4 tfx; // function, use alpha, full vertex colour, linear
 uniform ivec3 wrapU, wrapV; // mode, minimum/mask, maximum/fix
 uniform ivec4 alphaTest; // gate, comparison, reference, force alpha high bit
+uniform highp sampler2D destination;
+uniform ivec3 blendEquation; // A, B and D RGB selectors
+uniform ivec3 blendFactor; // C selector (-1: off), FIX, implicit destination alpha
+uniform ivec2 destinationOrigin;
 layout(location = 0) out vec4 rgba;
 
 int wrap(int coord, int size, ivec3 mode) {
@@ -81,6 +86,10 @@ bool testAlpha(int a, int reference, int op) {
     return a != reference;
 }
 
+ivec3 selectColor(int mode, ivec3 src, ivec3 dst) {
+    return mode == 0 ? src : mode == 1 ? dst : ivec3(0);
+}
+
 void main() {
     vec4 c = floor(color * 255.0 + 0.5);
     if (tfx.x >= 0) {
@@ -97,6 +106,16 @@ void main() {
     if (alphaTest.x != 0) {
         bool passed = testAlpha(int(c.a), alphaTest.z, alphaTest.y);
         if (passed != (alphaTest.x == 1)) discard;
+    }
+    if (blendFactor.x >= 0) {
+        ivec4 d = ivec4(texelFetch(destination, ivec2(gl_FragCoord.xy) - destinationOrigin, 0) * 255.0 + 0.5);
+        int factor = blendFactor.x == 0 ? int(c.a) :
+                     blendFactor.x == 1 ? (blendFactor.z != 0 ? 128 : d.a) : blendFactor.y;
+        ivec3 src = ivec3(c.rgb);
+        ivec3 a = selectColor(blendEquation.x, src, d.rgb);
+        ivec3 b = selectColor(blendEquation.y, src, d.rgb);
+        ivec3 offset = selectColor(blendEquation.z, src, d.rgb);
+        c.rgb = vec3(clamp((((a - b) * factor) >> 7) + offset, ivec3(0), ivec3(255)));
     }
     if (alphaTest.w != 0)
         c.a = float(int(c.a) | 128);
@@ -128,6 +147,8 @@ GlesSprites::~GlesSprites()
 {
     glDeleteBuffers(1, &buffer_);
     glDeleteVertexArrays(1, &vao_);
+    if (destination_)
+        glDeleteTextures(1, &destination_);
     if (program_)
         glDeleteProgram(program_);
 }
@@ -205,12 +226,37 @@ bool GlesSprites::init()
     clampV_ = glGetUniformLocation(program, "wrapV");
     depthScale_ = glGetUniformLocation(program, "gsDepth");
     alphaTest_ = glGetUniformLocation(program, "alphaTest");
+    blendEquation_ = glGetUniformLocation(program, "blendEquation");
+    blendFactor_ = glGetUniformLocation(program, "blendFactor");
+    destinationOrigin_ = glGetUniformLocation(program, "destinationOrigin");
+    glUseProgram(program);
+    glUniform1i(glGetUniformLocation(program, "destination"), 1);
     program_ = program;
     return true;
 }
 
+void GlesSprites::capture(int left, int bottom, int width, int height)
+{
+    glActiveTexture(GL_TEXTURE1);
+    if (!destination_) {
+        glGenTextures(1, &destination_);
+        glBindTexture(GL_TEXTURE_2D, destination_);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    } else {
+        glBindTexture(GL_TEXTURE_2D, destination_);
+    }
+    if (width > destinationW_ || height > destinationH_) {
+        destinationW_ = std::max(destinationW_, width);
+        destinationH_ = std::max(destinationH_, height);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, destinationW_, destinationH_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    }
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, left, bottom, width, height);
+    glActiveTexture(GL_TEXTURE0);
+}
+
 void GlesSprites::draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, const View &view,
-                       const Texture *texture, const Alpha *alpha)
+                       const Texture *texture, const Alpha *alpha, const Blend *blend)
 {
     glUseProgram(program_);
     glUniform4f(transform_, static_cast<float>(view.offsetX), static_cast<float>(view.offsetY),
@@ -226,6 +272,14 @@ void GlesSprites::draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, co
                     alpha->reference, alpha->forceHighBit);
     else
         glUniform4i(alphaTest_, 0, 0, 0, 0);
+    if (blend) {
+        const auto &b = blend->equation;
+        glUniform3i(blendEquation_, b.a, b.b, b.d);
+        glUniform3i(blendFactor_, b.c, b.fix, blend->opaqueDestination);
+        glUniform2i(destinationOrigin_, blend->left, blend->bottom);
+    } else {
+        glUniform3i(blendFactor_, -1, 0, 0);
+    }
     if (texture) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, texture->id); // sampler's default unit is zero

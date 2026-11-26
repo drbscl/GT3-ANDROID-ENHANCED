@@ -10,8 +10,8 @@
 
 // Executes GS sprite command lists on a current GLES context. Returns false
 // on an unsupported command/state; the caller must not present that frame.
-// It does not yet implement models, target feedback, shared depth
-// buffers or general GS blending. GS state persists between submissions.
+// It does not implement models, target feedback, shared depth or
+// destination-alpha tests. GS state persists between submissions.
 class GlesSpriteExecutor {
 public:
     using Sublists = std::unordered_map<const void *, pglr::CmdList>;
