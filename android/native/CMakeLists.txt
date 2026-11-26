@@ -162,6 +162,17 @@ if(ANDROID)
     )
     target_link_libraries(gt3_android_fonts PUBLIC gt3_android_gs PRIVATE gt3_android_kernel)
 
+    add_library(gt3_android_model_assets STATIC
+        ../../src/game/car/model/T455_car_model_info.cpp
+        ../../src/engine/pgl/vif_model_file.cpp
+        ../../src/engine/pgl/native/vif_model.cpp
+    )
+    target_compile_features(gt3_android_model_assets PUBLIC cxx_std_17)
+    target_include_directories(gt3_android_model_assets PUBLIC ../../include ../../src)
+    set_source_files_properties(../../src/game/car/model/T455_car_model_info.cpp
+        PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h"
+                   COMPILE_DEFINITIONS GT3_PC=1)
+
     add_library(gt3_android_menu_assets STATIC
         ../../src/game/common/T494_text_utils.cpp
         ../../src/engine/io/T506_image_pack.cpp

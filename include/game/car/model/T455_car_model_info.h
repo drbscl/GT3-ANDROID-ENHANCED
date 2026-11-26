@@ -49,6 +49,9 @@ typedef struct CarModelInfo {
 } CarModelInfo;
 
 void carmodelinfo_relocate(CarModelInfo *info);                 /* 0x00227168 */
+/* Decode the fixed-width description at offset in an unrelocated car file.
+ * The runtime header borrows the file's fixed-width tables. */
+bool carmodelinfo_decode(void *file, size_t bytes, size_t offset, CarModelInfo &out);
 /* The tyre file number of part 0x38 .. 0x42 (the 8 tyre parts: not 0x3A,
  * 0x3C, 0x3E), from the second half of the table when flag != 0;
  * defaultTire without a table or for another part. */
