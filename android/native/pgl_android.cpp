@@ -4,8 +4,11 @@
 #include "gles_sprite_executor.h"
 #include "engine/pgl/G001_flare.h"
 #include "platform/log.h"
+#include "platform/frame_pacing.h"
+#include "platform/scheduler.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -21,6 +24,7 @@ struct Render {
     Gt3EglContext egl;
     GlesSpriteExecutor executor;
     bool opened = false;
+    int swapInterval = -1;
 };
 struct Display {
     uint32_t block = 0, psm = 0;
@@ -32,6 +36,13 @@ std::mutex executorMutex;
 ANativeWindow *pendingWindow;
 bool windowChanged;
 std::unique_ptr<Render> render;
+struct Output {
+    int width, height;
+};
+Output output;
+std::atomic<float> refreshRate{60.0f};
+std::atomic<bool> syncToDisplay{true};
+std::atomic<double> lastPresent, presentWait;
 CmdList frame, ready;
 GlesSpriteExecutor::Sublists sublists;
 CmdList *recording = &frame;
@@ -81,6 +92,8 @@ bool render_current()
         pendingWindow = nullptr;
     }
     const bool ok = window ? render->egl.attach(*window) : render->egl.detach();
+    if (ok)
+        render->swapInterval = -1;
     release_window(window);
     return ok;
 }
@@ -90,7 +103,14 @@ void present()
     if (!render || !render->egl.current() || !render_current())
         return;
     EGLint width, height;
-    if (!render->egl.surface_size(width, height) || (enabled && !submitted))
+    if (!render->egl.surface_size(width, height))
+        return;
+    {
+        std::lock_guard<std::mutex> lock(windowMutex);
+        if (!windowChanged)
+            output = {width, height};
+    }
+    if (enabled && !submitted)
         return;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDisable(GL_SCISSOR_TEST);
@@ -109,7 +129,24 @@ void present()
             return;
         }
     }
-    if (!render->egl.swap())
+    const int interval = syncToDisplay.load(std::memory_order_relaxed) ? 1 : 0;
+    if (interval != render->swapInterval && render->egl.set_swap_interval(interval))
+        render->swapInterval = interval;
+    struct Swap {
+        Gt3EglContext *egl;
+        double end = 0;
+        bool success = false;
+    } swap{&render->egl};
+    const double begin = sched::now_seconds();
+    sched::run_outside([](void *arg) {
+        auto &s = *static_cast<Swap *>(arg);
+        s.success = s.egl->swap();
+        s.end = sched::now_seconds();
+    }, &swap);
+    presentWait.store(presentWait.load(std::memory_order_relaxed) + swap.end - begin, std::memory_order_relaxed);
+    if (swap.success)
+        lastPresent.store(swap.end, std::memory_order_relaxed);
+    else
         submitted = false;
 }
 }
@@ -123,7 +160,14 @@ void set_window(ANativeWindow *window)
     std::lock_guard<std::mutex> lock(windowMutex);
     release_window(pendingWindow);
     pendingWindow = window;
+    output = window ? Output{ANativeWindow_getWidth(window), ANativeWindow_getHeight(window)} : Output{};
     windowChanged = true;
+}
+
+void set_refresh_rate(float hz)
+{
+    if (std::isfinite(hz) && hz > 0)
+        refreshRate.store(hz, std::memory_order_relaxed);
 }
 
 bool frame_ok()
@@ -138,6 +182,7 @@ void shutdown()
         std::lock_guard<std::mutex> lock(windowMutex);
         release_window(pendingWindow);
         pendingWindow = nullptr;
+        output = {};
         windowChanged = false;
     }
     frame.clear();
@@ -147,11 +192,45 @@ void shutdown()
     recording = &frame;
     initialized = readyValid = submitted = false;
     enabled = true;
+    lastPresent.store(0, std::memory_order_relaxed);
+    presentWait.store(0, std::memory_order_relaxed);
     menuAspect = pictureAspect = readyAspect = displayedAspect = 0;
     display = {};
 }
 
 } // namespace pgl_android
+
+namespace pacing {
+
+double refresh_hz() { return refreshRate.load(std::memory_order_relaxed); }
+bool high_refresh() { return refresh_hz() > 61; }
+void set_vsync(bool on) { syncToDisplay.store(on, std::memory_order_relaxed); }
+double last_present_time() { return lastPresent.load(std::memory_order_relaxed); }
+double present_wait_total() { return presentWait.load(std::memory_order_relaxed); }
+
+void output_size(int *w, int *h)
+{
+    std::lock_guard<std::mutex> lock(windowMutex);
+    *w = output.width;
+    *h = output.height;
+}
+
+// Android renders to a single surface. A two-player game splits this canvas.
+int screen_count() { return 1; }
+void canvas_size(int *w, int *h) { output_size(w, h); }
+void canvas_rect(int i, int *x, int *w)
+{
+    *x = 0;
+    int h;
+    if (i == 0)
+        output_size(w, &h);
+    else
+        *w = 0;
+}
+bool span_active() { return false; }
+void want_split_screen() {} // The platform exposes no second presentation surface.
+
+} // namespace pacing
 
 void pglr_init()
 {

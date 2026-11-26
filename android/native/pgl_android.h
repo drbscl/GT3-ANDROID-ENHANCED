@@ -8,6 +8,9 @@ namespace pgl_android {
 // switches the render thread back to its offscreen EGL surface.
 void set_window(ANativeWindow *window);
 
+// The active Android display's refresh rate, supplied by the surface owner.
+void set_refresh_rate(float hz);
+
 // Last kicked frame executed successfully. Called on the render thread.
 bool frame_ok();
 

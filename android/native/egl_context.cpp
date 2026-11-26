@@ -95,6 +95,12 @@ bool Gt3EglContext::swap()
     return surface_ != EGL_NO_SURFACE && (eglSwapBuffers(display_, surface_) || failed("swap window buffers"));
 }
 
+bool Gt3EglContext::set_swap_interval(int frames)
+{
+    return surface_ != EGL_NO_SURFACE &&
+           (eglSwapInterval(display_, frames) || failed("set swap interval"));
+}
+
 bool Gt3EglContext::surface_size(EGLint &width, EGLint &height) const
 {
     return surface_ != EGL_NO_SURFACE &&

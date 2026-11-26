@@ -16,6 +16,7 @@ public:
     bool attach(ANativeWindow &window);
     bool detach();
     bool swap();
+    bool set_swap_interval(int frames);
     bool surface_size(EGLint &width, EGLint &height) const;
     bool current() const { return context_ != EGL_NO_CONTEXT && eglGetCurrentContext() == context_; }
 
