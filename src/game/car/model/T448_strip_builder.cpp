@@ -201,17 +201,16 @@ void TStripBuilder::flush()
     if (this->write) {
         int i;
         f32 *dst;
-        u8  *block = (u8 *)this->cur;
-        u32 *data = (u32 *)(block + 0x10);
+        u32 *data = this->cur->data;
         u32 *out = data;
         data[0] = VIF_UNPACK(VIF_V4_32, 1, 0x0C0);       /* the GIF tag */
         data[1] = this->vertexCount | GIF_EOP;           /* NLOOP */
         data[2] = (this->prim << GIF_PRIM_SHIFT) | GIF_HI_NREG(3) | GIF_HI_PRE;
         data[4] = 0;
         data[3] = GIF_REGS_ST_RGBAQ_XYZF2;
-        *(u32 *)(block + 0x24) = VIF_UNPACK(VIF_S_8, this->stripCount + 1, 0x040);
-        block[0x28] = (u8)this->stripCount;
-        u8 *table = block + 0x29;
+        data[5] = VIF_UNPACK(VIF_S_8, this->stripCount + 1, 0x040);
+        auto *table = reinterpret_cast<u8 *>(data + 6);
+        *table++ = (u8)this->stripCount;
         for (i = 0; i < this->stripCount; i++)
             *table++ = (this->strips[i] - 2) * 3;       /* 3 * the strip's triangles */
         while ((size_t)table & 3)
@@ -271,10 +270,9 @@ void TStripBuilder::flush()
         written->next = (TStripBlock *)out;
         this->cur = (TStripBlock *)out;
     } else {
-        /* the words the block will take: header 4, tag 5, strip table
-         * 1 + (strips + 1 rounded up), the data with one VIF code each,
-         * padded to a quadword */
-        this->measured += 10 + (this->stripCount + 4) / 4;
+        /* Native header, GIF tag (5 words), strip-table command and rounded
+         * byte count, then one VIF code per attribute and quadword padding. */
+        this->measured += offsetof(TStripBlock, data) / sizeof(u32) + 6 + (this->stripCount + 4) / 4;
         int fmt = this->format;
         if (fmt & 1)
             this->measured += nv * 3 + 1;
@@ -329,7 +327,8 @@ VifModel *TStripBuilder::finish(int a, int b)
      * retail loads head before blockCount; sched1 issues the count first, as
      * it feeds the branch - tried the reads in several orders, n as a
      * variable or the field, for / while / do loops) */
-    begin((void *)((this->blockCount * sizeof(VifPart) + (u32)packet + 0x1F) & ~0xF));
+    const size_t size = offsetof(VifModel, part) + this->blockCount * sizeof(VifPart);
+    begin(reinterpret_cast<u8 *>(packet) + ((size + 15) & ~size_t(15)));
     return packet;
 }
 
@@ -339,10 +338,10 @@ int TStripBuilder::endMeasure()
 {
     flush();
     int words = this->measured;
-    int size = this->blockCount * 8 + words * 4;    /* the parts' entries + the blocks */
-    size = (size + 0x1F) & ~0xF;                    /* + the header, 16-aligned */
+    const size_t size = offsetof(VifModel, part) + this->blockCount * sizeof(VifPart);
+    const int bytes = words * 4 + ((size + 15) & ~size_t(15));
     beginMeasure();
-    return size;
+    return bytes;
 }
 
 // FUNC 0x00221DC0 TStripBuilder::getCurrentAddress(void)

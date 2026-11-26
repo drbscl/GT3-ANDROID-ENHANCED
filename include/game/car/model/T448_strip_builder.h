@@ -21,7 +21,7 @@ struct TStripBlock {
     u32          qwc;                       /* 0x04 the quadwords after the header */
     u32          shader;                    /* 0x08 (first block after setShader only) */
     u32          unk_0C;                    /* 0x0C */
-    u32          data[1];                   /* 0x10 VIF codes, GIF tag, the strip table, the vertices */
+    alignas(16) u32 data[1];                /* 0x10 on 32-bit; VIF packets start on a quadword */
 };
 
 /* The packet header finish() writes (the blocks are in the buffer before

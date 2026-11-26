@@ -87,12 +87,13 @@ CarDataBase::~CarDataBase()
     /* the vptr; the deleting form (flags & 1) calls operator delete(this) */
 }
 
-/* memset of the whole object: it also zeroes the vptr the constructor has
- * just stored (the original's quirk; CarEquipments stores its own after). */
+/* Reset the database handles without disturbing the object's native vptr. */
 // FUNC 0x00231318 CarDataBase::clear
 void CarDataBase::clear()
 {
-    memset((void *)this, 0, 0x10);      /* sizeof(CarDataBase) */
+    db = nullptr;
+    strings = nullptr;
+    uniStrings = nullptr;
 }
 
 // FUNC 0x00231338 CarDataBase::load

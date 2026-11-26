@@ -239,7 +239,7 @@ void RaceSmoke::reset()
     particles[SMOKE_PARTICLES - 1].next = -1;
     for (i = 0; i < SMOKE_TYPE_COUNTERS; i++)
         emitCount[i] = 0;
-    vu0_rand_seed((u32)&activeHead, 0.1f);
+    vu0_rand_seed(static_cast<u32>(reinterpret_cast<uintptr_t>(&activeHead)), 0.1f);
 }
 
 // FUNC 0x001A46C0 RaceSmoke::setTexture
@@ -576,7 +576,7 @@ void RaceSmoke::draw(int mode)
     gfx_tex_param(PGL_TEXPARAM_WMT, PGL_WRAP_CLAMP);
     gs_flush_dirty_regs();
     pgl_push_matrix();
-    planeMatrix = (Matrix44 *)((u32)(planeBuf + 0xF) & 0xFFFFFFF0);
+    planeMatrix = reinterpret_cast<Matrix44 *>((reinterpret_cast<uintptr_t>(planeBuf) + 0xF) & ~uintptr_t(0xF));
     vu0_invert_rigid();
     vu0_transpose();
     pgl_get_matrix(planeMatrix->m[0]);

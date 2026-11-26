@@ -50,7 +50,7 @@ enum {
 // FUNC 0x001ADA68 CarIcon::CarIcon
 CarIcon::CarIcon()
 {
-    pixels = (u8 *)((u32)(image + 0x3F) & 0xFFFFFFC0);
+    pixels = reinterpret_cast<u8 *>((reinterpret_cast<uintptr_t>(image) + 0x3F) & ~uintptr_t(0x3F));
 }
 
 // FUNC 0x001ADA88 CarIconMaker::CarIconMaker

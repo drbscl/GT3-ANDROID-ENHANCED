@@ -138,7 +138,7 @@ public:
     CarDataBase();                          /* 0x002312B0 clear() */
     virtual ~CarDataBase();                 /* [0] +0x0C 0x002312E8 */
 
-    void  clear();                          /* 0x00231318 memset of the 0x10 bytes (the vptr too) */
+    void  clear();                          /* 0x00231318 reset the three database handles */
     void  load();                           /* 0x00231338 the three files */
     void  loadStrings();                    /* 0x00231370 */
     void  loadUniStrings();                 /* 0x002313B8 */
