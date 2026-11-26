@@ -35,9 +35,11 @@
  * host_file.h), done on the calling thread as T519 / T523 do. */
 #include "engine/media/native/media_services.h"
 
+#ifdef _WIN32
 #include "engine/media/native/mp4_frames.h"
 #include "engine/media/native/mp4_movie.h"
 #include "engine/media/native/mp4_token.h"
+#endif
 #include "engine/media/native/pss_demux.h"
 #include "engine/sound/native/ads_stream.h"
 #include "engine/sound/native/sound_native.h"
@@ -93,6 +95,7 @@ struct MpgService {
     bool pcmStarted = false;
     uint32_t pcmChannels = 0, pcmInterleave = 0;
     uint64_t pcmBodyLeft = 0;       /* body bytes still to come */
+#ifdef _WIN32
     /* PC: an MP4 movie in its place (docs/movies.md "MP4 movies"): the frame
      * tokens, the sound decoded to PCM (sound_native.h snd_native_pcm_*) */
     bool mp4 = false;
@@ -100,6 +103,7 @@ struct MpgService {
     int mp4Frames = 0, mp4Next = 0;
     bool mp4Ended = false;          /* every token of this pass handed out (marker sent) */
     std::unique_ptr<Mp4AudioReader> audio;
+#endif
     std::vector<int16_t> pcm;       /* decoded (an MP4's) or deinterleaved (a PCM sound's), not taken yet */
     size_t pcmPos = 0;
     bool pcmEnded = false;
@@ -108,6 +112,7 @@ struct MpgService {
 
 MpgService g_mpg;
 
+#ifdef _WIN32
 /* Media Foundation and COM on the calling game thread (the feeder, the
  * render thread for the window), once each. */
 bool mf_here()
@@ -227,6 +232,7 @@ void mp4_pump_audio(MpgService &s)
     if (s.pcmEnded && s.pcmPos >= s.pcm.size())
         snd_native_pcm_end();
 }
+#endif
 
 size_t source_read(void *user, void *dst, size_t n)
 {
@@ -448,6 +454,7 @@ void close_service(MpgService &s)
 {
     if (!s.open)
         return;
+#ifdef _WIN32
     if (s.mp4) {
         if (s.audio)
             snd_native_pcm_stop();              /* the movie's sound ends with its stream */
@@ -456,6 +463,7 @@ void close_service(MpgService &s)
         s.open = false;
         return;
     }
+#endif
     if (s.pcmSound)
         snd_native_pcm_stop();                   /* the movie's sound ends with its stream */
     else if (s.pushOpen || s.sound)
@@ -470,6 +478,7 @@ void close_service(MpgService &s)
     s.open = false;
 }
 
+#ifdef _WIN32
 /* PC: an MP4 in the movie's place (docs/movies.md "MP4 movies"): true when
  * it plays (its frames counted, its sound opened in mode 2).  One that is
  * not an MP4 gives way to the .pss beside it (false), or plays nothing when
@@ -508,6 +517,7 @@ bool open_mp4(MpgService &s, const char *hostName)
         pclog::write("movie: MP4 sound %d Hz, %d channel(s)", s.audio->rate(), s.audio->channels());
     return true;
 }
+#endif
 
 } /* namespace */
 
@@ -519,8 +529,10 @@ void gt3m_mpg_open(int mode, unsigned lsn, unsigned sectors, const char *hostNam
     s.mode = mode;
     s.size = (uint64_t)sectors * disc::kSectorSize;
     s.host = hostName != nullptr && hostName[0] != '\0';
+#ifdef _WIN32
     if (s.host && open_mp4(s, hostName))
         return;                                 /* PC: an MP4 plays instead */
+#endif
     if (s.host) {
         s.hostFd = host_file_open(hostName);
         s.base = lsn;
@@ -560,13 +572,22 @@ int gt3m_mpg_feed(void *buf, int size)
         return 0;
     }
     int packets = 0;
-    for (int off = 0; off + kUnit <= size; off += kUnit)
-        packets += (s.mp4 ? mp4_fill_unit(s, out + off) : fill_unit(s, out + off)) ? 1 : 0;
+    for (int off = 0; off + kUnit <= size; off += kUnit) {
+#ifdef _WIN32
+        if (s.mp4) {
+            packets += mp4_fill_unit(s, out + off);
+            continue;
+        }
+#endif
+        packets += fill_unit(s, out + off);
+    }
     if (size % kUnit)
         std::memset(out + size - size % kUnit, 0, (size_t)(size % kUnit));
+#ifdef _WIN32
     if (s.mp4)
         mp4_pump_audio(s);
     else
+#endif
         push_pending(s);
     return packets;
 }
@@ -580,6 +601,7 @@ void gt3m_mpg_window(long long lo, long long hi)
 {
     (void)lo;
     MpgService &s = g_mpg;
+#ifdef _WIN32
     if (s.open && s.mp4) {
         /* PC: an MP4's sound, held to the pictures as a .pss's */
         if (!s.audio)
@@ -597,6 +619,7 @@ void gt3m_mpg_window(long long lo, long long hi)
         }
         return;
     }
+#endif
     if (!s.open || !s.pushOpen)
         return;
     s.started = true;

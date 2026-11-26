@@ -62,8 +62,10 @@ double gt3m_movie_aspect(void);
  * GT3M_MOVIE_TBP, TBW 0, PSMCT32, a GT3M_MOVIE_SIDE-texel square. */
 #define GT3M_MOVIE_TBP  0x3FFF
 #define GT3M_MOVIE_SIDE 1024
+#ifdef _WIN32
 int  gt3m_movie_gpu_show(const void *frame, int half);
 void gt3m_movie_gpu_taken(const void *frame);
+#endif
 /* PC: the frames a second of the stream the last frame out came from (its
  * sequence header's frame rate: 29.97 / 30 the US and Japanese movies, 25
  * the PAL ones; an MP4's 29.97: its frames are two pictures 1 / 59.94 s

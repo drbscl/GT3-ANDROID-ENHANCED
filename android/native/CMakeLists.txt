@@ -161,6 +161,21 @@ if(ANDROID)
     target_compile_options(gt3_android_sound_archives PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
     target_link_libraries(gt3_android_sound_archives PRIVATE gt3_android_volume gt3_android_kernel)
 
+    include(../../src/engine/media/native/sources.cmake)
+    add_library(gt3_android_media STATIC ${GT3_MEDIA_NATIVE_SOURCES}
+        ../../src/engine/media/native/media_services.cpp
+        ../../src/engine/media/native/mpg_service.cpp)
+    target_compile_features(gt3_android_media PRIVATE cxx_std_17)
+    target_link_libraries(gt3_android_media PRIVATE gt3_android_disc gt3_android_kernel gt3_sound_native)
+
+    add_library(gt3_android_movie STATIC
+        ../../src/engine/media/T529_mpegif.cpp
+        ../../src/engine/media/mpeg_player_pc.cpp
+        ../../src/engine/pdi/T522_pdimpeg.cpp)
+    target_compile_definitions(gt3_android_movie PRIVATE GT3_PC=1)
+    target_compile_options(gt3_android_movie PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
+    target_link_libraries(gt3_android_movie PRIVATE gt3_android_media gt3_android_volume gt3_android_kernel)
+
     option(GT3_ANDROID_TEST_KERNEL "Build the existing EE scheduler test for adb shell" OFF)
     if(GT3_ANDROID_TEST_KERNEL)
         add_executable(schedtest ../../tools/schedtest/main.cpp)

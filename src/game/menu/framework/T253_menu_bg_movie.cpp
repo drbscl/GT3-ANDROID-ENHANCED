@@ -264,6 +264,7 @@ void MenuBgMovie::uploadFrame()
 // FUNC 0x001CD168 MenuBgMovie::upload
 void MenuBgMovie::upload()
 {
+#ifdef _WIN32
     /* PC: a frame the GPU decoded has no pixels to upload */
     s_pcGpuFrame = gt3m_movie_gpu_show(lastFrame, s_moviePhase != 0 ? 0 : 1);
     if (s_pcGpuFrame != 0) {
@@ -278,6 +279,7 @@ void MenuBgMovie::upload()
         field = 1;
         setSize(width, height);
     }
+#endif
     /* PC (ROADMAP 18): the frame slots hold the movie's own picture size
      * and column layout (resized by the player when the pictures are bigger
      * than the stream's width x height): the upload and the texture follow
@@ -346,7 +348,9 @@ void MenuBgMovie::update()
         }
         if (frame != NULL) {
             lastFrame = frame;
+#ifdef _WIN32
             gt3m_movie_gpu_taken(frame);    /* PC */
+#endif
         }
         return;
     }
@@ -374,7 +378,9 @@ void MenuBgMovie::update()
     }
     if (frame != NULL) {
         lastFrame = frame;
+#ifdef _WIN32
         gt3m_movie_gpu_taken(frame);        /* PC: the pictures before it are free */
+#endif
     }
 }
 

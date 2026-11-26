@@ -4,9 +4,11 @@
 
 #include "engine/media/native/ipu_csc.h"
 #include "engine/media/native/ipu_image.h"
+#ifdef _WIN32
 #include "engine/media/native/mp4_frames.h"
 #include "engine/media/native/mp4_gpu.h"
 #include "engine/media/native/mp4_token.h"
+#endif
 #include "engine/media/native/mpeg2_video.h"
 #include "engine/pgl/native/pgl_bridge.h"
 #include "platform/log.h"
@@ -26,6 +28,7 @@ using namespace gt3media;
 /* The decoder of the G002 player                                           */
 /* ======================================================================== */
 
+#ifdef _WIN32
 static_assert(GT3M_MOVIE_TBP == PGLR_MOVIE_TBP && GT3M_MOVIE_SIDE == 1 << PGLR_MOVIE_TEXEL_LOG2,
               "media_services.h names the renderer's movie texture");
 
@@ -44,6 +47,7 @@ struct Gt3mMp4 {
     int sequenceEnds = 0;           /* the last frames output (a one-shot movie's end) */
     int64_t frames = 0;
 };
+#endif
 
 struct Gt3mVideo {
     Mpeg2VideoDecoder dec;
@@ -51,8 +55,10 @@ struct Gt3mVideo {
     bool havePic = false;
     int64_t loggedErrors = 0;
     int slotW = 640, slotH = 448;   /* PC: the stream's size (an MP4's frames are scaled to it) */
+#ifdef _WIN32
     Gt3mMp4 *mp4 = nullptr;         /* PC: an MP4 movie's tokens came */
     bool mp4Pic = false;            /* PC: next() returned an MP4 frame */
+#endif
     bool ended = false;
 };
 
@@ -92,6 +98,7 @@ double gt3m_movie_aspect(void)
     return g_aspect.load(std::memory_order_relaxed);
 }
 
+#ifdef _WIN32
 static const Mp4GpuFrame *gpu_frame(const void *frame)
 {
     if (frame == nullptr || std::memcmp(frame, kMp4GpuMagic, sizeof(kMp4GpuMagic)) != 0)
@@ -114,13 +121,17 @@ void gt3m_movie_gpu_taken(const void *frame)
     if (f != nullptr)
         mp4_gpu_keep_from(f->seq[0]);
 }
+#endif
 
 void gt3m_video_destroy(Gt3mVideo *v)
 {
+#ifdef _WIN32
     if (v && v->mp4 != nullptr) {
         pclog::write("movie: %lld MP4 frames out", (long long)v->mp4->frames);
         delete v->mp4;
-    } else if (v) {
+    } else
+#endif
+    if (v) {
         const VideoStats &s = v->dec.stats();
         pclog::write("movie: %lld pictures decoded (%lld I, %lld P, %lld B), %lld errors, %lld concealed macroblocks",
                      (long long)(s.pictures[1] + s.pictures[2] + s.pictures[3]), (long long)s.pictures[1],
@@ -130,6 +141,7 @@ void gt3m_video_destroy(Gt3mVideo *v)
     delete v;
 }
 
+#ifdef _WIN32
 /* PC: an MP4 movie's token (mp4_token.h): its frame wanted; the worker
  * started with the first. */
 static void mp4_token(Gt3mVideo *v, const Mp4Token &t)
@@ -155,18 +167,22 @@ static void mp4_token(Gt3mVideo *v, const Mp4Token &t)
     }
     m.pending.push_back({(int)t.index, (int)t.frames});
 }
+#endif
 
 void gt3m_video_push(Gt3mVideo *v, const void *data, int size, long long pts)
 {
     if (size <= 0)
         return;
+#ifdef _WIN32
     if (is_mp4_token(data, size)) {
         mp4_token(v, *(const Mp4Token *)data);
         return;
     }
+#endif
     v->dec.push((const uint8_t *)data, (size_t)size, pts);
 }
 
+#ifdef _WIN32
 /* PC: what an MP4 frame's token counts against the player's input budget
  * (the ring less two elements, 480 KB at 640 x 448): about a second of
  * frames ahead, as a PSS's ring held some 0.4 s.  Tokens count for little
@@ -175,11 +191,14 @@ void gt3m_video_push(Gt3mVideo *v, const void *data, int size, long long pts)
  * longer DEC_RUNNING) until the decoder has finished - a skipped movie
  * played to its end (user report). */
 static const int kMp4TokenWeight = 16 << 10;
+#endif
 
 int gt3m_video_buffered(const Gt3mVideo *v)
 {
+#ifdef _WIN32
     if (v->mp4 != nullptr)
         return (int)v->mp4->pending.size() * kMp4TokenWeight;
+#endif
     return (int)v->dec.buffered();
 }
 
@@ -191,6 +210,7 @@ void gt3m_video_end_of_stream(Gt3mVideo *v)
 
 int gt3m_video_next(Gt3mVideo *v, int *width, int *height)
 {
+#ifdef _WIN32
     if (v->mp4 != nullptr) {
         /* PC: an MP4's frame: from its worker, -1 while it is not ready */
         Gt3mMp4 &m = *v->mp4;
@@ -212,6 +232,7 @@ int gt3m_video_next(Gt3mVideo *v, int *width, int *height)
         *height = v->slotH * 2;
         return 1;
     }
+#endif
     v->havePic = v->dec.next(v->pic);
     if (v->havePic) {
         g_progressive.store(0, std::memory_order_relaxed);
@@ -236,6 +257,7 @@ int gt3m_video_next(Gt3mVideo *v, int *width, int *height)
  * each converted to 0x400 bytes of RGB32 with alpha 0x80. */
 void gt3m_video_output_blocks(Gt3mVideo *v, void *dst, int dstSize)
 {
+#ifdef _WIN32
     if (v->mp4Pic) {
         /* PC: an MP4's frame is in the layout already, or the GPU's two
          * pictures' numbers in place of its pixels */
@@ -247,6 +269,7 @@ void gt3m_video_output_blocks(Gt3mVideo *v, void *dst, int dstSize)
         std::memcpy(dst, v->mp4->frame.data(), n);
         return;
     }
+#endif
     if (!v->havePic)
         return;
     const VideoPicture &p = v->pic;
@@ -268,8 +291,10 @@ void gt3m_video_output_blocks(Gt3mVideo *v, void *dst, int dstSize)
 
 int gt3m_video_sequence_ends(const Gt3mVideo *v)
 {
+#ifdef _WIN32
     if (v->mp4 != nullptr)
         return v->mp4->sequenceEnds;
+#endif
     return (int)v->dec.stats().sequenceEnds;
 }
 
