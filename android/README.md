@@ -60,6 +60,7 @@ Menu factory tables carry both pointer and scalar arguments at native width with
 The original image-pack loader opens the retail race HUD's `display.imgs` on ARM64. Its native texture headers borrow the pixel and palette data from the loaded pack. The emulator found 50 named images in the PAL British-English HUD and checked a texture's transfer data and missing-image lookup.
 The original `gs_download_image` call can read back an RGBA target on Android. The ARM64 emulator checked a cropped readback's row order and bytes and a scaled target's downsampled result.
 The native model readers expand retail car description and VIF packet headers without copying their lamp, camera, or geometry data. The ARM64 emulator decoded mounts, lamps, tyre defaults, and triangles from three PAL cars; malformed offsets were rejected. Full model-set loading and drawing are separate.
+The native visibility reader expands the retail course grids without copying their visible-part lists. On ARM64, 15 grids from the PAL Laguna Seca, Midfield and Test Course files matched the packed data across 11,520 nearest-point queries. This does not yet load a full course in the game.
 
 All 529 shared game translation units have compiled to ARMv7 objects containing the original `gt3_main`; this is not yet a linked game binary. The physics worker also ran on the ARM64 emulator and inherited the game thread's floating-point rounding mode. ARM64 game data layout and remaining native graphics and platform services still block linking the startup into the APK.
 

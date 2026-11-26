@@ -11,6 +11,7 @@
 #define GAME_T453_VISION_LIST_H
 
 #include "game/game.h"
+#include <stddef.h>
 
 /* A point of the grid, 0x10 bytes (vision_nearest_index: the byte
  * difference / 16). */
@@ -38,9 +39,16 @@ typedef struct VisionList {
     VisionPoint         *points;                /* 0x34 [nPoints] */
 } VisionList;
 
+#if UINTPTR_MAX == UINT32_MAX
 void         vision_relocate(VisionList *v);                            /* 0x00226860 */
-/* The point of the cell under (x, z) nearest to (x, y, z); the cell's
- * first point when none is nearer than FLT_MAX. */
+#endif
+
+/* Builds native pointers into caller-owned, alignof(VisionList)-aligned storage.
+ * The loaded course must outlive the view; visible part lists stay in the file. */
+size_t vision_file_size(const void *file, size_t bytes, size_t offset);
+VisionList *vision_file_build(void *storage, size_t capacity, void *file, size_t bytes, size_t offset);
+/* The point of the cell under (x, z) nearest to (x, y, z), or NULL if
+ * the cell has no points. */
 VisionPoint *vision_nearest(VisionList *v, f32 x, f32 y, f32 z);       /* 0x00226950 */
 VisionPoint *vision_point(VisionList *v, int i);                       /* 0x00226A60 &points[i] */
 u32          vision_nearest_index(VisionList *v, f32 x, f32 y, f32 z); /* 0x00226A70 */
