@@ -69,6 +69,9 @@
 #include "engine/io/T503_vol_thread.h"           /* file_read_blocking, vol_device_object */
 #include "engine/io/T509_serialize.h"            /* serialize_create / destroy, Serialize::Base::restore */
 #include "platform/language.h"                  /* PC: language::current (a loaded game's country) */
+#ifdef __ANDROID__
+#include "platform/settings.h"                  /* Android: skip_intro */
+#endif
 #include "platform/system_menu.h"               /* PC: new_game_run (Restart as new game) */
 #include "game/app/pc_new_game.h"               /* PC: pc_loaded_game (the debug unlocks) */
 #include "game/app/pc_race_cars.h"              /* PC: the replay data of more than 8 cars */
@@ -116,7 +119,10 @@ int gt3_main(int argc, char **argv)
 
     game_boot(argc, argv);
     memorycard_warning();
-    play_opening(&movie);
+#ifdef __ANDROID__
+    if (!settings::skip_intro())
+#endif
+        play_opening(&movie);
 
     /* A loaded game: its country; a championship it left running goes on.
      * PC: the run's language instead (platform/language.h): the databases

@@ -725,6 +725,11 @@ constexpr int kLanguageAuto = -1;
 int language();
 void set_language(int lang);
 const char *language_name(int lang);    /* the ini value ("auto", "english_uk"...) */
+#ifdef __ANDROID__
+/* Launcher preference; affects the first opening movie, not attract mode. */
+bool skip_intro();
+void set_skip_intro(bool skip);
+#endif
 /* PC (2026-11-16): [Interface] Language - ui_text::kAuto or a language of
  * platform/ui_text.h; the settings menu's text changes at once (the
  * launcher's at its next start). */

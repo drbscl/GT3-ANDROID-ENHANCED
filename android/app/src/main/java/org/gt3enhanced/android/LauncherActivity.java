@@ -21,6 +21,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -38,6 +39,7 @@ public final class LauncherActivity extends Activity {
     private static final int PICK_ISO = 1;
     private static final String ISO_URI = "iso_uri";
     private static final String GAME_LANGUAGE = "game_language";
+    private static final String SKIP_INTRO = "skip_intro";
     private static final int AUTO_LANGUAGE = -1;
     // Indices are the shared language.h country ids.
     private static final int[] LANGUAGE_LABELS = {
@@ -54,10 +56,12 @@ public final class LauncherActivity extends Activity {
 
     private static native int[] indexDisc(int fd) throws IOException;
     private static native void setGameLanguage(int language);
+    private static native void setSkipIntro(boolean skip);
 
     private SharedPreferences preferences;
     private Button choose;
     private Button languageButton;
+    private CheckBox skipIntro;
     private int availableLanguages;
     private int discLanguage;
     private TextView discName;
@@ -69,6 +73,7 @@ public final class LauncherActivity extends Activity {
         super.onCreate(state);
         preferences = getSharedPreferences("launcher", MODE_PRIVATE);
         setGameLanguage(preferences.getInt(GAME_LANGUAGE, AUTO_LANGUAGE));
+        setSkipIntro(preferences.getBoolean(SKIP_INTRO, false));
         setContentView(createLauncher());
         String saved = state == null ? null : state.getString(ISO_URI);
         if (saved == null) {
@@ -161,6 +166,17 @@ public final class LauncherActivity extends Activity {
         languageButton.setEnabled(false);
         languageButton.setOnClickListener(v -> pickLanguage());
         card.addView(languageButton, new LinearLayout.LayoutParams(-1, -2));
+        skipIntro = new CheckBox(this);
+        skipIntro.setText(R.string.skip_intro);
+        skipIntro.setTextColor(Color.WHITE);
+        skipIntro.setMinHeight(dp(48));
+        skipIntro.setFocusable(true);
+        skipIntro.setChecked(preferences.getBoolean(SKIP_INTRO, false));
+        skipIntro.setOnCheckedChangeListener((view, checked) -> {
+            preferences.edit().putBoolean(SKIP_INTRO, checked).apply();
+            setSkipIntro(checked);
+        });
+        card.addView(skipIntro, new LinearLayout.LayoutParams(-1, -2));
 
         TextView availability = text(R.string.runtime_unavailable, 15, MUTED, false);
         availability.setPadding(0, dp(compact ? 6 : 12), 0, 0);
@@ -363,8 +379,8 @@ public final class LauncherActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_A) {
             View focused = getCurrentFocus();
-            View action = focused == languageButton ? languageButton : choose;
-            if (action.isEnabled()) {
+            View action = focused == null ? choose : focused;
+            if ((action == choose || action == languageButton || action == skipIntro) && action.isEnabled()) {
                 if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
                     action.performClick();
                 }

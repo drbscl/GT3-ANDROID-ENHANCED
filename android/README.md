@@ -4,6 +4,8 @@ The Android project builds a launcher that opens a user-selected GT3 ISO with An
 
 After indexing a disc, **Game language** offers the languages present in its menu assets. Automatic uses the disc's default. The launcher saves the choice and passes it to the shared runtime language resolver. On the ARM64 emulator, the PAL ISO defaulted to English (UK); French was selectable by touch and D-pad/A and survived an app restart.
 
+**Skip intro movie** is off by default and can be toggled by touch or D-pad/A. The launcher saves it and passes it to the native startup entry. It skips only the movie after the memory-card warning; attract-mode playback is unchanged.
+
 This APK is a **disc launcher, not a playable build**. It does not launch the Windows executable or include a PS2 emulator. In-game controls and the remaining runtime settings are not exposed.
 
 ## Build and install
@@ -35,6 +37,7 @@ Android reads the ISO's `SYSTEM.CNF` with the same release detection as the Wind
 The first localized text archive loaded by `game_init`, `text/realtime.dat`, is read directly through its fixed-width offsets on both ABIs. The reader does not rewrite the asset or allocate a second copy.
 On ARM64, the `product.gcf` loader also expands fixed-width section offsets into native records. It shares the disc's string bytes instead of copying them; ARMv7 keeps the existing in-place loader.
 The course picker reads grid and lap metadata from fixed-width disk offsets rather than native `CourseData` and `Runway` offsets. The ARM64 emulator read these fields from three real PAL courses; full course relocation for racing remains separate.
+Android builds the original startup course catalog separately from the 3D course relocator. The ARM64 emulator indexed 80 courses from the PAL ISO using the game scheduler and volume worker, selected and reset a forced course, and read the full Laguna Seca file through the original course API.
 The original IOP boot script and its interpreter build for both Android ABIs. On the ARM64 emulator, `RaceIOPLoadModules::load` mounted its native service bindings on the game scheduler; the disc client read a retail PAL volume sector, rejected an out-of-range read, and the RTC and SPU2 clients responded. This check stops before full game initialization.
 The native RTC service supplies the game's PS2-style JST clock and local-time conversion on Android, including daylight-saving rules for save timestamps.
 The shared game formatter builds for both ABIs and sends game log messages to Android's log backend without truncating ARM64 pointers.

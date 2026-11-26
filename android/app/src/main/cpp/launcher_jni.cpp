@@ -31,3 +31,9 @@ Java_org_gt3enhanced_android_LauncherActivity_setGameLanguage(JNIEnv *, jclass, 
 {
     settings::set_language(language);
 }
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_gt3enhanced_android_LauncherActivity_setSkipIntro(JNIEnv *, jclass, jboolean skip)
+{
+    settings::set_skip_intro(skip == JNI_TRUE);
+}

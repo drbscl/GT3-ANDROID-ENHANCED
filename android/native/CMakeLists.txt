@@ -245,6 +245,11 @@ if(ANDROID)
     target_link_libraries(gt3_android_iop_boot PRIVATE
         gt3_android_volume gt3_android_iop_sound gt3_android_movie gt3_android_format gt3_android_kernel)
 
+    add_library(gt3_android_course_catalog STATIC ../../src/game/course/course_catalog.cpp)
+    target_compile_definitions(gt3_android_course_catalog PRIVATE GT3_PC=1)
+    target_compile_options(gt3_android_course_catalog PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../../include/pc_prelude.h)
+    target_link_libraries(gt3_android_course_catalog PRIVATE gt3_android_volume gt3_android_format gt3_android_heap)
+
     option(GT3_ANDROID_TEST_KERNEL "Build the existing EE scheduler test for adb shell" OFF)
     if(GT3_ANDROID_TEST_KERNEL)
         add_executable(schedtest ../../tools/schedtest/main.cpp)

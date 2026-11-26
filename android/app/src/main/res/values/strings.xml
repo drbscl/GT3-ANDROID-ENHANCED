@@ -21,5 +21,6 @@
     <string name="language_de">German</string>
     <string name="language_it">Italian</string>
     <string name="language_es">Spanish</string>
+    <string name="skip_intro">Skip intro movie</string>
     <string name="runtime_unavailable">Game playback is not available in this build.</string>
 </resources>
