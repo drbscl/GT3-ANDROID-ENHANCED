@@ -5,59 +5,66 @@ import static org.gt3enhanced.android.GameInput.*;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.util.SparseIntArray;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 
-/** Skate 3 Mobile-style arrangement, mapped to the game's DualShock controls. */
+/** ARMSX2's landscape controls, limited to the buttons GT3 uses by default. */
 final class TouchPadView extends View {
-    private static final int STICK = 0, DPAD = 1, CIRCLE_BUTTON = 2, PILL = 3;
-    private static final int IDLE = 0x690c0c0f, PRESSED = 0xbeff701c, OUTLINE = 0xcdffffff;
+    private static final int STICK = 0, DPAD = 1, FACE = 2, SHOULDER = 3, SYSTEM = 4;
+    private static final int IDLE = 0xa6434548, PRESSED = 0xdb777e85, OUTLINE = 0x7a151618;
+    private static final int[] DIRECTIONS = {UP, RIGHT, DOWN, LEFT};
 
     private static final class Target {
         final String text;
         final int shape, mask;
         final RectF bounds = new RectF();
-        final float fx, fy, dx, dy, halfWidth, halfHeight;
+        final float fx, fy, halfWidth, halfHeight;
         float cx, cy, vx, vy;
         int pointer = -1;
 
-        Target(String text, int shape, int mask, float fx, float fy, float dx, float dy, float w, float h) {
+        Target(String text, int shape, int mask, float fx, float fy, float w, float h) {
             this.text = text;
             this.shape = shape;
             this.mask = mask;
             this.fx = fx;
             this.fy = fy;
-            this.dx = dx;
-            this.dy = dy;
             halfWidth = w;
             halfHeight = h;
         }
 
         void layout(int width, int height, float unit) {
-            cx = fx * width + dx * unit;
-            cy = fy * height + dy * unit;
+            cx = Math.max(halfWidth * unit, Math.min(width - halfWidth * unit, fx * width));
+            cy = Math.max(halfHeight * unit, Math.min(height - halfHeight * unit, fy * height));
             bounds.set(cx - halfWidth * unit, cy - halfHeight * unit, cx + halfWidth * unit, cy + halfHeight * unit);
         }
 
         boolean contains(float x, float y) {
-            if (shape == DPAD || shape == PILL) return bounds.contains(x, y);
-            float px = (x - cx) / bounds.width(), py = (y - cy) / bounds.height();
-            return px * px + py * py <= .33f;
+            if (shape == DPAD || shape == SYSTEM) return bounds.contains(x, y);
+            // The shoulder press area extends above and below its short artwork.
+            float px = (x - cx) / bounds.width(), py = (y - cy) / bounds.width();
+            return px * px + py * py <= (slides() ? .62f * .62f : .25f);
         }
+
+        boolean slides() { return shape == FACE || shape == SHOULDER; }
 
         void move(float x, float y) {
             if (shape != STICK && shape != DPAD) return;
             float nx = (x - cx) / (bounds.width() * .5f), ny = (y - cy) / (bounds.height() * .5f);
             if (shape == STICK) {
                 float radius = (float) Math.sqrt(nx * nx + ny * ny);
-                float divisor = Math.max(1, radius);
-                vx = radius < .08f ? 0 : nx / divisor;
-                vy = radius < .08f ? 0 : ny / divisor;
+                float divisor = Math.max(.66f, radius);
+                vx = radius < .06f ? 0 : nx / divisor;
+                vy = radius < .06f ? 0 : ny / divisor;
             } else {
-                vx = nx < -.20f ? -1 : nx > .20f ? 1 : 0;
-                vy = ny < -.20f ? -1 : ny > .20f ? 1 : 0;
+                float ax = Math.abs(nx), ay = Math.abs(ny);
+                boolean live = nx * nx + ny * ny >= .08f * .08f;
+                vx = live && ax >= ay * .55f ? Math.signum(nx) : 0;
+                vy = live && ay >= ax * .55f ? Math.signum(ny) : 0;
             }
         }
 
@@ -73,61 +80,58 @@ final class TouchPadView extends View {
         }
     }
 
-    private final Target ls = round("L", STICK, 0, .16f, .73f, .78f);
-    private final Target rs = round("R", STICK, 0, .67f, .77f, .78f);
+    private final Target ls = round(STICK, 0, .28f, .80f, 130);
+    private final Target rs = round(STICK, 0, .72f, .80f, 130);
     private final Target[] targets = {
-        ls, rs, round("", DPAD, 0, .32f, .72f, .98f),
-        face("×", CROSS, 0, .68f), face("○", CIRCLE, .68f, 0),
-        face("□", SQUARE, -.68f, 0), face("△", TRIANGLE, 0, -.68f),
-        pill("L2", L2, .07f, .10f, 1.25f, .55f), pill("L1", L1, .20f, .10f, 1.25f, .55f),
-        pill("R1", R1, .80f, .10f, 1.25f, .55f), pill("R2", R2, .93f, .10f, 1.25f, .55f),
-        pill("SELECT", SELECT, .44f, .79f, 1.35f, .52f), pill("START", START, .55f, .79f, 1.35f, .52f),
-        round("L3", L3, .07f, .48f), round("R3", R3, .73f, .48f),
+        ls, rs, round(DPAD, 0, .10f, .55f, 150),
+        round(FACE, TRIANGLE, .86f, .45f, 58), round(FACE, SQUARE, .80f, .55f, 58),
+        round(FACE, CIRCLE, .92f, .55f, 58), round(FACE, CROSS, .86f, .65f, 58),
+        new Target("L2", SHOULDER, L2, .08f, .10f, 32, 16),
+        new Target("L1", SHOULDER, L1, .08f, .23f, 32, 16),
+        new Target("R2", SHOULDER, R2, .92f, .10f, 32, 16),
+        new Target("R1", SHOULDER, R1, .92f, .23f, 32, 16),
+        new Target("SELECT", SYSTEM, SELECT, .45f, .92f, 30, 12),
+        new Target("START", SYSTEM, START, .55f, .92f, 30, 12),
     };
-    private final RectF toggle = new RectF();
-    private final RectF scratch = new RectF();
+    private final SparseIntArray gliding = new SparseIntArray(8);
+    private final Path arrow = new Path();
+    private final Path symbol = new Path();
     private final Paint shape = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final GameInput.Sink sink;
-    private float unit, density;
-    private boolean manualHidden;
+    private float unit;
+    private int heldButtons;
 
     TouchPadView(Context context, GameInput.Sink sink) {
         super(context);
         this.sink = sink;
-        density = getResources().getDisplayMetrics().density;
-        text.setColor(0xffffffff);
+        text.setColor(0xbddde0e5);
         text.setTextAlign(Paint.Align.CENTER);
         text.setTypeface(Typeface.DEFAULT_BOLD);
+        arrow.moveTo(-.29f, -.97f);
+        arrow.lineTo(.29f, -.97f);
+        arrow.lineTo(.36f, -.88f);
+        arrow.lineTo(.36f, -.57f);
+        arrow.lineTo(0, -.28f);
+        arrow.lineTo(-.36f, -.57f);
+        arrow.lineTo(-.36f, -.88f);
+        arrow.close();
     }
 
-    private static Target round(String label, int shape, int mask, float x, float y, float r) {
-        return new Target(label, shape, mask, x, y, 0, 0, r, r);
-    }
-
-    private static Target round(String label, int mask, float x, float y) {
-        return round(label, CIRCLE_BUTTON, mask, x, y, .31f);
-    }
-
-    private static Target face(String label, int mask, float dx, float dy) {
-        return new Target(label, CIRCLE_BUTTON, mask, .85f, .68f, dx, dy, .38f, .38f);
-    }
-
-    private static Target pill(String label, int mask, float x, float y, float width, float height) {
-        return new Target(label, PILL, mask, x, y, 0, 0, width * .5f, height * .5f);
+    private static Target round(int shape, int mask, float x, float y, float size) {
+        return new Target("", shape, mask, x, y, size * .5f, size * .5f);
     }
 
     @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         if (clear()) publish();
-        unit = Math.min(w / 16f, h / 9f);
+        unit = Math.min(getResources().getDisplayMetrics().density, Math.min(w / 620f, h / 390f));
         for (Target target : targets) target.layout(w, h, unit);
-        float top = Math.max(18 * density, h * .035f);
-        float badgeWidth = Math.max(48 * density, unit * 1.35f);
-        toggle.set((w - badgeWidth) * .5f, top, (w + badgeWidth) * .5f, top + Math.max(23 * density, unit * .46f));
     }
 
     boolean clear() {
-        boolean changed = false;
+        boolean changed = heldButtons != 0 || gliding.size() != 0;
+        gliding.clear();
+        heldButtons = 0;
         for (Target target : targets) {
             changed |= target.pointer >= 0;
             target.release();
@@ -137,47 +141,49 @@ final class TouchPadView extends View {
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        rounded(canvas, toggle, 9 * density, 0xaf0f0f12, 0xdcff701c);
-        label(canvas, manualHidden ? "TOUCH" : "HIDE", toggle.centerX(), toggle.centerY(), 11 * density);
-        if (manualHidden) return;
         for (Target target : targets) {
-            boolean held = target.pointer >= 0;
+            boolean held = target.shape == STICK ? target.pointer >= 0 : (heldButtons & target.mask) != 0;
             int fill = held ? PRESSED : IDLE;
             float x = target.cx, y = target.cy, radius = target.bounds.width() * .5f;
             switch (target.shape) {
                 case STICK:
-                    circle(canvas, x, y, radius, IDLE);
-                    float knobX = x + target.vx * radius * .58f, knobY = y + target.vy * radius * .58f;
-                    circle(canvas, knobX, knobY, radius * .43f, fill);
-                    label(canvas, target.text, knobX, knobY, radius * .34f);
+                    circle(canvas, x, y, radius, 0xa32a2c2e);
+                    float knobX = x + target.vx * radius * .66f, knobY = y + target.vy * radius * .66f;
+                    circle(canvas, knobX, knobY, radius * .40f, held ? PRESSED : 0xb64e5155);
                     break;
                 case DPAD:
-                    float arm = radius * .36f;
-                    scratch.set(x - arm, y - radius, x + arm, y + radius);
-                    rounded(canvas, scratch, 6 * density, fill, OUTLINE);
-                    scratch.set(x - radius, y - arm, x + radius, y + arm);
-                    rounded(canvas, scratch, 6 * density, fill, OUTLINE);
+                    canvas.save();
+                    canvas.translate(x, y);
+                    canvas.scale(radius, radius);
+                    for (int bit : DIRECTIONS) {
+                        shape.setColor((heldButtons & bit) != 0 ? PRESSED : IDLE);
+                        canvas.drawPath(arrow, shape);
+                        canvas.rotate(90);
+                    }
+                    canvas.restore();
                     break;
-                case PILL:
-                    rounded(canvas, target.bounds, 10 * density, fill, OUTLINE);
-                    label(canvas, target.text, x, y, Math.min(unit * .3f, 11 * density));
+                case SHOULDER:
+                case SYSTEM:
+                    rounded(canvas, target.bounds, 7 * unit, fill);
+                    label(canvas, target.text, x, y, (target.shape == SYSTEM ? 12 : 16) * unit);
                     break;
                 default:
                     circle(canvas, x, y, radius, fill);
-                    label(canvas, target.text, x, y, radius * .76f);
+                    drawFace(canvas, target.mask, x, y, radius);
                     break;
             }
         }
     }
 
-    private void rounded(Canvas canvas, RectF rect, float radius, int fill, int stroke) {
+    private void rounded(Canvas canvas, RectF rect, float radius, int fill) {
         shape.setStyle(Paint.Style.FILL);
         shape.setColor(fill);
         canvas.drawRoundRect(rect, radius, radius, shape);
         shape.setStyle(Paint.Style.STROKE);
-        shape.setStrokeWidth(density * 1.6f);
-        shape.setColor(stroke);
+        shape.setStrokeWidth(unit * 1.4f);
+        shape.setColor(OUTLINE);
         canvas.drawRoundRect(rect, radius, radius, shape);
+        shape.setStyle(Paint.Style.FILL);
     }
 
     private void circle(Canvas canvas, float x, float y, float radius, int fill) {
@@ -185,14 +191,53 @@ final class TouchPadView extends View {
         shape.setColor(fill);
         canvas.drawCircle(x, y, radius, shape);
         shape.setStyle(Paint.Style.STROKE);
-        shape.setStrokeWidth(density * 1.6f);
+        shape.setStrokeWidth(unit * 1.4f);
         shape.setColor(OUTLINE);
         canvas.drawCircle(x, y, radius, shape);
+        shape.setStyle(Paint.Style.FILL);
     }
 
     private void label(Canvas canvas, String value, float x, float y, float size) {
         text.setTextSize(size);
         canvas.drawText(value, x, y - (text.ascent() + text.descent()) * .5f, text);
+    }
+
+    private void drawFace(Canvas canvas, int button, float x, float y, float radius) {
+        shape.setStyle(Paint.Style.STROKE);
+        shape.setStrokeWidth(radius * .11f);
+        float s = radius * .48f;
+        switch (button) {
+            case CROSS:
+                shape.setColor(0xd19bafd6);
+                canvas.drawLine(x - s, y - s, x + s, y + s, shape);
+                canvas.drawLine(x + s, y - s, x - s, y + s, shape);
+                break;
+            case CIRCLE:
+                shape.setColor(0xcec47a7b);
+                canvas.drawCircle(x, y, s, shape);
+                break;
+            case SQUARE:
+                shape.setColor(0xcea98cae);
+                canvas.drawRect(x - s, y - s, x + s, y + s, shape);
+                break;
+            default:
+                shape.setColor(0xce7db7a6);
+                symbol.rewind();
+                symbol.moveTo(x, y - s * 1.15f);
+                symbol.lineTo(x + s, y + s * .8f);
+                symbol.lineTo(x - s, y + s * .8f);
+                symbol.close();
+                canvas.drawPath(symbol, shape);
+                break;
+        }
+        shape.setStyle(Paint.Style.FILL);
+    }
+
+    private int glideAt(float x, float y) {
+        int bits = 0;
+        for (Target target : targets)
+            if (target.slides() && target.contains(x, y)) bits |= target.mask;
+        return bits;
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
@@ -202,19 +247,19 @@ final class TouchPadView extends View {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
                 float x = event.getX(index), y = event.getY(index);
-                if (toggle.contains(x, y)) {
-                    manualHidden = !manualHidden;
-                    clear();
+                int id = event.getPointerId(index);
+                int bits = glideAt(x, y);
+                if (bits != 0) {
+                    gliding.put(id, bits);
                     publish();
-                } else if (!manualHidden) {
-                    for (int i = targets.length - 1; i >= 0; --i) {
-                        Target target = targets[i];
-                        if (target.pointer < 0 && target.contains(x, y)) {
-                            target.pointer = event.getPointerId(index);
-                            target.move(x, y);
-                            publish();
-                            break;
-                        }
+                    return true;
+                }
+                for (Target target : targets) {
+                    if (!target.slides() && target.pointer < 0 && target.contains(x, y)) {
+                        target.pointer = id;
+                        target.move(x, y);
+                        publish();
+                        break;
                     }
                 }
                 return true; // Track the gesture even if its first finger missed a control.
@@ -227,11 +272,23 @@ final class TouchPadView extends View {
                     else target.move(event.getX(p), event.getY(p));
                     moved = true;
                 }
+                for (int i = gliding.size() - 1; i >= 0; --i) {
+                    int p = event.findPointerIndex(gliding.keyAt(i));
+                    if (p < 0) gliding.removeAt(i);
+                    else gliding.put(gliding.keyAt(i), glideAt(event.getX(p), event.getY(p)));
+                    moved = true;
+                }
                 if (moved) publish();
                 return true;
             case MotionEvent.ACTION_POINTER_UP:
             case MotionEvent.ACTION_UP:
                 int pointer = event.getPointerId(index);
+                int slide = gliding.indexOfKey(pointer);
+                if (slide >= 0) {
+                    gliding.removeAt(slide);
+                    publish();
+                    return true;
+                }
                 for (Target target : targets) {
                     if (target.pointer == pointer) {
                         target.release();
@@ -251,9 +308,12 @@ final class TouchPadView extends View {
     private void publish() {
         int buttons = 0;
         for (Target target : targets) buttons |= target.buttons();
+        for (int i = 0; i < gliding.size(); ++i) buttons |= gliding.valueAt(i);
+        if ((buttons & ~heldButtons) != 0) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        heldButtons = buttons;
         int sticks = GameInput.stick(rs.vx) | GameInput.stick(rs.vy) << 8
                 | GameInput.stick(ls.vx) << 16 | GameInput.stick(ls.vy) << 24;
-        sink.submit(buttons, sticks, (buttons & L2) != 0 ? 255 : 0, (buttons & R2) != 0 ? 255 : 0, !manualHidden);
+        sink.submit(buttons, sticks, (buttons & L2) != 0 ? 255 : 0, (buttons & R2) != 0 ? 255 : 0, true);
         invalidate();
     }
 }

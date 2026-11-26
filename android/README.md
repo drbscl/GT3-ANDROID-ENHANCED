@@ -8,7 +8,7 @@ After indexing a disc, **Game language** offers the languages present in its men
 
 Once indexing finishes, select **Play**. The launcher hands the ISO to the original game runtime; it does not launch the Windows executable or a PS2 emulator.
 
-In game, the touch overlay follows [Skate 3 Mobile’s analog layout](https://github.com/Buku313/Skate3-Mobile/blob/main/android/app/src/main/java/chat/buku/skate3/TouchControllerView.java) with DualShock labels and mappings. Both sticks and the D-pad can be used alongside the face and shoulder buttons. **HIDE** collapses the controls to a **TOUCH** button. Using a controller hides the entire overlay; touching the screen or disconnecting the active controller restores it.
+The in-game overlay follows [ARMSX2’s landscape touch layout](https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/touch/TouchControls.kt): stacked shoulders, a D-pad and face-button diamond, and both analog sticks. Face and shoulder presses follow your thumb as it slides between or across buttons. Stick-clicks and emulator-only controls are not shown; physical controller bindings are unchanged. Using a controller hides the overlay; touching the screen or disconnecting the active controller restores it.
 
 ## Build and install
 
