@@ -282,6 +282,9 @@ public:
     f32              reflWidth1;                /* 0x23F0 the width seen from the side */
     f32              reflMaxLength;             /* 0x23F4 */
     f32              reflTop;                   /* 0x23F8 */
+#if UINTPTR_MAX > UINT32_MAX
+    void *glarePayload, *reflectPayload, *flarePayload;
+#endif
     /*               vptr                          0x23FC */
 };
 EGCS_SIZE(FlareClass, 0x2400);

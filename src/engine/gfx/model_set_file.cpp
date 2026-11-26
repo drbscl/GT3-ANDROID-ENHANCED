@@ -64,8 +64,6 @@ bool material_table(Arena &arena, const File &file, u32 address, size_t count, b
     for (size_t i = 0; i < count; ++i, disk += kMaterialRecord) {
         const u32 extra = word(disk + 0x48);
         auto *ptr = relocate && extra ? file.range(extra) : nullptr;
-        if (relocate && extra && !ptr)
-            return false;
         if (arena.out) {
             auto *mat = new (table + i) ModelMaterial{};
             std::memcpy(&mat->ambient, disk + 0x00, sizeof(GsVec4));
@@ -74,8 +72,9 @@ bool material_table(Arena &arena, const File &file, u32 address, size_t count, b
             std::memcpy(&mat->emission, disk + 0x30, sizeof(GsVec4));
             std::memcpy(&mat->shininess, disk + 0x40, sizeof(float));
             mat->x44.flags = disk[0x44];
-            // Only the base table uses this field as a saved address.
-            if (relocate)
+            // Some embedded GTM1 models use a context material here, with
+            // a float scale in place of a saved address. Preserve that word.
+            if (ptr)
                 mat->x48.offset = ptr;
             else
                 std::memcpy(&mat->x48.powTableScale, &extra, sizeof(extra));

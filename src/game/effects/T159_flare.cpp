@@ -31,6 +31,10 @@
 #include "engine/pgl/native/vu0_game.h"    /* PC: the VU0 register file (the transforms below) */
 #include "game/app/pc_aspect.h"                 /* PC: the dynamic aspect (begin) */
 #include "game/app/pc_detail.h"                 /* PC: the render distance (project) */
+#include "game/effects/effect_asset_file.h"
+#include "engine/pgl/native/pgl_bridge.h"
+#include "engine/pgl/tex1_file.h"
+#include "engine/pgl/vif_model_file.h"
 
 /* ======================================================================== */
 /* T159: FlareClass helpers                                                 */
@@ -254,12 +258,19 @@ FlareClass::FlareClass()
     int i;
 
     results = reinterpret_cast<u32 *>((reinterpret_cast<uintptr_t>(resultsBuf) + 0x3F) & ~uintptr_t(0x3F));
+#if UINTPTR_MAX > UINT32_MAX
+    glareImg = load_effect_asset("race/glare.img", glarePayload, tex1_file_size, tex1_file_build);
+    flareBin = load_effect_asset("race/flare.bin", flarePayload, vif_model_file_size, vif_model_file_build);
+    pglr_model_loaded(flareBin);
+    reflImg = load_effect_asset("race/reflection.img", reflectPayload, tex1_file_size, tex1_file_build);
+#else
     glareImg = (Tex1Image *)file_read_blocking("race/glare.img", NULL, 0, 1, &vol_device_object);
     tex1_relocate(glareImg);
     flareBin = (VifModel *)file_read_blocking("race/flare.bin", NULL, 0, 1, &vol_device_object);
     vif_model_relocate(flareBin);
     reflImg = (Tex1Image *)file_read_blocking("race/reflection.img", NULL, 0, 1, &vol_device_object);
     tex1_relocate(reflImg);
+#endif
     flare_build_disc();
     flare_build_rays();
     results[0] = 0;
@@ -286,6 +297,11 @@ FlareClass::~FlareClass()
     if (flareBin != NULL)
         free(flareBin);
     free(glareImg);
+#if UINTPTR_MAX > UINT32_MAX
+    free(glarePayload);
+    free(reflectPayload);
+    free(flarePayload);
+#endif
     /* implicit: ~GSBuffer (member destructors), operator delete (deleting destructor) */
 }
 

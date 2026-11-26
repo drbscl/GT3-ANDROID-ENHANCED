@@ -65,9 +65,9 @@ The original image-pack loader opens the retail race HUD's `display.imgs` on ARM
 The original `gs_download_image` call can read back an RGBA target on Android. The ARM64 emulator checked a cropped readback's row order and bytes and a scaled target's downsampled result.
 The native model readers expand retail car descriptions, VIF packets and GTM1 model sets without copying command streams, geometry or texels. On ARM64, the GTM1 reader loaded 22 model sets from three PAL courses and five cars, preserved shared paint material tables, decoded more than 350,000 triangles and drove 54 tracks through the original animation routines. This verifies loading and interpretation of the assets, not 3D drawing in the game.
 GLES draws prebuilt VIF model parts with the shared decoder, including morphed geometry, vertex colors, the original diffuse/specular and environment-map lighting blocks, and GS texture, alpha, fog and depth state. The model renderer uses the base texture level rather than GS mipmaps and only detects exactly coincident, non-morphed overlays. It does not emulate malformed VIF packets or arbitrary GS memory aliasing.
-The native visibility reader expands the retail course grids without copying their visible-part lists. On ARM64, 15 grids from the PAL Laguna Seca, Midfield and Test Course files matched the packed data across 11,520 nearest-point queries. This does not yet load a full course in the game.
+The native visibility reader expands the retail course grids without copying their visible-part lists. In a standalone ARM64 emulator check, 15 grids from the PAL Laguna Seca, Midfield and Test Course files matched the packed data across 11,520 nearest-point queries.
 
-The ARM64 emulator reached the original GT3 title menu from the launcher using the PAL v2.00 retail ISO (5,428 volume entries).
+The ARM64 emulator booted the PAL v2.00 retail ISO (5,428 volume entries) from the launcher with and without the opening movie, then entered a live Mid-Field Time Attack. The debug APK rendered the race well below full speed in the emulator; this is a compatibility check, not a performance target.
 
 ## Verify the Android scheduler
 

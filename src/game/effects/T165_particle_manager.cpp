@@ -28,6 +28,8 @@
 #include "engine/pgl/G001_flare.h"                /* Tex1Image, tex1_relocate, vu0_rand, the pgl_* / gfx_* /
                                                vu0_* calls, strip_batch_*, strip_draw, PGL_* */
 #include "engine/media/G002_mpeg_frameq.h"          /* cosf, sinf */
+#include "game/effects/effect_asset_file.h"
+#include "engine/pgl/tex1_file.h"
 
 /* PC (ROADMAP 35): 512, was 128 - the sparks and debris of a race of up to
  * 32 cars (a full pool makes no new particle: alloc gives NULL) */
@@ -321,8 +323,12 @@ void Particle::resetTrail()
 ParticleManager::ParticleManager()
 {
     pool = new Particle[PARTICLE_POOL_SIZE]; /* implicit: operator new[] (new-expression) */
+#if UINTPTR_MAX > UINT32_MAX
+    tex = load_effect_asset("race/particle.img", texturePayload, tex1_file_size, tex1_file_build);
+#else
     tex = (Tex1Image *)file_read_blocking("race/particle.img", NULL, 0, 1, &vol_device_object);
     tex1_relocate(tex);
+#endif
     clear();
 }
 
@@ -333,6 +339,9 @@ ParticleManager::ParticleManager()
 ParticleManager::~ParticleManager()
 {
     free(tex);
+#if UINTPTR_MAX > UINT32_MAX
+    free(texturePayload);
+#endif
     delete[] pool; /* implicit: operator delete[] (delete-expression), operator delete (deleting destructor) */
 }
 

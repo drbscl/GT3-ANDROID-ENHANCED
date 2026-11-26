@@ -20,6 +20,8 @@
  */
 #include "game/car/model/tire_model_internal.h"
 #include "game/car/model/T449_race_tire_model.h"
+#include "engine/pgl/tex1_file.h"
+#include "platform/log.h"
 #include "game/app/pc_detail.h"                 /* PC: the levels of detail off */
 #include "game/app/pc_menu_wheels.h"            /* PC (2026-11-12): the menu wheels */
 #include "game/app/pc_menu_tires.h"             /* PC (2026-11-13): the menu tyres */
@@ -31,6 +33,58 @@
  * .sdata, -G8) in the order of their first declaration (tire_model_internal.h's). */
 BrakeFile *g_00352ACC;                      /* 0x00352ACC */
 int        g_00352AD0;                      /* 0x00352AD0 */
+
+#if UINTPTR_MAX > UINT32_MAX
+static BrakeFile nativeBrake;
+static void *brakePayload;
+static void *brakeTextureMetadata;
+
+static bool decode_brake_file(u8 *raw, size_t size)
+{
+    struct DiskHead {
+        u8 magic[4];
+        u32 base;
+        u8 unknown[8];
+        u32 tex;
+        s32 discTex, caliperTex, glowTex;
+        u32 discs, calipers;
+    } h;
+    static_assert(sizeof(DiskHead) == 0x28);
+    if (!raw || size < sizeof(h))
+        return false;
+    memcpy(&h, raw, sizeof(h));
+    auto offset = [&](u32 ptr, size_t bytes) -> size_t {
+        return ptr >= h.base && ptr - h.base >= sizeof(h) && bytes <= size && ptr - h.base <= size - bytes
+                   ? ptr - h.base : 0;
+    };
+    const size_t tex = offset(h.tex, 1);
+    const size_t discs = offset(h.discs, sizeof(BrakeDisc));
+    const size_t calipers = offset(h.calipers, sizeof(BrakeCaliper));
+    const size_t texSize = tex ? tex1_file_size(raw, size, tex) : 0;
+    if (!texSize || !discs || !calipers)
+        return false;
+    brakeTextureMetadata = memalign(64, texSize);
+    if (!brakeTextureMetadata)
+        return false;
+    auto *texture = tex1_file_build(brakeTextureMetadata, texSize, raw, size, tex);
+    if (!texture) {
+        free(brakeTextureMetadata);
+        brakeTextureMetadata = nullptr;
+        return false;
+    }
+    nativeBrake = {};
+    memcpy(nativeBrake.unk_00, h.magic, sizeof(h.magic));
+    memcpy(nativeBrake.unk_08, h.unknown, sizeof(h.unknown));
+    nativeBrake.base = &nativeBrake;
+    nativeBrake.tex = texture;
+    nativeBrake.discTex = h.discTex;
+    nativeBrake.caliperTex = h.caliperTex;
+    nativeBrake.glowTex = h.glowTex;
+    nativeBrake.discs = reinterpret_cast<BrakeDisc *>(raw + discs);
+    nativeBrake.calipers = reinterpret_cast<BrakeCaliper *>(raw + calipers);
+    return true;
+}
+#endif
 
 /* The brake textures: a file static with a constructor, so .bss (retail's
  * 0x0049D160; a public object without an initialiser would be .data, at its
@@ -149,9 +203,20 @@ RaceTireModel::~RaceTireModel()
 void brake_file_load(const char *path)
 {
     if (g_00352ACC == NULL) {
+#if UINTPTR_MAX > UINT32_MAX
+        const int size = file_read_payload_size(path, 1);
+        auto *raw = static_cast<u8 *>(file_read_blocking(path, NULL, 0, 1, &vol_device_object));
+        if (size <= 0 || !decode_brake_file(raw, size)) {
+            free(raw);
+            pclog::fatal("Invalid brake model file '%s'", path);
+        }
+        brakePayload = raw;
+        g_00352ACC = &nativeBrake;
+#else
         BrakeFile *file = (BrakeFile *)file_read_blocking(path, NULL, 0, 1, &vol_device_object);
         g_00352ACC = file;
         file->relocate();
+#endif
     }
 }
 
@@ -159,8 +224,14 @@ void brake_file_load(const char *path)
 //   Caller: race_end.
 void brake_file_free(void)
 {
+#if UINTPTR_MAX > UINT32_MAX
+    free(brakeTextureMetadata);
+    free(brakePayload);
+    brakeTextureMetadata = brakePayload = nullptr;
+#else
     if (g_00352ACC != NULL)
         free(g_00352ACC);
+#endif
     g_00352ACC = NULL;
 }
 

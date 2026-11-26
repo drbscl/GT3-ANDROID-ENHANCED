@@ -452,7 +452,8 @@ bool GlesSpriteExecutor::copy_depth(Frame &frame, uint32_t block, const gs::Draw
                                     const prim::GsVertex *vertices, int count)
 {
     if (state.prim.type != gs::PrimType::Sprite || !state.prim.tme || !state.prim.fst ||
-        state.depthTest || state.date || state.scanmask || state.alphaFunc != gs::Compare::Always)
+        (state.depthTest && state.depthFunc != gs::Compare::Always) || state.depthWrite ||
+        state.date || state.scanmask || state.alphaFunc != gs::Compare::Always)
         return false;
     const auto tex = gstex::Tex0::decode(regs.reg[gs::REG_TEX0]);
     const auto found = depths_.find(tex.tbp0);
@@ -850,7 +851,16 @@ bool GlesSpriteExecutor::draw(const pglr::CmdPrim &cmd)
             if (vertices[i].kick || !vertices[i + 1].kick)
                 return false;
     }
-    return draw(cmd.prim, vertices, cmd.n);
+    if (draw(cmd.prim, vertices, cmd.n))
+        return true;
+    const auto &regs = contexts_[(cmd.prim & prim::PRIM_CTXT) != 0];
+    pclog::write("GLES: immediate draw rejected: PRIM=0x%x n=%d FRAME=%llx ZBUF=%llx TEST=%llx TEX0=%llx TEX1=%llx",
+                 cmd.prim, cmd.n, static_cast<unsigned long long>(regs.reg[gs::REG_FRAME]),
+                 static_cast<unsigned long long>(regs.reg[gs::REG_ZBUF]),
+                 static_cast<unsigned long long>(regs.reg[gs::REG_TEST]),
+                 static_cast<unsigned long long>(regs.reg[gs::REG_TEX0]),
+                 static_cast<unsigned long long>(regs.reg[gs::REG_TEX1]));
+    return false;
 }
 
 void GlesSpriteExecutor::project_immediate(const prim::GsVertex *vertices, int count, gs::PrimType type,
@@ -1102,8 +1112,11 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
         return !projected && copy_depth(frame, frameBlock, state, r, vertices, count);
     if (!prepare(frame))
         return false;
+    // The game disables testing as ALWAYS + no Z writes, but keeps TEST.ZTE
+    // set. Such draws must not resize or bind the shared scene depth buffer.
+    const bool needsDepth = state.depthTest && (state.depthFunc != gs::Compare::Always || state.depthWrite);
     Depth *zbuffer = nullptr;
-    if (state.depthTest) {
+    if (needsDepth) {
         const uint32_t z = gs::decodeZbuf(r.reg[gs::REG_ZBUF]).zbp * gstex::GS_PAGE_BLOCKS;
         zbuffer = depth(z, state.zpsm, frame.width, frame.height, frame.target.width(), frame.target.height());
         if (!zbuffer)
@@ -1189,7 +1202,7 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
     const int left = scaleX(bounds.x0), right = scaleX(bounds.x1 + 1);
     const int top = scaleY(bounds.y0), bottom = scaleY(bounds.y1 + 1);
     glScissor(left, frame.target.height() - bottom, std::max(0, right - left), std::max(0, bottom - top));
-    if (state.depthTest) {
+    if (needsDepth) {
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(kCompare[static_cast<unsigned>(state.depthFunc)]);
     } else {

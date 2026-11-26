@@ -28,6 +28,8 @@
 #include "game/course/T453_vision_list.h"          /* VisionList, VisionPoint, vision_nearest */
 #include "engine/gfx/T514_gs_buffer.h"            /* GSBuffer */
 #include "game/app/pc_course_scale.h"              /* PC: the course scale */
+#include "engine/pgl/native/pgl_bridge.h"
+#include "platform/log.h"
 
 /* .rodata start ("bad_alloc", the type names: no code references them).
  * The section is 64-aligned (the model): it starts at 0x00339500, after 48
@@ -419,13 +421,32 @@ alignas(64) static ENVMAP_MODEL_CONST u32 ENVMAP_MODEL_ALIGN g_00339540[0x2CF0 /
     /* +0x2CC0 */ 0x31786554, 0x00000000, 0x00000000, 0x00000030, 0x00000000, 0x00000000, 0x00000030, 0x00000030,
     /* +0x2CE0 */ 0x00000000, 0x00000000, 0x00000000, 0x00000000,
 };
+#if UINTPTR_MAX > UINT32_MAX
+static ModelSet *ENVMAP_MODEL;
+#else
 #define ENVMAP_MODEL ((ModelSet *)g_00339540)
+#endif
 
 /* relocates the embedded "GTM1" model */
 // FUNC 0x001D8260 envmapInit
 void envmapInit(void)
 {
+#if UINTPTR_MAX > UINT32_MAX
+    if (ENVMAP_MODEL)
+        return;
+    constexpr size_t fileBytes = sizeof(g_00339540);
+    const size_t bytes = modelset_file_size(g_00339540, fileBytes, 0);
+    void *metadata = bytes ? memalign(kModelSetFileAlignment, bytes) : nullptr;
+    ENVMAP_MODEL = metadata ? modelset_file_build(metadata, bytes, g_00339540, fileBytes, 0) : nullptr;
+    if (!ENVMAP_MODEL)
+        pclog::fatal("Could not decode the embedded environment map model");
+    for (u16 i = 0; i < ENVMAP_MODEL->nPackets; ++i)
+        if (ENVMAP_MODEL->packets[i])
+            pglr_model_loaded(ENVMAP_MODEL->packets[i]);
+    pglr_modelset_loaded(reinterpret_cast<const void *const *>(ENVMAP_MODEL->packets), ENVMAP_MODEL->nPackets);
+#else
     modelset_relocate(ENVMAP_MODEL);
+#endif
 }
 
 /* empty (index.txt: DynamicsConductor::ReportTimeDifference, a wrong Lupo 2

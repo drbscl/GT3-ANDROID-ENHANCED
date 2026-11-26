@@ -109,6 +109,9 @@ public:
     Particle  *active;                      /* 0x04 the live list (newest first) */
     Particle  *freeList;                    /* 0x08 */
     Tex1Image *tex;                         /* 0x0C "race/particle.img" */
+#if UINTPTR_MAX > UINT32_MAX
+    void *texturePayload;
+#endif
     /*         vptr                            0x10 */
 };
 EGCS_SIZE(ParticleManager, 0x14);
