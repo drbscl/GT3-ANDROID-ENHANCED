@@ -177,7 +177,9 @@ Tex1Image *tex1_relocate(Tex1Image *img)
         clut_anim_table_relocate(img->clutAnim, delta);
     }
     tex1_overflow(img, 0);                  /* PC: (a new load: no VRAM asked for yet) */
+#ifdef _WIN32
     pglr_tex1_loaded(img);
+#endif
     return img;
 }
 

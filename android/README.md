@@ -52,6 +52,7 @@ The Android renderer also accepts the original unlit VU1 strip and 16-bit triang
 Android has a native DualShock 2 input endpoint at the original `libpad` boundary. The ARM64 emulator verified one-read taps, steering and pressure bytes, and clearing held input when replacing or disconnecting a source. The launcher does not yet send touch or controller events to this endpoint.
 Dynamic VIF packets now keep their host headers separate from quadword-aligned DMA payloads. The ARM64 emulator measured, generated and decoded a strip with the original builder and decoder, and checked that the car database constructor and icon storage retain native addresses.
 The Android renderer reports native surface dimensions and EGL swap timing through the original frame-pacing interface. The ARM64 emulator verified presentation on an attached surface and no new swap timestamp after detaching it.
+The Android GS backend keeps Tex1 sets that did not fit in VRAM in a separate texture space. The ARM64 emulator switched between an overflow texture and a resident texture with the same GS address through the original `gfx_set_texture_regs`, and verified both pixel values.
 
 All 529 shared game translation units have compiled to ARMv7 objects containing the original `gt3_main`; this is not yet a linked game binary. The physics worker also ran on the ARM64 emulator and inherited the game thread's floating-point rounding mode. ARM64 game data layout and remaining native graphics and platform services still block linking the startup into the APK.
 

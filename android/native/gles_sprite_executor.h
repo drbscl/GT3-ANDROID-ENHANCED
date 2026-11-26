@@ -15,6 +15,11 @@
 class GlesSpriteExecutor {
 public:
     using Sublists = std::unordered_map<const void *, pglr::CmdList>;
+    // Android's CMD_TEX_SOURCE payload, followed by transferCount CmdUploads.
+    struct TexSource {
+        uint64_t tex0;
+        uint32_t firstBlock, blocks, transferCount;
+    };
     bool submit(const pglr::CmdList &list, const Sublists *sublists = nullptr);
     bool upload(const pglr::CmdUpload &image);
     bool blit(uint32_t frameBlock, GLuint destination, GlesRenderTarget::Rect source,
@@ -57,7 +62,9 @@ private:
     bool write_ad(uint32_t address, uint64_t value);
     void set_register(unsigned context, unsigned reg, uint64_t value);
     void flush(const pglr::CmdRegs &regs);
-    GLuint texture(const gstex::Tex0 &format, uint64_t texa);
+    bool texture_source(const TexSource &source);
+    GLuint texture(const gstex::Tex0 &format, uint64_t texa, uint64_t texclut);
+    bool uses_source(uint64_t tex0) const;
 
     pgl::gs::Regs contexts_[2]{};
     pgl::prim::GsVertex gifVertex_{};
@@ -73,6 +80,10 @@ private:
     std::unordered_map<uint32_t, Frame> targets_;
     Texture texture_;
     gstex::TexSpace vram_;
+    gstex::TexSpace sourceVram_;
+    GlesGsTexture sourceTexture_;
+    uint64_t sourceKey_ = 0, sourceAlpha_ = 0, sourceClut_ = 0;
+    bool sourceActive_ = false, sourceReady_ = false;
     gstex::ClutBuffer clut_;
     GlesTextureStaging staging_;
     GlesSprites sprites_;

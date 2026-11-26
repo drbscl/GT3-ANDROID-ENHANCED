@@ -15,6 +15,18 @@ constexpr GLenum kFixedFactor[] = {GL_ZERO, GL_ONE, GL_CONSTANT_ALPHA, GL_ONE_MI
                                    GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA, GL_DST_COLOR};
 constexpr GLenum kBlendOp[] = {GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT};
 static_assert(sizeof(kCompare) / sizeof(*kCompare) == static_cast<unsigned>(gs::Compare::NotEqual) + 1);
+constexpr uint64_t kTextureKey = ~((7ull << 34) | (7ull << 61)); // Ignore TFX/TCC and CLD.
+
+bool upload_image(gstex::TexSpace &space, const pglr::CmdUpload &cmd)
+{
+    if (!cmd.data || cmd.w <= 0 || cmd.h <= 0 || cmd.dx < 0 || cmd.dy < 0 || !gstex::psm_valid(cmd.dpsm) ||
+        cmd.w > 4096 || cmd.h > 4096 || cmd.dx > 2047 || cmd.dy > 2047)
+        return false;
+    const gstex::Transfer transfer{cmd.dbp, cmd.dbw, cmd.dpsm, uint32_t(cmd.dx), uint32_t(cmd.dy),
+                                   uint32_t(cmd.w), uint32_t(cmd.h)};
+    return space.upload(transfer, cmd.data, gstex::image_bytes(cmd.dpsm, transfer.w, transfer.h)) ==
+           size_t(transfer.w) * transfer.h;
+}
 
 bool blend(const gs::Blend &b)
 {
@@ -75,6 +87,7 @@ bool GlesSpriteExecutor::command(pglr::CmdType type, const void *payload)
         return write_ad(write.addr, write.value);
     }
     case pglr::CMD_UPLOAD: return upload(*static_cast<const pglr::CmdUpload *>(payload));
+    case pglr::CMD_TEX_SOURCE: return texture_source(*static_cast<const TexSource *>(payload));
     case pglr::CMD_PRIM: return draw(*static_cast<const pglr::CmdPrim *>(payload));
     case pglr::CMD_STRIP: return draw_strip(*static_cast<const pglr::CmdStrip *>(payload));
     case pglr::CMD_TRI16: return draw_tri16(*static_cast<const pglr::CmdTri16 *>(payload));
@@ -149,6 +162,8 @@ void GlesSpriteExecutor::set_register(unsigned context, unsigned index, uint64_t
     } else if (index != gs::REG_TEX0) {
         return;
     }
+    if (uses_source(value))
+        return;
     const auto tex = gstex::Tex0::decode(value);
     if (!tex.cld || tex.cld > 5 || !gstex::psm_indexed(tex.psm))
         return;
@@ -204,26 +219,57 @@ void GlesSpriteExecutor::flush(const pglr::CmdRegs &regs)
 
 bool GlesSpriteExecutor::upload(const pglr::CmdUpload &cmd)
 {
-    if (!cmd.data || cmd.w <= 0 || cmd.h <= 0 || cmd.dx < 0 || cmd.dy < 0 || !gstex::psm_valid(cmd.dpsm) ||
-        cmd.w > 4096 || cmd.h > 4096 || cmd.dx > 2047 || cmd.dy > 2047)
-        return false;
     if (!vram_.blockCount())
         vram_.reset(0, gstex::GS_MEM_BLOCKS);
-    const gstex::Transfer transfer{cmd.dbp, cmd.dbw, cmd.dpsm, uint32_t(cmd.dx), uint32_t(cmd.dy),
-                                   uint32_t(cmd.w), uint32_t(cmd.h)};
-    if (vram_.upload(transfer, cmd.data, gstex::image_bytes(cmd.dpsm, transfer.w, transfer.h)) !=
-        size_t(transfer.w) * transfer.h)
+    if (!upload_image(vram_, cmd))
         return false;
     ++uploadGeneration_;
     return true;
 }
 
-GLuint GlesSpriteExecutor::texture(const gstex::Tex0 &format, uint64_t texa)
+bool GlesSpriteExecutor::uses_source(uint64_t tex0) const
 {
+    return sourceActive_ && (tex0 & kTextureKey) == sourceKey_;
+}
+
+bool GlesSpriteExecutor::texture_source(const TexSource &source)
+{
+    sourceActive_ = source.blocks != 0;
+    sourceReady_ = false;
+    if (!sourceActive_)
+        return source.transferCount == 0;
+    if (source.blocks > gstex::GS_MEM_BLOCKS)
+        return false;
+    sourceKey_ = source.tex0 & kTextureKey;
+    sourceVram_.reset(source.firstBlock, source.blocks);
+    const auto *uploads = reinterpret_cast<const pglr::CmdUpload *>(&source + 1);
+    for (uint32_t i = 0; i < source.transferCount; ++i)
+        if (!upload_image(sourceVram_, uploads[i]))
+            return false;
+    return true;
+}
+
+GLuint GlesSpriteExecutor::texture(const gstex::Tex0 &format, uint64_t texa, uint64_t texclut)
+{
+    const uint64_t packed = format.encode() & kTextureKey;
+    if (uses_source(packed)) {
+        if (!sourceReady_ || sourceAlpha_ != texa || sourceClut_ != texclut) {
+            if (!sourceVram_.written(format.tbp0))
+                return 0;
+            gstex::ClutBuffer palette;
+            const auto info = gstex::TexClut::decode(texclut);
+            if (gstex::psm_indexed(format.psm))
+                palette.load(sourceVram_, format, &info);
+            sourceReady_ = sourceTexture_.upload(sourceVram_, format, &palette, gstex::Texa::decode(texa), staging_);
+            if (!sourceReady_)
+                return 0;
+            sourceAlpha_ = texa;
+            sourceClut_ = texclut;
+        }
+        return sourceTexture_.id();
+    }
     if (!vram_.written(format.tbp0) || targets_.count(format.tbp0))
         return 0;
-    constexpr uint64_t kSamplingOnly = (7ull << 34) | (7ull << 61);
-    const uint64_t packed = format.encode() & ~kSamplingOnly;
     auto &tex = texture_;
     const auto palette = gstex::psm_indexed(format.psm) ? paletteGeneration_ : 0;
     if (tex.format != packed || tex.alpha != texa || tex.upload != uploadGeneration_ || tex.palette != palette) {
@@ -308,7 +354,7 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
         const auto filter = gstex::Tex1::decode(r.reg[gs::REG_TEX1]);
         if ((state.prim.fst == projected) || filter.mxl || filter.mmin > 1 || filter.mmin != filter.mmag)
             return false;
-        const GLuint id = texture(format, r.gen[gs::GEN_TEXA]);
+        const GLuint id = texture(format, r.gen[gs::GEN_TEXA], r.gen[gs::GEN_TEXCLUT]);
         if (!id)
             return false;
         input = {id, gstex::Clamp::decode(r.reg[gs::REG_CLAMP]), format.tfx, format.tcc != 0,

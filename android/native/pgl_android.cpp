@@ -407,6 +407,20 @@ void pglr_tex1_upload(const void *tex1Image, int immediate)
     }
 }
 
+void pglr_texture_source(const void *tex1Image, uint32_t vramBase, uint64_t tex0)
+{
+    const auto *image = static_cast<const Tex1Image *>(tex1Image);
+    const unsigned count = image ? image->nXfer : 0;
+    using Source = GlesSpriteExecutor::TexSource;
+    auto *source = new (recording->add(CMD_TEX_SOURCE, sizeof(Source) + count * sizeof(CmdUpload)))
+        Source{tex0, vramBase, image ? image->vramSize : 0u, count};
+    auto *uploads = reinterpret_cast<CmdUpload *>(source + 1);
+    for (unsigned i = 0; i < count; ++i) {
+        const auto &x = image->xfer[i];
+        new (uploads + i) CmdUpload{x.dbp & 0x3fffu, x.dbw, x.dpsm, 0, 0, x.w, x.h, x.data};
+    }
+}
+
 void pglr_sub_begin(const void *header)
 {
     recording = &sublists[header];
