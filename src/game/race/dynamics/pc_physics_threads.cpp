@@ -9,18 +9,42 @@
 #include <mutex>
 #include <thread>
 
-#include <float.h>                              /* __control87_2 */
 #include <stdlib.h>                             /* getenv, atoi */
+#ifdef __ANDROID__
+#include <fenv.h>
+#else
+#include <float.h>                              /* __control87_2 */
 #include <emmintrin.h>                          /* _mm_pause, _mm_getcsr, _mm_setcsr */
+#endif
 
 namespace {
 
 enum { kMaxWorkers = 16 };
 
-/* The x87 control word bits a job takes from its caller: the exception
- * masks, the rounding and the precision.  (The SSE unit's MXCSR is copied
- * whole: its rounding, flush-to-zero and denormals-are-zero.) */
-const unsigned int kX87Mask = _MCW_EM | _MCW_RC | _MCW_PC;
+struct FpuMode {
+#ifdef __ANDROID__
+    fenv_t env{};
+
+    void capture() { fegetenv(&env); }
+    void apply() const {
+        fesetenv(&env);
+        feclearexcept(FE_ALL_EXCEPT);
+    }
+#else
+    static constexpr unsigned kX87Mask = _MCW_EM | _MCW_RC | _MCW_PC;
+    unsigned x87 = 0, csr = 0;
+
+    void capture() {
+        __control87_2(0, 0, &x87, nullptr);
+        csr = _mm_getcsr() & ~0x3Fu; // do not propagate sticky exception flags
+    }
+    void apply() const {
+        unsigned current;
+        __control87_2(x87, kX87Mask, &current, nullptr);
+        _mm_setcsr(csr);
+    }
+#endif
+};
 
 /* The pool's job (one at a time).  The plain fields are written under mtx
  * while no worker is inside a job; a worker copies them under mtx. */
@@ -32,8 +56,7 @@ struct Pool {
     PcCarJob                job = nullptr;
     void                   *ctx = nullptr;
     int                     last = 0;       /* the end of the cars */
-    unsigned int            x87 = 0;        /* the caller's x87 control word (__control87_2's form) */
-    unsigned int            csr = 0;        /* its MXCSR, the exception flags cleared */
+    FpuMode                 fpu;            /* the caller's rounding and denormal mode */
     std::atomic<int>        next{0};        /* the next car to take */
     std::atomic<int>        left{0};        /* the cars not done */
     std::atomic<int>        inside{0};      /* the workers inside the job */
@@ -43,15 +66,6 @@ struct Pool {
  * object's destructor would run under them at exit). */
 Pool *g_pool;
 int   g_workers = -1;                       /* -1: GT3PC_PHYSICS_THREADS not read yet */
-
-/* This thread in the FPU mode of the job's caller. */
-void use_fpu_mode(unsigned int x87, unsigned int csr)
-{
-    unsigned int cur = 0;
-
-    __control87_2(x87, kX87Mask, &cur, nullptr);
-    _mm_setcsr(csr);
-}
 
 /* Takes the job's cars until none is left. */
 void take_cars(Pool *p, PcCarJob job, void *ctx, int last)
@@ -73,9 +87,13 @@ void wait_zero(std::atomic<int> *n)
     int spins = 0;
 
     while (n->load(std::memory_order_acquire) != 0) {
-        if (++spins < 4000)
+        if (++spins < 4000) {
+#ifdef __ANDROID__
+            __asm__ volatile("yield");
+#else
             _mm_pause();
-        else
+#endif
+        } else
             std::this_thread::yield();
     }
 }
@@ -88,7 +106,7 @@ void worker_main(Pool *p)
         PcCarJob job;
         void *ctx;
         int last;
-        unsigned int x87, csr;
+        FpuMode fpu;
 
         {
             std::unique_lock<std::mutex> lock(p->mtx);
@@ -100,11 +118,10 @@ void worker_main(Pool *p)
             job = p->job;
             ctx = p->ctx;
             last = p->last;
-            x87 = p->x87;
-            csr = p->csr;
+            fpu = p->fpu;
             p->inside.fetch_add(1, std::memory_order_relaxed);
         }
-        use_fpu_mode(x87, csr);
+        fpu.apply();
         take_cars(p, job, ctx, last);
         p->inside.fetch_sub(1, std::memory_order_release);
     }
@@ -147,22 +164,21 @@ int pc_physics_threads(void)
 void pc_physics_run(PcCarJob job, void *ctx, int first, int last)
 {
     Pool *p = g_pool;
-    unsigned int x87 = 0;
 
     if (p == nullptr || last - first < 2) {
         for (int i = first; i < last; i++)
             job(ctx, i);
         return;
     }
-    __control87_2(0, 0, &x87, nullptr);
+    FpuMode fpu;
+    fpu.capture();
     {
         std::lock_guard<std::mutex> lock(p->mtx);
 
         p->job = job;
         p->ctx = ctx;
         p->last = last;
-        p->x87 = x87 & kX87Mask;
-        p->csr = _mm_getcsr() & ~0x3Fu;     /* (the sticky exception flags not passed on) */
+        p->fpu = fpu;
         p->next.store(first, std::memory_order_relaxed);
         p->left.store(last - first, std::memory_order_relaxed);
         p->open = true;

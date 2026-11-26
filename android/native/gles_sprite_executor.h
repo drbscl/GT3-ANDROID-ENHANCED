@@ -16,6 +16,7 @@ class GlesSpriteExecutor {
 public:
     using Sublists = std::unordered_map<const void *, pglr::CmdList>;
     bool submit(const pglr::CmdList &list, const Sublists *sublists = nullptr);
+    bool upload(const pglr::CmdUpload &image);
     bool blit(uint32_t frameBlock, GLuint destination, GlesRenderTarget::Rect source,
               GlesRenderTarget::Rect output, GLenum filter) const;
     bool blit_display(uint32_t frameBlock, uint32_t psm, int x, int y, int w, int h,
@@ -53,7 +54,6 @@ private:
     bool write_ad(uint32_t address, uint64_t value);
     void set_register(unsigned context, unsigned reg, uint64_t value);
     void flush(const pglr::CmdRegs &regs);
-    bool upload(const pglr::CmdUpload &image);
     GLuint texture(const gstex::Tex0 &format, uint64_t texa);
 
     pgl::gs::Regs contexts_[2]{};

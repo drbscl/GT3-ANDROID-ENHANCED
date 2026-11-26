@@ -13,6 +13,10 @@
 #include "game/race/core/T414_race_random.h"              /* RaceRandom, raceRandom* */
 #include "engine/pdistd/T531_random.h"                   /* Random (base of RaceRandom), random_int */
 
+#ifdef __ANDROID__
+#include <time.h>
+#endif
+
 /* The generator (.sbss 0x00353250, gp-0x47A0): a file static with a
  * constructor (local, written after the last function).  Only T414's
  * functions use it; others go through raceRandom*. */
@@ -23,11 +27,20 @@ static RaceRandom g_00353250;                   /* 0x00353250 */
  * CPU's time-stamp counter (docs/system.md 2.5).  The intrinsic is declared
  * here, not through <intrin.h> (game files include no compiler library
  * headers). */
+#ifdef _MSC_VER
 extern "C" unsigned __int64 __rdtsc(void);
 #pragma intrinsic(__rdtsc)
+#endif
 static inline u32 cop0_random(void)
 {
+#ifdef __ANDROID__
+    // Android cannot use rdtsc. Keep a free-running seed in the EE's range.
+    struct timespec now = {};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (u32)(((u64)now.tv_sec * 1000000000 + now.tv_nsec) % 48);
+#else
     return (u32)(__rdtsc() % 48);
+#endif
 }
 
 // FUNC 0x00211A00 RaceRandom::RaceRandom

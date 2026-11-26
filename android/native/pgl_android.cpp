@@ -2,6 +2,7 @@
 
 #include "egl_context.h"
 #include "gles_sprite_executor.h"
+#include "engine/pgl/G001_flare.h"
 #include "platform/log.h"
 
 #include <algorithm>
@@ -18,6 +19,7 @@ using namespace pglr;
 struct Render {
     Gt3EglContext egl;
     GlesSpriteExecutor executor;
+    bool opened = false;
 };
 struct Display {
     uint32_t block = 0, psm = 0;
@@ -25,6 +27,7 @@ struct Display {
 };
 
 std::mutex windowMutex;
+std::mutex executorMutex;
 ANativeWindow *pendingWindow;
 bool windowChanged;
 std::unique_ptr<Render> render;
@@ -42,6 +45,14 @@ template <class T> void add(CmdType type, const T &data)
     new (recording->add(type, sizeof(T))) T(data);
 }
 
+// Called with executorMutex held. This consumes the CPU source without
+// making EGL current or depending on a surface.
+void upload_now(const CmdUpload &cmd)
+{
+    if (!render || !render->executor.upload(cmd))
+        pclog::write("GLES: invalid immediate GS upload to block 0x%x", cmd.dbp);
+}
+
 void release_window(ANativeWindow *window)
 {
     if (window)
@@ -50,11 +61,12 @@ void release_window(ANativeWindow *window)
 
 bool render_current()
 {
-    if (!render) {
-        auto next = std::make_unique<Render>();
-        if (!next->egl.open())
+    if (!render)
+        return false;
+    if (!render->opened) {
+        if (!render->egl.open())
             return false;
-        render = std::move(next);
+        render->opened = true;
     }
     if (!render->egl.current())
         return false;
@@ -144,6 +156,8 @@ void pglr_init()
 {
     // gfx_init runs on the game thread; EGL is made current by the first
     // kick on the render thread, not on that game's bootstrap thread.
+    if (!render)
+        render = std::make_unique<Render>();
     initialized = true;
 }
 
@@ -180,6 +194,7 @@ void pglr_kick()
     if (!readyValid)
         return;
     readyValid = false;
+    const std::lock_guard<std::mutex> lock(executorMutex);
     submitted = initialized && render_current() && render->executor.submit(ready, &sublists);
     if (submitted)
         displayedAspect = readyAspect;
@@ -250,6 +265,41 @@ void pglr_prim(uint32_t prim, const pgl::prim::GsVertex *vertices, int count, ui
     std::memcpy(c + 1, vertices, sizeof(*vertices) * count);
 }
 void pglr_gif(const void *data, uint32_t qwc, uint32_t flags) { add(CMD_GIF, CmdGif{data, qwc, flags}); }
+
+void pglr_upload(uint32_t dbp, uint32_t dbw, uint32_t dpsm, int dx, int dy, int w, int h,
+                 const void *data, int immediate)
+{
+    const CmdUpload cmd{dbp, dbw, dpsm, dx, dy, w, h, data};
+    if (!immediate) {
+        add(CMD_UPLOAD, cmd);
+        return;
+    }
+    // The source can be stack storage. Consume it before the caller
+    // returns, even if the game has not submitted a frame or opened EGL.
+    const std::lock_guard<std::mutex> lock(executorMutex);
+    upload_now(cmd);
+}
+
+void pglr_tex1_upload(const void *tex1Image, int immediate)
+{
+    if (!tex1Image)
+        return;
+    const auto &image = *static_cast<const Tex1Image *>(tex1Image);
+    // tex1_set_vram_base already applied the base to each DBP. Copy the
+    // register fields now: the game can relink this atlas before the kick.
+    const auto transfers = [&](auto submit) {
+        for (unsigned i = 0; i < image.nXfer; ++i) {
+            const auto &x = image.xfer[i];
+            submit(CmdUpload{x.dbp & 0x3fffu, x.dbw, x.dpsm, 0, 0, x.w, x.h, x.data});
+        }
+    };
+    if (immediate) {
+        const std::lock_guard<std::mutex> lock(executorMutex);
+        transfers(upload_now);
+    } else {
+        transfers([](const CmdUpload &cmd) { add(CMD_UPLOAD, cmd); });
+    }
+}
 
 void pglr_sub_begin(const void *header)
 {
