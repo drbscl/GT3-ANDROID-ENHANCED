@@ -3,6 +3,7 @@
 #include "engine/pgl/native/gs_tex_layout.h"
 
 #include <algorithm>
+#include <array>
 
 namespace gstex {
 
@@ -102,22 +103,101 @@ Tex0 pgl_clut_load(const Tex0 &tex0)
     return t2;
 }
 
-/* ------------------------------------------------------------------------ */
+namespace {
+
+template <uint32_t Layout, unsigned Bits, unsigned BlockW, unsigned BlockH>
+void decode_blocks(const TexSpace &space, uint32_t psm, uint32_t tbp, uint32_t tbw,
+                   uint32_t x0, uint32_t y0, uint32_t w, uint32_t h, const ClutBuffer *clut,
+                   uint32_t csa, const Texa &texa, uint32_t *out, size_t stride)
+{
+    // The address inside a block is independent of where the block was
+    // uploaded. Resolve the format and page mapping once per block, not
+    // once per texel.
+    static const auto offsets = [] {
+        std::array<uint16_t, BlockW * BlockH> table{};
+        for (unsigned y = 0; y < BlockH; ++y)
+            for (unsigned x = 0; x < BlockW; ++x)
+                table[y * BlockW + x] = pixel_bit_address(Layout, 0, 2, x, y) & (GS_BLOCK_BYTES * 8 - 1);
+        return table;
+    }();
+    constexpr unsigned PaletteSize = Bits == 4 ? 16 : Bits == 8 ? 256 : 0;
+    std::array<uint32_t, PaletteSize> palette;
+    if constexpr (PaletteSize)
+        for (unsigned i = 0; i < PaletteSize; ++i)
+            palette[i] = clut ? clut->lookup(psm, csa, i, texa) : i * 0x01010101u;
+    const auto expand = [&](uint32_t raw) {
+        if constexpr (PaletteSize)
+            return palette[raw];
+        else if constexpr (Bits == 16)
+            return expand_ct16(raw, texa);
+        else if constexpr (Bits == 24)
+            return expand_ct24(raw, texa);
+        else
+            return raw;
+    };
+    const auto empty = expand(0);
+    for (uint32_t dy = 0; dy < h;) {
+        const uint32_t y = y0 + dy, blockY = y % BlockH;
+        const uint32_t rows = std::min(h - dy, BlockH - blockY);
+        for (uint32_t dx = 0; dx < w;) {
+            const uint32_t x = x0 + dx, blockX = x % BlockW;
+            const uint32_t cols = std::min(w - dx, BlockW - blockX);
+            const auto *block = space.block(block_number(psm, tbp, tbw, x, y));
+            for (uint32_t row = 0; row < rows; ++row) {
+                auto *dst = out + size_t(dy + row) * stride + dx;
+                if (!block) {
+                    std::fill_n(dst, cols, empty);
+                    continue;
+                }
+                const auto *bits = offsets.data() + (blockY + row) * BlockW + blockX;
+                for (uint32_t col = 0; col < cols; ++col) {
+                    const auto *p = block + (bits[col] >> 3);
+                    uint32_t raw = p[0];
+                    if constexpr (Bits == 4)
+                        raw = (raw >> (bits[col] & 4)) & 15;
+                    if constexpr (Bits >= 16)
+                        raw |= uint32_t(p[1]) << 8;
+                    if constexpr (Bits >= 24)
+                        raw |= uint32_t(p[2]) << 16;
+                    if constexpr (Bits == 32)
+                        raw |= uint32_t(p[3]) << 24;
+                    dst[col] = expand(raw);
+                }
+            }
+            dx += cols;
+        }
+        dy += rows;
+    }
+}
+
+} // namespace
 
 void decode_rect(const TexSpace &space, uint32_t psm, uint32_t tbp, uint32_t tbw,
                  uint32_t x0, uint32_t y0, uint32_t w, uint32_t h,
                  const ClutBuffer *clut, uint32_t csa, const Texa &texa,
                  uint32_t *out, size_t stride)
 {
-    bool indexed = psm_indexed(psm);
-    for (uint32_t y = 0; y < h; y++) {
-        uint32_t *row = out + (size_t)y * stride;
-        for (uint32_t x = 0; x < w; x++) {
-            uint32_t raw = space.read(psm, tbp, tbw, x0 + x, y0 + y);
-            if (indexed)
-                row[x] = clut ? clut->lookup(psm, csa, raw, texa) : (raw * 0x01010101u);
-            else
-                row[x] = expand_direct(psm, raw, texa);
+    if (uint64_t(w) * h >= 256) {
+        const auto decode = [&](auto fn) { fn(space, psm, tbp, tbw, x0, y0, w, h, clut, csa, texa, out, stride); };
+        switch (psm) {
+        case PSMCT32: case PSMZ32: return decode(decode_blocks<PSMCT32, 32, 8, 8>);
+        case PSMCT24: case PSMZ24: return decode(decode_blocks<PSMCT32, 24, 8, 8>);
+        case PSMCT16: case PSMCT16S: case PSMZ16: case PSMZ16S:
+            return decode(decode_blocks<PSMCT16, 16, 16, 8>);
+        case PSMT8: return decode(decode_blocks<PSMT8, 8, 16, 16>);
+        case PSMT8H: return decode(decode_blocks<PSMT8H, 8, 8, 8>);
+        case PSMT4: return decode(decode_blocks<PSMT4, 4, 32, 16>);
+        case PSMT4HL: return decode(decode_blocks<PSMT4HL, 4, 8, 8>);
+        case PSMT4HH: return decode(decode_blocks<PSMT4HH, 4, 8, 8>);
+        }
+    }
+    const bool indexed = psm_indexed(psm);
+    for (uint32_t y = 0; y < h; ++y) {
+        auto *row = out + size_t(y) * stride;
+        for (uint32_t x = 0; x < w; ++x) {
+            const uint32_t raw = space.read(psm, tbp, tbw, x0 + x, y0 + y);
+            row[x] = indexed ? (clut ? clut->lookup(psm, csa, raw, texa) : raw * 0x01010101u)
+                             : expand_direct(psm, raw, texa);
         }
     }
 }

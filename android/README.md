@@ -104,6 +104,18 @@ The native visibility reader expands the retail course grids without copying the
 
 The ARM64 emulator booted the PAL v2.00 retail ISO (5,428 volume entries) from the launcher with and without the opening movie, then entered a live Mid-Field Time Attack. The debug APK rendered the race well below full speed in the emulator; this is a compatibility check, not a performance target.
 
+## Graphics drivers and performance checks
+
+Android uses the system OpenGL ES driver. The renderer checks the active context for coherent framebuffer fetch: when available, GS blending and destination alpha tests can read the render target without a copy per primitive. Otherwise it uses texture snapshots. **Settings → Diagnostics → Export game log** reports the actual EGL/GLES implementation and which path was selected.
+
+Turnip is a Vulkan driver, not a replacement for this app's GLES driver. The app does not bundle or load custom drivers. The [Retroid Pocket 6](https://www.goretroid.com/products/retroid-pocket-6-handheld) uses Adreno 740; use its system driver for now. On newer Android devices that ship [system ANGLE](https://developer.android.com/games/develop/vulkan/overview#about-angle), ANGLE is an OS-level GLES-on-Vulkan alternative, not native Vulkan or a guarantee of faster rendering.
+
+For performance comparisons, use signed non-debug builds, the same device and driver, the same internal and output dimensions, and the same course, grid and camera. Mid-Field in Arcade → Time Attack is a repeatable solo test. Start timing after the `GLES: presented race` line, discard the first mixed timing interval, and compare several complete `frame:` intervals from the log. Software emulator results do not predict phone or handheld performance.
+
+In one matched ARM64 SwiftShader run at 1920×1080, five complete Mid-Field racing intervals averaged 0.49 fps before the changes and 0.53 fps after. This does not establish a meaningful gameplay speedup. The updated APK also raced at 1080p with the emulator's Apple M1 Pro host renderer, but still reported about 1–1.5 fps. The baseline session crashed in the menu on that driver, so there is no matched host-renderer comparison.
+
+The standalone decoder check matched scalar output in 1,716 cases and was 5.5–17.6× faster for the three measured GS formats (T8, T4, and CT32). This measures decoding only, not frame rate. Neither emulator exposed coherent framebuffer fetch. Adreno/RP6 behavior and performance are not yet verified.
+
 ## Verify the Android scheduler
 
 The existing EE scheduler suite runs independently of the launcher. It checks priority switches, FIFO order, semaphores, interrupt masking, vblank dispatch and delays.

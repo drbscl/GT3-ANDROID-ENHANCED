@@ -1,6 +1,7 @@
 #include "gles_sprite_executor.h"
 
 #include "engine/pgl/G001_flare.h"
+#include "engine/pgl/native/gs_tex_layout.h"
 #include "platform/log.h"
 #include "platform/settings.h"
 #include <android/trace.h>
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <tuple>
 #include <unordered_set>
 
 namespace {
@@ -25,6 +27,17 @@ static_assert(sizeof(kCompare) / sizeof(*kCompare) == static_cast<unsigned>(gs::
 constexpr uint64_t kTextureKey = ~((7ull << 34) | (7ull << 61)); // Ignore TFX/TCC and CLD.
 constexpr double kMaxTargetPixels = 16.0 * 1024 * 1024;
 constexpr uint64_t kMaxSpareBytes = 64ull * 1024 * 1024;
+constexpr size_t kMaxResidentTextures = 256;
+constexpr size_t kMaxResidentBytes = 48u * 1024 * 1024;
+
+template <class Fn>
+void for_texture_blocks(uint32_t psm, uint32_t base, uint32_t bw, const gstex::Rect &rect, Fn visit)
+{
+    const auto g = gstex::psm_geom(psm);
+    for (uint32_t y = rect.y / g.blockH * g.blockH; y < rect.y + rect.h; y += g.blockH)
+        for (uint32_t x = rect.x / g.blockW * g.blockW; x < rect.x + rect.w; x += g.blockW)
+            visit(gstex::block_number(psm, base, bw, x, y) & (gstex::GS_MEM_BLOCKS - 1));
+}
 
 uint64_t target_bytes(const GlesRenderTarget &target)
 {
@@ -726,6 +739,10 @@ bool GlesSpriteExecutor::readback(const pglr::CmdReadback &read)
 {
     if (read.flags & ~pglr::READBACK_FLARE)
         return false;
+    // Result-disc vertices sample the strip directly. Only a real CPU
+    // consumer (a readback callback) needs to wait for these bytes.
+    if ((read.flags & pglr::READBACK_FLARE) && !read.cb)
+        return true;
     if ((read.flags & pglr::READBACK_FLARE) &&
         !define_target({read.sbp, 1, gs::PSMCT32, read.w, read.h, 0, 0}))
         return false;
@@ -964,7 +981,7 @@ bool GlesSpriteExecutor::upload(const pglr::CmdUpload &cmd)
         vram_.reset(0, gstex::GS_MEM_BLOCKS);
     if (!upload_image(vram_, cmd))
         return false;
-    ++uploadGeneration_;
+    mark_upload(cmd);
     replacements_.transfer(cmd);
     return true;
 }
@@ -975,10 +992,11 @@ bool GlesSpriteExecutor::upload_tex1(const TexSource &source)
         vram_.reset(0, gstex::GS_MEM_BLOCKS);
     const auto *uploads = source.uploads();
     uint32_t i = 0;
-    while (i < source.transferCount && upload_image(vram_, uploads[i]))
+    while (i < source.transferCount && upload_image(vram_, uploads[i])) {
+        mark_upload(uploads[i]);
         ++i;
+    }
     if (i != 0) {
-        ++uploadGeneration_;
         if (const auto *palette = source.palette())
             replacements_.group(source.identity, source.firstBlock, *palette, uploads, i);
     }
@@ -1011,6 +1029,61 @@ bool GlesSpriteExecutor::texture_source(const TexSource &source)
     return true;
 }
 
+void GlesSpriteExecutor::mark_upload(const pglr::CmdUpload &cmd)
+{
+    const uint64_t epoch = ++uploadGeneration_;
+    for_texture_blocks(cmd.dpsm, cmd.dbp, cmd.dbw,
+                       {uint32_t(cmd.dx), uint32_t(cmd.dy), uint32_t(cmd.w), uint32_t(cmd.h)},
+                       [&](uint32_t block) { blockEpoch_[block] = epoch; });
+}
+
+uint64_t GlesSpriteExecutor::texture_content(const gstex::Tex0 &format) const
+{
+    uint64_t epoch = 0;
+    for_texture_blocks(format.psm, format.tbp0, format.tbw, {0, 0, format.width(), format.height()},
+                       [&](uint32_t block) { epoch = std::max(epoch, blockEpoch_[block]); });
+    return epoch;
+}
+
+bool GlesSpriteExecutor::same_palette(Texture &entry, const gstex::Tex0 &format)
+{
+    if (entry.checkedPalette == paletteGeneration_)
+        return true;
+    entry.checkedPalette = paletteGeneration_;
+    const auto cpsm = clut_.cpsm();
+    bool same = entry.valid && entry.paletteFormat == cpsm;
+    entry.paletteFormat = cpsm;
+    const unsigned entries = gstex::psm_field_bits(format.psm) == 4 ? 16 : 256;
+    for (unsigned i = 0; i < entries; ++i) {
+        const uint32_t raw = clut_.lookup_raw(format.psm, format.csa, i);
+        same = same && entry.palette[i] == raw;
+        entry.palette[i] = raw;
+    }
+    return same;
+}
+
+GlesSpriteExecutor::Texture &GlesSpriteExecutor::resident_texture(uint64_t key, size_t bytes)
+{
+    if (auto it = residentIndex_.find(key); it != residentIndex_.end()) {
+        residentTextures_.splice(residentTextures_.begin(), residentTextures_, it->second);
+        return it->second->second;
+    }
+    while (residentTextures_.size() >= kMaxResidentTextures || residentBytes_ + bytes > kMaxResidentBytes) {
+        const auto &old = residentTextures_.back();
+        if (stagedTexture_ == &old.second)
+            stagedTexture_ = nullptr;
+        residentBytes_ -= old.second.bytes;
+        residentIndex_.erase(old.first);
+        residentTextures_.pop_back();
+    }
+    residentTextures_.emplace_front(std::piecewise_construct, std::forward_as_tuple(key), std::tuple<>{});
+    residentIndex_.emplace(key, residentTextures_.begin());
+    residentBytes_ += bytes;
+    auto &entry = residentTextures_.front().second;
+    entry.bytes = bytes;
+    return entry;
+}
+
 void GlesSpriteExecutor::texture(GlesSprites::Texture &binding, const gstex::Tex0 &format,
                                  uint64_t texa, uint64_t texclut)
 {
@@ -1037,20 +1110,24 @@ void GlesSpriteExecutor::texture(GlesSprites::Texture &binding, const gstex::Tex
             replacement(binding, tex, sourceVram_, format, sourceClutBuffer_, alpha, &sourcePalette_, true);
         return;
     }
-    if (!vram_.written(format.tbp0))
+    if (!vram_.written(format.tbp0) || format.tw > 10 || format.th > 10 || !gstex::psm_valid(format.psm))
         return;
-    auto &tex = texture_;
-    const auto palette = gstex::psm_indexed(format.psm) ? paletteGeneration_ : 0;
-    if (tex.format != packed || tex.alpha != texa || tex.upload != uploadGeneration_ || tex.palette != palette) {
-        stagedTexture_ = nullptr;
-        if (!tex.res.upload(vram_, format, &clut_, alpha, staging_))
+    auto &tex = resident_texture(packed, size_t(format.width()) * format.height() * 4);
+    const uint64_t epoch = tex.checkedUpload == uploadGeneration_ ? tex.content : texture_content(format);
+    const bool paletteMatch = !gstex::psm_indexed(format.psm) || same_palette(tex, format);
+    tex.checkedUpload = uploadGeneration_;
+    if (!tex.valid || tex.alpha != texa || tex.content != epoch || !paletteMatch) {
+        if (stagedTexture_ == &tex)
+            stagedTexture_ = nullptr;
+        tex.valid = tex.res.upload(vram_, format, &clut_, alpha, staging_);
+        if (!tex.valid) {
+            stagedTexture_ = nullptr;
             return;
+        }
         stagedTexture_ = &tex;
         tex.observed = false;
-        tex.format = packed;
         tex.alpha = texa;
-        tex.upload = uploadGeneration_;
-        tex.palette = palette;
+        tex.content = epoch;
     }
     binding.id = tex.res.id();
     if (const auto *mask = replacements_.owner(format))
@@ -1279,13 +1356,26 @@ bool GlesSpriteExecutor::draw_model(const pglr::CmdModel &cmd)
         pclog::write("GLES: unsupported VU1 light program 0x%x (%d qwords)", part.lightProg, part.lightQwords);
         return false;
     }
-    float flare = 0;
+    float flare = 255;
+    GlesSprites::FlareSample flareSample;
     if (program->mode == Light::Flare) {
-        if (!part.flareResults || part.flareIndex >= 4)
-            return false;
-        flare = part.flareResults[part.flareIndex] & 255;
-        if (!flare)
-            return true;
+        if (part.flareStripH > 0) {
+            const auto strip = targets_.find(part.flareStripBlock);
+            const int row = part.flareQ >> 6;
+            if (part.flareQ < 0 || row >= part.flareStripH || strip == targets_.end())
+                return true;
+            const auto &stripFrame = strip->second;
+            if (!stripFrame.declared || stripFrame.needsClear || stripFrame.target.width() != 64 ||
+                row >= stripFrame.target.height())
+                return true;
+            flareSample = {stripFrame.target.colorTexture(), part.flareQ & 63, stripFrame.target.height() - 1 - row};
+        } else {
+            if (!part.flareResults || part.flareIndex >= 4)
+                return false;
+            flare = part.flareResults[part.flareIndex] & 255;
+            if (!flare)
+                return true;
+        }
     }
     const auto &src = model.part[part.part];
     auto &loaded = models_[part.model];
@@ -1323,7 +1413,7 @@ bool GlesSpriteExecutor::draw_model(const pglr::CmdModel &cmd)
         if (!batch.indexCount)
             continue;
         const uint32_t bits = (batch.prim & ~part.primMask) | (part.primAttr & part.primMask);
-        const ModelBatch drawBatch{cmd, *mesh, batch, loaded.overlay, flare};
+        const ModelBatch drawBatch{cmd, *mesh, batch, loaded.overlay, flare, flareSample};
         if (!draw(bits, nullptr, batch.vertexCount, nullptr, nullptr, &drawBatch))
             return false;
     }
@@ -1360,6 +1450,9 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
     Frame &frame = it->second;
     if (!frame.declared || reg.psm != frame.psm)
         return false;
+    const auto *flare = model && model->flareSample.texture ? &model->flareSample : nullptr;
+    if (flare && frameBlock == model->command.part.flareStripBlock)
+        return false; // GLES cannot sample a framebuffer attachment while drawing to it.
     const bool environment = model && environment_pass(model->command.part.lightProg);
     const int reflectionLimit = environment && frame.width >= 512 ? reflectionLimit_ : 0;
     // Even with reflections off, retain the map's identity if the game
@@ -1463,7 +1556,8 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
     const bool shaderBlend = state.prim.abe && (pabe || frame16 || mask || !blend(state.blend));
     if (!state.prim.abe)
         glDisable(GL_BLEND);
-    const bool capture = shaderBlend || state.date || mask;
+    const bool readsDestination = shaderBlend || state.date || mask;
+    const bool capture = readsDestination && !sprites_.framebuffer_fetch();
     if (shaderBlend)
         glDisable(GL_BLEND);
     const auto equation = gs::decodeAlpha(r.reg[gs::REG_ALPHA]);
@@ -1471,6 +1565,8 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
         return GlesSprites::Blend{equation, x, y, reg.psm == gs::PSMCT24, shaderBlend,
                                   state.date ? int(state.datm) : -1, mask, pabe};
     };
+    const auto fetchedBlend = destination(0, 0);
+    const auto *nativeBlend = readsDestination && !capture ? &fetchedBlend : nullptr;
     glDisable(GL_CULL_FACE);
     glDisable(GL_STENCIL_TEST);
     glEnable(GL_SCISSOR_TEST);
@@ -1596,7 +1692,7 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
         const auto render = [&](int first, int n, const GlesSprites::Blend *b) {
             for (unsigned p = 0; p < state.passCount; ++p)
                 sprites_.draw_triangles(mode, first, n, state.prim.iip, sampling, passState(state.pass[p]), b,
-                                        indexed, state.fog ? &fog : nullptr);
+                                        indexed, state.fog ? &fog : nullptr, flare);
         };
         const int groups = strip && strip->nStrips ? strip->nStrips : 1;
         const int elementCount = indexed ? indexCount : count;
@@ -1604,13 +1700,13 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
             const int n = strip && strip->nStrips ? std::min<int>(strip->lengths[g], count - first) : elementCount;
             if (!capture && state.passCount == 1) {
                 if (n >= primitiveSize)
-                    render(first, n, nullptr);
+                    render(first, n, nativeBlend);
             } else {
                 for (int i = 0; i + primitiveSize <= n; i += strip ? 1 : primitiveSize) {
                     if (program && strip)
                         glFrontFace(i & 1 ? GL_CW : GL_CCW);
                     if (!capture) {
-                        render(first + i, primitiveSize, nullptr);
+                        render(first + i, primitiveSize, nativeBlend);
                         continue;
                     }
                     ProjectedBounds area;
@@ -1673,12 +1769,12 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
                 drawPass(state.pass[p], vertices + i, 1, &blend);
         }
     } else if (state.passCount == 1) {
-        drawPass(state.pass[0], vertices, count / 2);
+        drawPass(state.pass[0], vertices, count / 2, nativeBlend);
     } else if (state.passCount == 2) {
         // Preserve GS draw order when pass and fail sprites overlap.
         for (int i = 0; i < count; i += 2) {
-            drawPass(state.pass[0], vertices + i, 1);
-            drawPass(state.pass[1], vertices + i, 1);
+            drawPass(state.pass[0], vertices + i, 1, nativeBlend);
+            drawPass(state.pass[1], vertices + i, 1, nativeBlend);
         }
     }
     return true;

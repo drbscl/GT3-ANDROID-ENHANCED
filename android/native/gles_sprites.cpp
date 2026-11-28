@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 
 namespace {
 
@@ -25,16 +26,26 @@ uniform vec4 gsTransform;
 uniform vec2 gsPixelCenter;
 uniform vec2 gsDesignScale;
 uniform vec2 gsDepth;
+uniform highp sampler2D flareStrip;
+uniform ivec2 flarePixel; // y < 0: ordinary projected geometry
 out vec4 color;
 flat out vec4 flatColor;
 out vec2 texel;
 out vec2 fogHide;
 void main() {
     if (projected) {
+        vec4 vertexColor = clipColor;
         gl_Position = clipPosition;
+        if (flarePixel.y >= 0) {
+            int visibility = int(round(texelFetch(flareStrip, flarePixel, 0).r * 255.0));
+            if (visibility == 0)
+                gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            int alpha = int(round(vertexColor.a * 255.0));
+            vertexColor.a = float(alpha * visibility / 255) / 255.0;
+        }
         texel = clipST;
-        color = clipColor * clipPosition.w;
-        flatColor = clipColor;
+        color = vertexColor * clipPosition.w;
+        flatColor = vertexColor;
         fogHide = clipFogHide * clipPosition.w;
         return;
     }
@@ -55,7 +66,7 @@ void main() {
 }
 )";
 
-constexpr const char *kFragment = R"(#version 300 es
+constexpr const char *kFragment = R"(
 precision highp float;
 precision highp int;
 in vec4 color;
@@ -79,7 +90,11 @@ uniform ivec3 blendFactor; // C selector (-1: off), FIX, implicit destination al
 uniform ivec2 destinationOrigin;
 uniform ivec2 destinationTest; // required DATE bit (-1: off), PABE
 uniform uint destinationMask;
+#ifdef GT3_FRAMEBUFFER_FETCH
+layout(location = 0) inout highp vec4 rgba;
+#else
 layout(location = 0) out vec4 rgba;
+#endif
 
 int wrap(int coord, int size, ivec3 mode) {
     if (mode.x == 0) return coord & (size - 1);
@@ -257,9 +272,15 @@ void main() {
         bool passed = testAlpha(int(c.a), alphaTest.z, alphaTest.y);
         if (passed != (alphaTest.x == 1)) discard;
     }
+#ifdef GT3_DESTINATION_READ
     ivec4 d = ivec4(0);
-    if (blendFactor.x >= 0 || destinationTest.x >= 0 || destinationMask != 0u)
+    if (blendFactor.x >= 0 || destinationTest.x >= 0 || destinationMask != 0u) {
+#ifdef GT3_FRAMEBUFFER_FETCH
+        d = ivec4(rgba * 255.0 + 0.5);
+#else
         d = ivec4(texelFetch(destination, ivec2(gl_FragCoord.xy) - destinationOrigin, 0) * 255.0 + 0.5);
+#endif
+    }
     if (destinationTest.x >= 0 && (d.a >> 7) != destinationTest.x)
         discard;
     if (blendFactor.x >= 0 && (destinationTest.y == 0 || c.a >= 128.0)) {
@@ -271,14 +292,17 @@ void main() {
         ivec3 offset = selectColor(blendEquation.z, src, d.rgb);
         c.rgb = vec3(clamp((((a - b) * factor) >> 7) + offset, ivec3(0), ivec3(255)));
     }
+#endif
     if (alphaTest.w != 0)
         c.a = float(int(c.a) | 128);
     if (frame16)
         c = vec4(ivec4(c) & ivec4(248, 248, 248, 128));
+#ifdef GT3_DESTINATION_READ
     if (destinationMask != 0u) {
         ivec4 mask = ivec4((uvec4(destinationMask) >> uvec4(0u, 8u, 16u, 24u)) & 255u);
         c = vec4((ivec4(c) & ~mask) | (d & mask));
     }
+#endif
     rgba = c * (1.0 / 255.0);
 }
 )";
@@ -413,12 +437,13 @@ void main() {
 }
 )";
 
-GLuint compile(GLenum type, const char *source)
+GLuint compile(GLenum type, const char *source, const char *preamble = nullptr)
 {
     GLuint shader = glCreateShader(type);
     if (!shader)
         return 0;
-    glShaderSource(shader, 1, &source, nullptr);
+    const char *sources[] = {preamble, source};
+    glShaderSource(shader, preamble ? 2 : 1, preamble ? sources : sources + 1, nullptr);
     glCompileShader(shader);
     GLint ok;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
@@ -456,6 +481,18 @@ GLuint link(GLuint vs, GLuint fs)
     glDeleteShader(fs);
     return program;
 }
+
+bool has_extension(const char *wanted)
+{
+    GLint n = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &n);
+    for (GLint i = 0; i < n; ++i) {
+        const auto *extension = reinterpret_cast<const char *>(glGetStringi(GL_EXTENSIONS, i));
+        if (extension && std::strcmp(extension, wanted) == 0)
+            return true;
+    }
+    return false;
+}
 } // namespace
 
 GlesSprites::~GlesSprites()
@@ -471,17 +508,33 @@ GlesSprites::~GlesSprites()
         glDeleteTextures(1, &curve_);
     if (effect_)
         glDeleteProgram(effect_);
-    if (program_)
-        glDeleteProgram(program_);
+    glDeleteProgram(plain_.id);
+    glDeleteProgram(destinationRead_.id);
 }
 
 bool GlesSprites::init()
 {
-    if (program_)
+    if (plain_.id)
         return true;
-    const GLuint program = link(compile(GL_VERTEX_SHADER, kVertex), compile(GL_FRAGMENT_SHADER, kFragment));
+    constexpr const char *base = "#version 300 es\n";
+    constexpr const char *copy = "#version 300 es\n#define GT3_DESTINATION_READ\n";
+    constexpr const char *fetch = "#version 300 es\n"
+        "#extension GL_EXT_shader_framebuffer_fetch : require\n"
+        "#define GT3_DESTINATION_READ\n#define GT3_FRAMEBUFFER_FETCH\n";
+    const auto program = link(compile(GL_VERTEX_SHADER, kVertex), compile(GL_FRAGMENT_SHADER, kFragment, base));
     if (!program)
         return false;
+    GLuint destination = 0;
+    if (has_extension("GL_EXT_shader_framebuffer_fetch")) {
+        destination = link(compile(GL_VERTEX_SHADER, kVertex), compile(GL_FRAGMENT_SHADER, kFragment, fetch));
+        framebufferFetch_ = destination != 0;
+    }
+    if (!destination)
+        destination = link(compile(GL_VERTEX_SHADER, kVertex), compile(GL_FRAGMENT_SHADER, kFragment, copy));
+    if (!destination) {
+        glDeleteProgram(program);
+        return false;
+    }
 
     using pgl::prim::GsVertex;
     // Upload the recorder's vertex pairs directly. Each GPU instance reads
@@ -526,34 +579,52 @@ bool GlesSprites::init()
         glDeleteVertexArrays(1, &vao_);
         glDeleteVertexArrays(1, &triangleVao_);
         glDeleteProgram(program);
+        glDeleteProgram(destination);
         buffer_ = indexBuffer_ = vao_ = triangleVao_ = 0;
         return false;
     }
-    transform_ = glGetUniformLocation(program, "gsTransform");
-    pixelCenter_ = glGetUniformLocation(program, "gsPixelCenter");
-    designScale_ = glGetUniformLocation(program, "gsDesignScale");
-    textureMode_ = glGetUniformLocation(program, "tfx");
-    clampU_ = glGetUniformLocation(program, "wrapU");
-    clampV_ = glGetUniformLocation(program, "wrapV");
-    depthScale_ = glGetUniformLocation(program, "gsDepth");
-    targetShape_ = glGetUniformLocation(program, "targetShape");
-    replacementRegion_ = glGetUniformLocation(program, "replacementRegion");
-    targetFormat_ = glGetUniformLocation(program, "targetFormat");
-    frame16_ = glGetUniformLocation(program, "frame16");
-    scanmask_ = glGetUniformLocation(program, "scanmask");
-    destinationTest_ = glGetUniformLocation(program, "destinationTest");
-    destinationMask_ = glGetUniformLocation(program, "destinationMask");
-    alphaTest_ = glGetUniformLocation(program, "alphaTest");
-    blendEquation_ = glGetUniformLocation(program, "blendEquation");
-    blendFactor_ = glGetUniformLocation(program, "blendFactor");
-    destinationOrigin_ = glGetUniformLocation(program, "destinationOrigin");
-    projected_ = glGetUniformLocation(program, "projected");
-    gouraud_ = glGetUniformLocation(program, "gouraud");
-    fogColor_ = glGetUniformLocation(program, "fogColor");
-    glUseProgram(program);
-    glUniform1i(glGetUniformLocation(program, "destination"), 1);
-    program_ = program;
+    init_program(plain_, program);
+    init_program(destinationRead_, destination);
+    pclog::write("GLES: destination reads use %s", framebufferFetch_ ? "coherent framebuffer fetch" : "texture snapshots");
     return true;
+}
+
+void GlesSprites::init_program(Program &p, GLuint id)
+{
+    p.id = id;
+    p.transform = glGetUniformLocation(id, "gsTransform");
+    p.pixelCenter = glGetUniformLocation(id, "gsPixelCenter");
+    p.designScale = glGetUniformLocation(id, "gsDesignScale");
+    p.textureMode = glGetUniformLocation(id, "tfx");
+    p.clampU = glGetUniformLocation(id, "wrapU");
+    p.clampV = glGetUniformLocation(id, "wrapV");
+    p.depthScale = glGetUniformLocation(id, "gsDepth");
+    p.targetShape = glGetUniformLocation(id, "targetShape");
+    p.replacementRegion = glGetUniformLocation(id, "replacementRegion");
+    p.targetFormat = glGetUniformLocation(id, "targetFormat");
+    p.frame16 = glGetUniformLocation(id, "frame16");
+    p.scanmask = glGetUniformLocation(id, "scanmask");
+    p.destinationTest = glGetUniformLocation(id, "destinationTest");
+    p.destinationMask = glGetUniformLocation(id, "destinationMask");
+    p.alphaTest = glGetUniformLocation(id, "alphaTest");
+    p.blendEquation = glGetUniformLocation(id, "blendEquation");
+    p.blendFactor = glGetUniformLocation(id, "blendFactor");
+    p.destinationOrigin = glGetUniformLocation(id, "destinationOrigin");
+    p.projected = glGetUniformLocation(id, "projected");
+    p.gouraud = glGetUniformLocation(id, "gouraud");
+    p.fogColor = glGetUniformLocation(id, "fogColor");
+    p.flarePixel = glGetUniformLocation(id, "flarePixel");
+    glUseProgram(id);
+    glUniform1i(glGetUniformLocation(id, "destination"), 1);
+    glUniform1i(glGetUniformLocation(id, "flareStrip"), 2);
+    glUniform2i(p.flarePixel, 0, -1);
+}
+
+GlesSprites::Program &GlesSprites::use_program(const Blend *blend)
+{
+    auto &p = blend ? destinationRead_ : plain_;
+    glUseProgram(p.id);
+    return p;
 }
 
 void GlesSprites::capture(int left, int bottom, int width, int height)
@@ -579,20 +650,20 @@ void GlesSprites::capture(int left, int bottom, int width, int height)
 void GlesSprites::draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, const View &view,
                        const Texture *texture, const Alpha *alpha, const Blend *blend)
 {
-    glUseProgram(program_);
-    glUniform4f(transform_, static_cast<float>(view.offsetX), static_cast<float>(view.offsetY),
+    const auto &p = use_program(blend);
+    glUniform4f(p.transform, static_cast<float>(view.offsetX), static_cast<float>(view.offsetY),
                 2.0f / view.gsWidth, -2.0f / view.gsHeight);
     // GLES's lower-left origin reverses the horizontal-edge tie from D3D.
     // Bias the y edge in by one GLES subpixel so integer GS rows start at
     // their leading edge and end before the next sprite's first sample.
-    glUniform2f(pixelCenter_, 0.5f * view.gsWidth / view.pixelWidth,
+    glUniform2f(p.pixelCenter, 0.5f * view.gsWidth / view.pixelWidth,
                 (0.5f - 1.0f / 16.0f) * view.gsHeight / view.pixelHeight);
-    glUniform2f(designScale_, view.designX, view.designY);
-    glUniform2f(depthScale_, pgl::prim::depthOf(1, view.zPsm), pgl::prim::depthOf(UINT32_MAX, view.zPsm));
-    glUniform1i(projected_, false);
-    glUniform1i(gouraud_, false);
-    glUniform4f(fogColor_, 0, 0, 0, 0);
-    fragment_state(texture, alpha, blend);
+    glUniform2f(p.designScale, view.designX, view.designY);
+    glUniform2f(p.depthScale, pgl::prim::depthOf(1, view.zPsm), pgl::prim::depthOf(UINT32_MAX, view.zPsm));
+    glUniform1i(p.projected, false);
+    glUniform1i(p.gouraud, false);
+    glUniform4f(p.fogColor, 0, 0, 0, 0);
+    fragment_state(p, texture, alpha, blend);
     glBindVertexArray(vao_);
     glBindBuffer(GL_ARRAY_BUFFER, buffer_);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(spriteCount) * 2 * sizeof(*pairs), pairs, GL_STREAM_DRAW);
@@ -610,16 +681,27 @@ void GlesSprites::load_triangles(const Vertex *vertices, GLsizei count, const ui
 }
 
 void GlesSprites::draw_triangles(GLenum mode, GLint first, GLsizei count, bool gouraud, const Texture *texture,
-                                 const Alpha &alpha, const Blend *blend, bool indexed, const pgl::gs::FogCol *fog)
+                                 const Alpha &alpha, const Blend *blend, bool indexed, const pgl::gs::FogCol *fog,
+                                 const FlareSample *flare)
 {
-    glUseProgram(program_);
-    glUniform1i(projected_, true);
-    glUniform1i(gouraud_, gouraud);
+    auto &p = use_program(blend);
+    if (flare) {
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, flare->texture);
+        glActiveTexture(GL_TEXTURE0);
+        glUniform2i(p.flarePixel, flare->x, flare->y);
+        p.flareActive = true;
+    } else if (p.flareActive) {
+        glUniform2i(p.flarePixel, 0, -1);
+        p.flareActive = false;
+    }
+    glUniform1i(p.projected, true);
+    glUniform1i(p.gouraud, gouraud);
     if (fog)
-        glUniform4f(fogColor_, fog->r, fog->g, fog->b, 1);
+        glUniform4f(p.fogColor, fog->r, fog->g, fog->b, 1);
     else
-        glUniform4f(fogColor_, 0, 0, 0, 0);
-    fragment_state(texture, &alpha, blend);
+        glUniform4f(p.fogColor, 0, 0, 0, 0);
+    fragment_state(p, texture, &alpha, blend);
     glBindVertexArray(triangleVao_);
     if (indexed)
         glDrawElements(mode, count, GL_UNSIGNED_INT,
@@ -628,55 +710,52 @@ void GlesSprites::draw_triangles(GLenum mode, GLint first, GLsizei count, bool g
         glDrawArrays(mode, first, count);
 }
 
-void GlesSprites::fragment_state(const Texture *texture, const Alpha *alpha, const Blend *blend)
+void GlesSprites::fragment_state(const Program &p, const Texture *texture, const Alpha *alpha, const Blend *blend)
 {
     if (alpha)
-        glUniform4i(alphaTest_, static_cast<int>(alpha->gate), static_cast<int>(alpha->compare),
+        glUniform4i(p.alphaTest, static_cast<int>(alpha->gate), static_cast<int>(alpha->compare),
                     alpha->reference, alpha->forceHighBit);
     else
-        glUniform4i(alphaTest_, 0, 0, 0, 0);
-    glUniform1i(frame16_, alpha && alpha->frame16);
+        glUniform4i(p.alphaTest, 0, 0, 0, 0);
+    glUniform1i(p.frame16, alpha && alpha->frame16);
     if (alpha && alpha->scanmask >= 2)
-        glUniform3f(scanmask_, alpha->scanmask, alpha->rowScale, alpha->targetHeight);
+        glUniform3f(p.scanmask, alpha->scanmask, alpha->rowScale, alpha->targetHeight);
     else
-        glUniform3f(scanmask_, 0, 0, 0);
+        glUniform3f(p.scanmask, 0, 0, 0);
     if (blend) {
         const auto &b = blend->equation;
-        glUniform3i(blendEquation_, b.a, b.b, b.d);
-        glUniform3i(blendFactor_, blend->enabled ? b.c : -1, b.fix, blend->opaqueDestination);
-        glUniform2i(destinationOrigin_, blend->left, blend->bottom);
-        glUniform2i(destinationTest_, blend->date, blend->pabe);
-        glUniform1ui(destinationMask_, blend->fbmask);
-    } else {
-        glUniform3i(blendFactor_, -1, 0, 0);
-        glUniform2i(destinationTest_, -1, 0);
-        glUniform1ui(destinationMask_, 0);
+        glUniform3i(p.blendEquation, b.a, b.b, b.d);
+        glUniform3i(p.blendFactor, blend->enabled ? b.c : -1, b.fix, blend->opaqueDestination);
+        if (p.destinationOrigin >= 0)
+            glUniform2i(p.destinationOrigin, blend->left, blend->bottom);
+        glUniform2i(p.destinationTest, blend->date, blend->pabe);
+        glUniform1ui(p.destinationMask, blend->fbmask);
     }
     if (texture) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, texture->id); // sampler's default unit is zero
         const int minFilter = texture->minFilter >= 0 ? texture->minFilter : texture->linear;
-        glUniform4i(textureMode_, texture->function, texture->useAlpha, texture->fullColor,
+        glUniform4i(p.textureMode, texture->function, texture->useAlpha, texture->fullColor,
                     texture->linear | (minFilter << 1) | (texture->anisotropy << 2));
         const auto &clamp = texture->clamp;
-        glUniform3i(clampU_, clamp.wms, clamp.minu, clamp.maxu);
-        glUniform3i(clampV_, clamp.wmt, clamp.minv, clamp.maxv);
+        glUniform3i(p.clampU, clamp.wms, clamp.minu, clamp.maxu);
+        glUniform3i(p.clampV, clamp.wmt, clamp.minv, clamp.maxv);
         const auto &r = texture->replacement;
         if (r.w) {
-            glUniform4i(targetShape_, -1, 0, 0, 0);
-            glUniform4i(replacementRegion_, r.x, r.y, r.w, r.h);
+            glUniform4i(p.targetShape, -1, 0, 0, 0);
+            glUniform4i(p.replacementRegion, r.x, r.y, r.w, r.h);
             const bool wrapS = (clamp.wms == 0 || clamp.wms == 3) && r.x == 0 && int(r.w) >= texture->texW;
             const bool wrapT = (clamp.wmt == 0 || clamp.wmt == 3) && r.y == 0 && int(r.h) >= texture->texH;
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrapS ? GL_REPEAT : GL_CLAMP_TO_EDGE);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrapT ? GL_REPEAT : GL_CLAMP_TO_EDGE);
         } else {
-            glUniform4i(targetShape_, texture->sourceW, texture->sourceH, texture->texW, texture->texH);
+            glUniform4i(p.targetShape, texture->sourceW, texture->sourceH, texture->texW, texture->texH);
         }
         const auto &a = texture->texa;
         if (texture->sourceW)
-            glUniform4i(targetFormat_, texture->psm, a.ta0, a.ta1, a.aem);
+            glUniform4i(p.targetFormat, texture->psm, a.ta0, a.ta1, a.aem);
     } else {
-        glUniform4i(textureMode_, -1, 0, 0, 0);
+        glUniform4i(p.textureMode, -1, 0, 0, 0);
     }
 }
 

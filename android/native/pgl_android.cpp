@@ -397,9 +397,9 @@ void pglr_kick()
 
 void pglr_sync()
 {
-    // Kicks execute synchronously on the render thread.
-    if (render && render->egl.current())
-        glFinish();
+    // The render thread consumes the command list at kick. GL orders
+    // subsequent draws and uploads in this context; CPU readbacks already
+    // wait at glReadPixels. Don't force the GPU idle at each DMA fence.
 }
 
 void pglr_set_picture_aspect(float aspect) { pictureAspect = std::isfinite(aspect) ? aspect : 0; }

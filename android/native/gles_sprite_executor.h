@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <list>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -68,13 +69,20 @@ private:
     };
     struct Texture {
         GlesGsTexture res;
-        uint64_t format = 0, alpha = 0;
-        uint64_t upload = 0;
-        uint64_t palette = 0;
+        uint64_t alpha = 0;
+        uint64_t checkedUpload = 0, content = 0, checkedPalette = 0;
+        uint32_t paletteFormat = 0;
+        std::array<uint32_t, 256> palette;
+        size_t bytes = 0;
+        bool valid = false;
         bool observed = false;
         gstex::Rect region{};
         std::optional<uint64_t> hash;
     };
+    void mark_upload(const pglr::CmdUpload &cmd);
+    uint64_t texture_content(const gstex::Tex0 &format) const;
+    bool same_palette(Texture &entry, const gstex::Tex0 &format);
+    Texture &resident_texture(uint64_t key, size_t bytes);
     struct ModelPart {
         const void *data = nullptr;
         uint16_t qwc = 0, tex = 0;
@@ -122,6 +130,7 @@ private:
         const gt3vif::Batch &batch;
         unsigned overlay;
         float flare;
+        GlesSprites::FlareSample flareSample;
     };
     bool draw(uint32_t bits, const pgl::prim::GsVertex *vertices, int count,
               const pglr::CmdStrip *strip = nullptr, const pglr::CmdTri16 *tri16 = nullptr,
@@ -160,7 +169,10 @@ private:
     std::unordered_map<uint32_t, Depth> depths_;
     // Classification survives retirement of the per-frame GS buffer.
     std::array<EnvTarget, gstex::GS_MEM_BLOCKS / gstex::GS_PAGE_BLOCKS> envTargets_{};
-    Texture texture_;
+    std::list<std::pair<uint64_t, Texture>> residentTextures_;
+    std::unordered_map<uint64_t, decltype(residentTextures_)::iterator> residentIndex_;
+    size_t residentBytes_ = 0;
+    std::array<uint64_t, gstex::GS_MEM_BLOCKS> blockEpoch_{};
     gstex::TexSpace vram_;
     gstex::TexSpace sourceVram_;
     Texture sourceTexture_;

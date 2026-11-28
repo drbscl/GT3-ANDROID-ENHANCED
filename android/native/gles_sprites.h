@@ -57,6 +57,7 @@ public:
         uint32_t fbmask = 0;
         bool pabe = false;
     };
+    bool framebuffer_fetch() const { return framebufferFetch_; }
     // Snapshot only the part of the framebuffer touched by this primitive.
     // The GS reads its old bytes for blending, DATE, and per-bit write masks.
     void capture(int left, int bottom, int width, int height);
@@ -67,8 +68,10 @@ public:
     struct Vertex { float xyzw[4], st[2]; uint32_t rgba; float fog = 255, hide = 0; };
     void load_triangles(const Vertex *vertices, GLsizei count, const uint32_t *indices = nullptr,
                         GLsizei indexCount = 0);
+    struct FlareSample { GLuint texture = 0; GLint x = 0, y = 0; };
     void draw_triangles(GLenum mode, GLint first, GLsizei count, bool gouraud, const Texture *texture,
-                        const Alpha &alpha, const Blend *blend, bool indexed = false, const pgl::gs::FogCol *fog = nullptr);
+                        const Alpha &alpha, const Blend *blend, bool indexed = false,
+                        const pgl::gs::FogCol *fog = nullptr, const FlareSample *flare = nullptr);
 
     bool color_correct(GLuint source, int width, int height, const pglr::CmdPfxColor &cmd);
     bool antialias(GLuint source);
@@ -78,23 +81,25 @@ public:
                     GlesRenderTarget::Rect output, ColorFilter filter);
 
 private:
+    struct Program {
+        GLuint id = 0;
+        GLint transform, designScale, pixelCenter, depthScale;
+        GLint textureMode, clampU, clampV, targetShape, targetFormat, replacementRegion;
+        GLint alphaTest, frame16, scanmask;
+        GLint blendEquation, blendFactor, destinationOrigin, destinationTest, destinationMask;
+        GLint projected, gouraud, fogColor, flarePixel;
+        bool flareActive = false;
+    };
+    static void init_program(Program &p, GLuint id);
+    Program &use_program(const Blend *blend);
     bool begin_effect(GLuint source, int effect);
-    void fragment_state(const Texture *texture, const Alpha *alpha, const Blend *blend);
-    GLuint program_ = 0;
+    static void fragment_state(const Program &p, const Texture *texture, const Alpha *alpha, const Blend *blend);
+    Program plain_{}, destinationRead_{};
     GLuint vao_ = 0, triangleVao_ = 0;
     GLuint buffer_ = 0, indexBuffer_ = 0;
     GLuint destination_ = 0;
     int destinationW_ = 0, destinationH_ = 0;
-    GLint transform_ = -1;
-    GLint designScale_ = -1;
-    GLint pixelCenter_ = -1, textureMode_ = -1, clampU_ = -1, clampV_ = -1;
-    GLint depthScale_ = -1, alphaTest_ = -1;
-    GLint targetShape_ = -1, targetFormat_ = -1, frame16_ = -1;
-    GLint replacementRegion_ = -1;
-    GLint scanmask_ = -1;
-    GLint blendEquation_ = -1, blendFactor_ = -1, destinationOrigin_ = -1;
-    GLint destinationTest_ = -1, destinationMask_ = -1;
-    GLint projected_ = -1, gouraud_ = -1, fogColor_ = -1;
+    bool framebufferFetch_ = false;
     GLuint effect_ = 0, curve_ = 0;
     GLint effectMode_ = -1, effectSize_ = -1, effectMatrix_ = -1, effectBox_ = -1, effectFlare_ = -1;
     GLint effectOrigin_ = -1;

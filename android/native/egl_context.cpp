@@ -3,6 +3,7 @@
 #include "platform/log.h"
 
 #include <EGL/eglext.h>
+#include <GLES3/gl3.h>
 
 #include <algorithm>
 
@@ -41,8 +42,15 @@ bool Gt3EglContext::open()
         context_ = eglCreateContext(display_, config_, EGL_NO_CONTEXT, contextAttribs);
         if (context_ != EGL_NO_CONTEXT) {
             offscreen_ = eglCreatePbufferSurface(display_, config_, idleAttribs);
-            if (offscreen_ != EGL_NO_SURFACE && eglMakeCurrent(display_, offscreen_, offscreen_, context_))
+            if (offscreen_ != EGL_NO_SURFACE && eglMakeCurrent(display_, offscreen_, offscreen_, context_)) {
+                pclog::write("EGL: %s (%s)", eglQueryString(display_, EGL_VENDOR),
+                             eglQueryString(display_, EGL_VERSION));
+                pclog::write("GLES: %s | %s | %s",
+                             reinterpret_cast<const char *>(glGetString(GL_VENDOR)),
+                             reinterpret_cast<const char *>(glGetString(GL_RENDERER)),
+                             reinterpret_cast<const char *>(glGetString(GL_VERSION)));
                 return true;
+            }
         }
     }
     failed("open OpenGL ES 3 context");
