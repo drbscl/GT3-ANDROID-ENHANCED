@@ -37,11 +37,8 @@ bool GlesGsTexture::upload(const gstex::TexSpace &space, const gstex::Tex0 &form
     } else {
         glBindTexture(GL_TEXTURE_2D, id_);
     }
-    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-    glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
-    glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+    // The owning context leaves unpack state at its defaults: tightly
+    // packed RGBA8 rows and no pixel-unpack buffer.
     if (width == width_ && height == height_) {
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, staging.data.get());
     } else {

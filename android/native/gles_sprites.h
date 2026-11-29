@@ -1,10 +1,15 @@
 #pragma once
 
 #include <GLES3/gl3.h>
+#include <array>
+#include <cstddef>
+#include <vector>
+
 #include "engine/pgl/native/pgl_commands.h"
 #include "engine/pgl/native/gs_tex_decode.h"
 #include "engine/pgl/native/pgl_state_prim.h"
 #include "engine/pgl/native/pgl_state_gs.h"
+#include "engine/pgl/native/vif_model.h"
 #include "gles_render_target.h"
 
 // GS sprite pairs and projected triangles. The caller owns depth, scissor
@@ -68,10 +73,45 @@ public:
     struct Vertex { float xyzw[4], st[2]; uint32_t rgba; float fog = 255, hide = 0; };
     void load_triangles(const Vertex *vertices, GLsizei count, const uint32_t *indices = nullptr,
                         GLsizei indexCount = 0);
+
+    // Keep the handle in the decoded mesh cache, with a lifetime shorter than
+    // this renderer's. Reset only retires the object; it needn't have GL current.
+    class ModelGeometry {
+    public:
+        ModelGeometry() = default;
+        ~ModelGeometry();
+        ModelGeometry(ModelGeometry &&other) noexcept;
+        ModelGeometry &operator=(ModelGeometry &&other) noexcept;
+        ModelGeometry(const ModelGeometry &) = delete;
+        ModelGeometry &operator=(const ModelGeometry &) = delete;
+        explicit operator bool() const { return owner_ != nullptr; }
+        void reset() noexcept;
+
+    private:
+        friend class GlesSprites;
+        GlesSprites *owner_ = nullptr;
+        std::size_t slot_ = 0;
+    };
+    // The executor's decoder already rotates to GLES's last provoking vertex.
+    // Upload its batch-relative indices without changing that winding or order.
+    bool load_model_geometry(ModelGeometry &geometry, const gt3vif::Mesh &mesh);
+    enum class ModelLight { Unlit, Diffuse, Spec2, Spec4, Constant, Local, EnvSphere, EnvPanorama };
+    struct ModelDraw {
+        const ModelGeometry &geometry;
+        const PglrVu1 &vu;
+        const PglrModelPart &part;
+        const View &view;
+        ModelLight light;
+        int exponent; // 4, 8 or 16 for Spec2, Spec4 and Local
+        gt3vif::VertexFormat format; // modeFormat of the uploaded mesh
+        float texW = 1, texH = 1, overlay = 0;
+    };
     struct FlareSample { GLuint texture = 0; GLint x = 0, y = 0; };
+    // With a model, first is an index into its full resident IBO, not the batch.
     void draw_triangles(GLenum mode, GLint first, GLsizei count, bool gouraud, const Texture *texture,
                         const Alpha &alpha, const Blend *blend, bool indexed = false,
-                        const pgl::gs::FogCol *fog = nullptr, const FlareSample *flare = nullptr);
+                        const pgl::gs::FogCol *fog = nullptr, const FlareSample *flare = nullptr,
+                        const ModelDraw *model = nullptr);
 
     bool color_correct(GLuint source, int width, int height, const pglr::CmdPfxColor &cmd);
     bool antialias(GLuint source);
@@ -81,21 +121,67 @@ public:
                     GlesRenderTarget::Rect output, ColorFilter filter);
 
 private:
+    // Program uniforms persist across binds. New linked programs start with
+    // zeroes, so identical GS state needs no driver call.
+    template<class T, std::size_t N> struct Uniform {
+        GLint location = -1;
+        std::array<T, N> value{};
+
+        template<auto Upload, class... Args> void set(Args... args)
+        {
+            const std::array<T, N> next{static_cast<T>(args)...};
+            if (location >= 0 && value != next) {
+                value = next;
+                Upload(location, static_cast<T>(args)...);
+            }
+        }
+    };
     struct Program {
         GLuint id = 0;
         GLint transform, designScale, pixelCenter, depthScale;
-        GLint textureMode, clampU, clampV, targetShape, targetFormat, replacementRegion;
-        GLint alphaTest, frame16, scanmask;
-        GLint blendEquation, blendFactor, destinationOrigin, destinationTest, destinationMask;
-        GLint projected, gouraud, fogColor, flarePixel;
+        Uniform<GLint, 4> textureMode, targetShape, targetFormat, replacementRegion, alphaTest;
+        Uniform<GLint, 3> clampU, clampV, blendEquation, blendFactor;
+        Uniform<GLint, 2> destinationOrigin, destinationTest;
+        Uniform<GLint, 1> frame16, projected, gouraud;
+        Uniform<GLuint, 1> destinationMask;
+        Uniform<GLfloat, 3> scanmask;
+        Uniform<GLfloat, 4> fogColor;
+        GLint flarePixel;
         bool flareActive = false;
     };
-    static void init_program(Program &p, GLuint id);
+    struct ModelProgram {
+        Program pipe;
+        GLint matrix, params, lighting;
+        Uniform<GLint, 4> mode;
+        float matrixValue[16]{}, paramsValue[24]{}, lightingValue[64]{};
+    };
+    struct ModelBuffers {
+        GLuint vao = 0, buffers[2]{};
+        std::size_t bytes = 0;
+        std::size_t next = 0;
+        void release();
+    };
+    bool init_model_programs();
+    void init_model_program(ModelProgram &p, GLuint id);
+    ModelProgram &use_model_program(const Texture *texture, const Blend *blend);
+    static void model_state(ModelProgram &p, const ModelDraw &model, bool fog);
+    void retire_model_geometry(std::size_t slot);
+    void release_retired_models();
+    void init_program(Program &p, GLuint id);
+    void bind_program(GLuint id);
     Program &use_program(const Blend *blend);
     bool begin_effect(GLuint source, int effect);
-    static void fragment_state(const Program &p, const Texture *texture, const Alpha *alpha, const Blend *blend);
+    static void fragment_state(Program &p, const Texture *texture, const Alpha *alpha, const Blend *blend);
     Program plain_{}, destinationRead_{};
+    ModelProgram modelPlain_{}, modelDestinationRead_{}, modelUploaded_{};
+    bool modelProgramAttempted_ = false;
+    bool modelUploadedAttempted_ = false;
+    std::vector<ModelBuffers> modelBuffers_;
+    std::vector<uint32_t> modelIndices_;
+    std::size_t retiredModelBuffers_ = 0, freeModelBuffers_ = 0;
+    std::size_t residentModelBytes_ = 0;
     GLuint vao_ = 0, triangleVao_ = 0;
+    GLuint activeProgram_ = 0;
     GLuint buffer_ = 0, indexBuffer_ = 0;
     GLuint destination_ = 0;
     int destinationW_ = 0, destinationH_ = 0;

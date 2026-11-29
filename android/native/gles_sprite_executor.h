@@ -4,6 +4,7 @@
 #include <list>
 #include <optional>
 #include <unordered_map>
+#include <memory>
 #include <vector>
 
 #include "engine/pgl/native/pgl_commands.h"
@@ -11,6 +12,7 @@
 #include "gles_render_target.h"
 #include "gles_sprites.h"
 #include "gs_texture.h"
+#include "gs_texture_epochs.h"
 #include "texture_replacements.h"
 
 // Executes GS command lists on a current GLES context. Returns false on an
@@ -72,6 +74,9 @@ private:
         uint64_t alpha = 0;
         uint64_t checkedUpload = 0, content = 0, checkedPalette = 0;
         uint32_t paletteFormat = 0;
+        GsTextureEpochs::Coverage coverage;
+        std::unique_ptr<uint8_t[]> rawTexels;
+        size_t rawBytes = 0;
         std::array<uint32_t, 256> palette;
         size_t bytes = 0;
         bool valid = false;
@@ -80,7 +85,6 @@ private:
         std::optional<uint64_t> hash;
     };
     void mark_upload(const pglr::CmdUpload &cmd);
-    uint64_t texture_content(const gstex::Tex0 &format) const;
     bool same_palette(Texture &entry, const gstex::Tex0 &format);
     Texture &resident_texture(uint64_t key, size_t bytes);
     struct ModelPart {
@@ -89,6 +93,8 @@ private:
         uint8_t mode = 0;
         bool decoded = false;
         gt3vif::Mesh mesh;
+        GlesSprites::ModelGeometry geometry;
+        bool geometryAttempted = false;
     };
     struct Model {
         uint64_t used = 0;
@@ -131,6 +137,7 @@ private:
         unsigned overlay;
         float flare;
         GlesSprites::FlareSample flareSample;
+        ModelPart *cache;
     };
     bool draw(uint32_t bits, const pgl::prim::GsVertex *vertices, int count,
               const pglr::CmdStrip *strip = nullptr, const pglr::CmdTri16 *tri16 = nullptr,
@@ -172,7 +179,8 @@ private:
     std::list<std::pair<uint64_t, Texture>> residentTextures_;
     std::unordered_map<uint64_t, decltype(residentTextures_)::iterator> residentIndex_;
     size_t residentBytes_ = 0;
-    std::array<uint64_t, gstex::GS_MEM_BLOCKS> blockEpoch_{};
+    size_t residentRawBytes_ = 0;
+    GsTextureEpochs textureEpochs_;
     gstex::TexSpace vram_;
     gstex::TexSpace sourceVram_;
     Texture sourceTexture_;
@@ -210,7 +218,15 @@ private:
     uint64_t scaleGeneration_ = 0;
     float designX_ = 1.0f, designY_ = 1.0f;
     float lineWidth_ = 1.0f;
-    uint64_t uploadGeneration_ = 1;
     uint64_t paletteGeneration_ = 1;
     bool sectionOpen_ = false;
+    bool countDraws_ = false;
+    struct DrawCounts {
+        unsigned frames = 0, batches = 0, modelVertices = 0, residentVertices = 0, indexedUploads = 0;
+        unsigned calls = 0, twoPassCalls = 0, fetchCalls = 0, captures = 0;
+        uint64_t bindingNs = 0, rasterNs = 0, verticesNs = 0, submitNs = 0;
+        unsigned textureUploads = 0, sourceUploads = 0, textureEvictions = 0, textureSnapshots = 0;
+        unsigned textureMisses = 0, changedTexels = 0, changedTexa = 0, changedPalette = 0;
+        unsigned unchangedTexels = 0;
+    } drawCounts_;
 };

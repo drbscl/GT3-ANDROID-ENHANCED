@@ -10,11 +10,15 @@
 #include "platform/scheduler.h"
 #include "platform/settings.h"
 
+#include <GLES2/gl2ext.h>
+#include <android/trace.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -36,9 +40,119 @@ struct Presented {
     int scale;
     bool race;
 };
+
+// Only query the GPU while an app atrace capture is active. Never wait for
+// a result: a slow or disjoint GPU must not stall the render thread.
+struct SubmitTrace {
+    bool available = false;
+    bool checked = false;
+    GLuint queries[8]{};
+    unsigned read = 0, pending = 0;
+    PFNGLBEGINQUERYEXTPROC beginQuery = nullptr;
+    PFNGLENDQUERYEXTPROC endQuery = nullptr;
+    PFNGLGETQUERYOBJECTUIVEXTPROC queryAvailable = nullptr;
+    PFNGLGETQUERYOBJECTUI64VEXTPROC result = nullptr;
+    double batchStart = 0, totalMs = 0, maxMs = 0;
+    unsigned samples = 0;
+
+    bool begin(double now)
+    {
+        collect(now);
+        if (!ATrace_isEnabled())
+            return false;
+        ATrace_beginSection("PGL Submit");
+        if (!checked) {
+            checked = true;
+            GLint count = 0;
+            glGetIntegerv(GL_NUM_EXTENSIONS, &count);
+            for (GLint i = 0; i < count; ++i) {
+                const auto *extension = reinterpret_cast<const char *>(glGetStringi(GL_EXTENSIONS, i));
+                if (extension && std::strcmp(extension, "GL_EXT_disjoint_timer_query") == 0) {
+                    init_queries();
+                    break;
+                }
+            }
+            pclog::write("GLES trace: GPU submit timer %s", available ? "enabled" : "unavailable");
+        }
+        if (available && pending < std::size(queries)) {
+            beginQuery(GL_TIME_ELAPSED_EXT, queries[(read + pending++) % std::size(queries)]);
+            queryOpen = true;
+        }
+        return true;
+    }
+
+    void end()
+    {
+        if (queryOpen) {
+            endQuery(GL_TIME_ELAPSED_EXT);
+            queryOpen = false;
+        }
+        ATrace_endSection();
+    }
+
+private:
+    bool queryOpen = false;
+
+    void init_queries()
+    {
+        const auto bitsFor = reinterpret_cast<PFNGLGETQUERYIVEXTPROC>(eglGetProcAddress("glGetQueryivEXT"));
+        const auto generate = reinterpret_cast<PFNGLGENQUERIESEXTPROC>(eglGetProcAddress("glGenQueriesEXT"));
+        beginQuery = reinterpret_cast<PFNGLBEGINQUERYEXTPROC>(eglGetProcAddress("glBeginQueryEXT"));
+        endQuery = reinterpret_cast<PFNGLENDQUERYEXTPROC>(eglGetProcAddress("glEndQueryEXT"));
+        queryAvailable = reinterpret_cast<PFNGLGETQUERYOBJECTUIVEXTPROC>(eglGetProcAddress("glGetQueryObjectuivEXT"));
+        result = reinterpret_cast<PFNGLGETQUERYOBJECTUI64VEXTPROC>(eglGetProcAddress("glGetQueryObjectui64vEXT"));
+        if (!bitsFor || !generate || !beginQuery || !endQuery || !queryAvailable || !result)
+            return;
+        GLint bits = 0;
+        bitsFor(GL_TIME_ELAPSED_EXT, GL_QUERY_COUNTER_BITS_EXT, &bits);
+        if (bits > 0) {
+            generate(std::size(queries), queries);
+            available = true;
+        }
+    }
+
+    void collect(double now)
+    {
+        if (!pending)
+            return;
+        GLint disjoint = GL_FALSE;
+        glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
+        if (disjoint) {
+            read = (read + pending) % std::size(queries);
+            pending = samples = 0;
+            totalMs = maxMs = batchStart = 0;
+            return;
+        }
+        while (pending) {
+            GLuint ready = GL_FALSE;
+            queryAvailable(queries[read], GL_QUERY_RESULT_AVAILABLE, &ready);
+            if (!ready)
+                break;
+            GLuint64 ns = 0;
+            result(queries[read], GL_QUERY_RESULT, &ns);
+            const double ms = double(ns) * 1e-6;
+            totalMs += ms;
+            maxMs = std::max(maxMs, ms);
+            ++samples;
+            read = (read + 1) % std::size(queries);
+            --pending;
+        }
+        if (!batchStart)
+            batchStart = now;
+        if (samples && now - batchStart >= 1.0) {
+            pclog::write("GLES trace: GPU submit %.2f ms mean, %.2f ms max (%u samples)",
+                         totalMs / samples, maxMs, samples);
+            batchStart = now;
+            totalMs = maxMs = 0;
+            samples = 0;
+        }
+    }
+};
+
 struct Render {
     Gt3EglContext egl;
     GlesSpriteExecutor executor;
+    SubmitTrace submitTrace;
     bool opened = false;
     int swapInterval = -1;
     Presented presented{};
@@ -54,6 +168,7 @@ std::atomic<float> refreshRate{60.0f};
 std::atomic<bool> syncToDisplay{false};
 std::atomic<double> lastPresent, presentWait;
 double recordBegin;
+bool recordTracing;
 CmdList frame, ready;
 CmdList immediateTex1;
 GlesSpriteExecutor::Sublists sublists;
@@ -201,12 +316,16 @@ void present()
     if (enabled && !submitted)
         return;
     const double outputBegin = sched::now_seconds();
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glDisable(GL_SCISSOR_TEST);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
     const Output picture = picture_size(surface, displayedAspect);
+    // The display copy writes every pixel unless this view uses bars.
+    // Don't clear a full-screen back buffer immediately before overwriting it.
+    if (!enabled || picture.width != surface.width || picture.height != surface.height) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDisable(GL_SCISSOR_TEST);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
     GlesRenderTarget::Rect source{};
     if (enabled) {
         const int x = (surface.width - picture.width) / 2, y = (surface.height - picture.height) / 2;
@@ -355,6 +474,9 @@ uint64_t pglr_cycles()
 void pglr_begin_frame()
 {
     recordBegin = sched::now_seconds();
+    recordTracing = ATrace_isEnabled();
+    if (recordTracing)
+        ATrace_beginSection("PGL Record");
     frame.clear();
     recording = &frame;
     pictureAspect = 0;
@@ -372,6 +494,8 @@ void pglr_end_frame()
     readyAspect = readyRace ? pictureAspect : menuAspect;
     readyValid = true;
     frame_monitor::add(frame_monitor::PART_RECORD, (sched::now_seconds() - recordBegin) * 1000.0);
+    if (recordTracing)
+        ATrace_endSection();
 }
 
 void pglr_kick()
@@ -385,7 +509,10 @@ void pglr_kick()
     if (initialized && render_current()) {
         const Output picture = picture_size(surface_output(), readyAspect);
         const int scale = settings::render_scale();
+        const bool tracing = render->submitTrace.begin(begin);
         submitted = render->executor.submit(ready, &sublists, picture.width, picture.height, scale);
+        if (tracing)
+            render->submitTrace.end();
         if (submitted) {
             displayedAspect = readyAspect;
             displayedScale = scale;

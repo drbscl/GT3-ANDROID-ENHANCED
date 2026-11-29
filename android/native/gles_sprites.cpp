@@ -5,8 +5,19 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <utility>
 
 namespace {
+
+constexpr std::size_t kMaxResidentModelBytes = 64 * 1024 * 1024;
+
+bool replace_uniform_data(float *current, const float *next, std::size_t bytes)
+{
+    if (std::memcmp(current, next, bytes) == 0)
+        return false;
+    std::memcpy(current, next, bytes);
+    return true;
+}
 
 constexpr const char *kVertex = R"(#version 300 es
 precision highp float;
@@ -66,6 +77,133 @@ void main() {
 }
 )";
 
+constexpr const char *kModelVertex = R"(#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in vec3 position;
+layout(location = 1) in vec3 position2;
+layout(location = 2) in vec3 normal;
+layout(location = 3) in vec3 normal2;
+layout(location = 4) in vec2 st;
+layout(location = 5) in vec2 st2;
+layout(location = 6) in vec4 rgbaBytes;
+layout(location = 7) in vec4 rgbaBytes2;
+uniform mat4 modelMatrix;
+uniform vec4 modelParams[6];
+uniform ivec4 modelMode; // light, specular exponent, vertex format, fog enabled
+uniform vec4 modelLight[16];
+out vec4 color;
+flat out vec4 flatColor;
+out vec2 texel;
+out vec2 fogHide;
+
+// In the same order as GlesSprites::ModelLight.
+const int Diffuse = 1, Spec2 = 2, Spec4 = 3, Constant = 4;
+const int Local = 5, EnvSphere = 6, EnvPanorama = 7;
+
+vec4 specular(vec4 x) {
+    vec4 x2 = x*x, x4 = x2*x2;
+    if (modelMode.y == 4)
+        return x4;
+    vec4 x8 = x4*x4;
+    return modelMode.y == 8 ? x8 : x8*x8;
+}
+
+void main() {
+    vec4 modelHide = modelParams[4]; // xyz center, hide mode
+    vec4 modelMorph = modelParams[5]; // xyz hide half-size, morph weight
+    vec3 p = position, n = normal;
+    vec2 uv = st;
+    vec4 c = rgbaBytes;
+    if (modelMode.z == 1 || modelMode.z == 2) { // FMT_MORPH_COLOR / FMT_MORPH_FLOAT
+        p += (position2 - p) * modelMorph.w;
+        n += (normal2 - n) * modelMorph.w;
+        uv += (st2 - uv) * modelMorph.w;
+        if (modelMode.z == 1)
+            c = trunc(c + (rgbaBytes2 - c) * modelMorph.w);
+    }
+    float hide = 0.0;
+    if (modelHide.w == 2.0)
+        hide = 2.0;
+    else if (modelHide.w != 0.0 && all(lessThanEqual(abs(p - modelHide.xyz), modelMorph.xyz)))
+        hide = 1.0;
+
+    int light = modelMode.x;
+    if (light == Diffuse || light == Spec2 || light == Spec4) {
+        vec4 d = max(vec4(0.0), modelLight[0]*n.x + modelLight[1]*n.y + modelLight[2]*n.z);
+        if (light == Spec2)
+            d.zw = specular(d).zw;
+        c = modelLight[3] + modelLight[4]*d.x + modelLight[5]*d.y + modelLight[6]*d.z + modelLight[7]*d.w;
+        if (light == Spec4) {
+            vec4 s = specular(max(vec4(0.0), modelLight[8]*n.x + modelLight[9]*n.y + modelLight[10]*n.z));
+            c += modelLight[11]*s.x;
+            c += modelLight[12]*s.y;
+            c += modelLight[13]*s.z;
+            c += modelLight[14]*s.w;
+            c = min(c, modelLight[15]);
+        } else {
+            c = min(c, modelLight[8]);
+        }
+    } else if (light == Constant) {
+        c = min(c * modelLight[0] + modelLight[2], modelLight[1]);
+    } else if (light == Local || light == EnvSphere || light == EnvPanorama) {
+        vec3 v = p - modelLight[3].xyz;
+        float vn = dot(v, n), iv = 1.0 / sqrt(max(dot(v, v), 1e-30));
+        vec3 r = v - 2.0*vn*n;
+        vec3 reflected = (r.x*modelLight[0].xyz + r.y*modelLight[1].xyz + r.z*modelLight[2].xyz) * iv;
+        if (light == Local) {
+            float s = specular(vec4(max(0.0, reflected.x))).x;
+            c = vec4(modelLight[4].rgb * s, 128.0);
+        } else {
+            float x = reflected.x, y = reflected.y, z = reflected.z;
+            if (light == EnvSphere) {
+                float m = 0.5 / sqrt(max(x*x + y*y + (z + 1.0)*(z + 1.0), 1e-30));
+                uv = vec2(0.5 + x*m, 0.5 - y*m);
+            } else {
+                float turn = 0.0;
+                if (x != 0.0 || z != 0.0) {
+                    if (x >= z)
+                        turn = x >= -z ? z/x : 6.0 - x/z;
+                    else
+                        turn = x >= -z ? 2.0 - x/z : 4.0 + z/x;
+                }
+                uv = vec2(modelLight[0].w * turn + modelLight[1].w,
+                          modelLight[2].w * (y*y*y + 2.0*y) + modelLight[3].w);
+            }
+            c *= modelLight[4] + modelLight[5]*min(vn*iv, 0.0);
+        }
+    }
+    vec4 clip = p.x * modelMatrix[0] + p.y * modelMatrix[1] + p.z * modelMatrix[2] + modelMatrix[3];
+    vec4 xy = modelParams[0]; // XY scales, then XY centers
+    vec4 depth = modelParams[1]; // GS Z scale, center + overlay, clip Z scale, projZ enable
+    vec4 projFog = modelParams[2]; // projZ A, B, fog center, scale
+    vec3 texFog = modelParams[3].xyz; // texel dimensions, fog limit
+    float w = clip.w;
+    float gsZ = depth.w != 0.0 ? projFog.y + projFog.x*w : clip.z;
+    gl_Position = vec4(clip.xy * xy.xy + w * xy.zw,
+                       (gsZ * depth.x + w * depth.y) * depth.z - w, w);
+    float fog = 255.0;
+    if (modelMode.w != 0 && w != 0.0)
+        fog = clamp(projFog.z + projFog.w * min(w, texFog.z) / w, 0.0, 255.0);
+
+    // The GS truncates to bytes before interpolation. Multiplying by w
+    // cancels perspective correction for Gouraud color, fog and hide, but
+    // ST stays perspective-correct and flat color stays the kicking byte.
+    c = trunc(clamp(c, 0.0, 255.0)) * (1.0 / 255.0);
+    flatColor = c;
+    color = c * w;
+    fogHide = vec2(fog, hide) * w;
+    texel = uv * texFog.xy;
+}
+)";
+
+constexpr const char *kBase = "#version 300 es\n";
+constexpr const char *kUploaded = "#version 300 es\n#define GT3_UPLOADED_TEXTURE\n";
+constexpr const char *kCopy = "#version 300 es\n#define GT3_DESTINATION_READ\n";
+constexpr const char *kFetch = "#version 300 es\n"
+    "#extension GL_EXT_shader_framebuffer_fetch : require\n"
+    "#define GT3_DESTINATION_READ\n#define GT3_FRAMEBUFFER_FETCH\n";
+
 constexpr const char *kFragment = R"(
 precision highp float;
 precision highp int;
@@ -77,7 +215,11 @@ in vec2 fogHide;
 uniform vec4 fogColor;
 uniform highp sampler2D tex;
 uniform ivec4 tfx; // function, use alpha, full vertex colour, mag/min filter bits then anisotropic limit
+#ifdef GT3_UPLOADED_TEXTURE
+const ivec4 targetShape = ivec4(0);
+#else
 uniform ivec4 targetShape; // actual GS width/height, TEX0 width/height
+#endif
 uniform ivec4 replacementRegion;
 uniform ivec4 targetFormat; // PSM, TEXA TA0, TA1, AEM
 uniform ivec3 wrapU, wrapV; // mode, minimum/mask, maximum/fix
@@ -173,7 +315,11 @@ int footprintTaps(float lx, float ly, int limit) {
 }
 
 vec4 sampleGS() {
+#ifdef GT3_UPLOADED_TEXTURE
+    const int anisotropy = 1;
+#else
     int anisotropy = tfx.w >> 2;
+#endif
     int mag = tfx.w & 1, minification = (tfx.w >> 1) & 1;
     ivec2 nativeSize = textureSize(tex, 0);
     if (targetShape.x < 0) {
@@ -495,6 +641,64 @@ bool has_extension(const char *wanted)
 }
 } // namespace
 
+GlesSprites::ModelGeometry::~ModelGeometry()
+{
+    reset();
+}
+
+GlesSprites::ModelGeometry::ModelGeometry(ModelGeometry &&other) noexcept
+    : owner_(std::exchange(other.owner_, nullptr)), slot_(std::exchange(other.slot_, 0))
+{
+}
+
+GlesSprites::ModelGeometry &GlesSprites::ModelGeometry::operator=(ModelGeometry &&other) noexcept
+{
+    if (this != &other) {
+        reset();
+        owner_ = std::exchange(other.owner_, nullptr);
+        slot_ = std::exchange(other.slot_, 0);
+    }
+    return *this;
+}
+
+void GlesSprites::ModelGeometry::reset() noexcept
+{
+    if (owner_) {
+        owner_->retire_model_geometry(slot_);
+        owner_ = nullptr;
+        slot_ = 0;
+    }
+}
+
+void GlesSprites::ModelBuffers::release()
+{
+    if (vao)
+        glDeleteVertexArrays(1, &vao);
+    if (buffers[0] || buffers[1])
+        glDeleteBuffers(2, buffers);
+    vao = buffers[0] = buffers[1] = 0;
+}
+
+void GlesSprites::retire_model_geometry(std::size_t slot)
+{
+    // Model load/write notifications may run without the EGL context.
+    modelBuffers_[slot - 1].next = retiredModelBuffers_;
+    retiredModelBuffers_ = slot;
+}
+
+void GlesSprites::release_retired_models()
+{
+    while (retiredModelBuffers_) {
+        const auto slot = retiredModelBuffers_;
+        auto &buffers = modelBuffers_[slot - 1];
+        retiredModelBuffers_ = buffers.next;
+        residentModelBytes_ -= buffers.bytes;
+        buffers.release();
+        buffers.next = freeModelBuffers_;
+        freeModelBuffers_ = slot;
+    }
+}
+
 GlesSprites::~GlesSprites()
 {
     glDeleteBuffers(1, &buffer_);
@@ -510,27 +714,28 @@ GlesSprites::~GlesSprites()
         glDeleteProgram(effect_);
     glDeleteProgram(plain_.id);
     glDeleteProgram(destinationRead_.id);
+    glDeleteProgram(modelPlain_.pipe.id);
+    glDeleteProgram(modelDestinationRead_.pipe.id);
+    glDeleteProgram(modelUploaded_.pipe.id);
+    for (auto &buffers : modelBuffers_)
+        buffers.release();
 }
 
 bool GlesSprites::init()
 {
+    release_retired_models();
     if (plain_.id)
         return true;
-    constexpr const char *base = "#version 300 es\n";
-    constexpr const char *copy = "#version 300 es\n#define GT3_DESTINATION_READ\n";
-    constexpr const char *fetch = "#version 300 es\n"
-        "#extension GL_EXT_shader_framebuffer_fetch : require\n"
-        "#define GT3_DESTINATION_READ\n#define GT3_FRAMEBUFFER_FETCH\n";
-    const auto program = link(compile(GL_VERTEX_SHADER, kVertex), compile(GL_FRAGMENT_SHADER, kFragment, base));
+    const auto program = link(compile(GL_VERTEX_SHADER, kVertex), compile(GL_FRAGMENT_SHADER, kFragment, kBase));
     if (!program)
         return false;
     GLuint destination = 0;
     if (has_extension("GL_EXT_shader_framebuffer_fetch")) {
-        destination = link(compile(GL_VERTEX_SHADER, kVertex), compile(GL_FRAGMENT_SHADER, kFragment, fetch));
+        destination = link(compile(GL_VERTEX_SHADER, kVertex), compile(GL_FRAGMENT_SHADER, kFragment, kFetch));
         framebufferFetch_ = destination != 0;
     }
     if (!destination)
-        destination = link(compile(GL_VERTEX_SHADER, kVertex), compile(GL_FRAGMENT_SHADER, kFragment, copy));
+        destination = link(compile(GL_VERTEX_SHADER, kVertex), compile(GL_FRAGMENT_SHADER, kFragment, kCopy));
     if (!destination) {
         glDeleteProgram(program);
         return false;
@@ -595,35 +800,130 @@ void GlesSprites::init_program(Program &p, GLuint id)
     p.transform = glGetUniformLocation(id, "gsTransform");
     p.pixelCenter = glGetUniformLocation(id, "gsPixelCenter");
     p.designScale = glGetUniformLocation(id, "gsDesignScale");
-    p.textureMode = glGetUniformLocation(id, "tfx");
-    p.clampU = glGetUniformLocation(id, "wrapU");
-    p.clampV = glGetUniformLocation(id, "wrapV");
+    p.textureMode.location = glGetUniformLocation(id, "tfx");
+    p.clampU.location = glGetUniformLocation(id, "wrapU");
+    p.clampV.location = glGetUniformLocation(id, "wrapV");
     p.depthScale = glGetUniformLocation(id, "gsDepth");
-    p.targetShape = glGetUniformLocation(id, "targetShape");
-    p.replacementRegion = glGetUniformLocation(id, "replacementRegion");
-    p.targetFormat = glGetUniformLocation(id, "targetFormat");
-    p.frame16 = glGetUniformLocation(id, "frame16");
-    p.scanmask = glGetUniformLocation(id, "scanmask");
-    p.destinationTest = glGetUniformLocation(id, "destinationTest");
-    p.destinationMask = glGetUniformLocation(id, "destinationMask");
-    p.alphaTest = glGetUniformLocation(id, "alphaTest");
-    p.blendEquation = glGetUniformLocation(id, "blendEquation");
-    p.blendFactor = glGetUniformLocation(id, "blendFactor");
-    p.destinationOrigin = glGetUniformLocation(id, "destinationOrigin");
-    p.projected = glGetUniformLocation(id, "projected");
-    p.gouraud = glGetUniformLocation(id, "gouraud");
-    p.fogColor = glGetUniformLocation(id, "fogColor");
+    p.targetShape.location = glGetUniformLocation(id, "targetShape");
+    p.replacementRegion.location = glGetUniformLocation(id, "replacementRegion");
+    p.targetFormat.location = glGetUniformLocation(id, "targetFormat");
+    p.frame16.location = glGetUniformLocation(id, "frame16");
+    p.scanmask.location = glGetUniformLocation(id, "scanmask");
+    p.destinationTest.location = glGetUniformLocation(id, "destinationTest");
+    p.destinationMask.location = glGetUniformLocation(id, "destinationMask");
+    p.alphaTest.location = glGetUniformLocation(id, "alphaTest");
+    p.blendEquation.location = glGetUniformLocation(id, "blendEquation");
+    p.blendFactor.location = glGetUniformLocation(id, "blendFactor");
+    p.destinationOrigin.location = glGetUniformLocation(id, "destinationOrigin");
+    p.projected.location = glGetUniformLocation(id, "projected");
+    p.gouraud.location = glGetUniformLocation(id, "gouraud");
+    p.fogColor.location = glGetUniformLocation(id, "fogColor");
     p.flarePixel = glGetUniformLocation(id, "flarePixel");
-    glUseProgram(id);
+    bind_program(id);
     glUniform1i(glGetUniformLocation(id, "destination"), 1);
     glUniform1i(glGetUniformLocation(id, "flareStrip"), 2);
     glUniform2i(p.flarePixel, 0, -1);
 }
 
+bool GlesSprites::init_model_programs()
+{
+    if (modelProgramAttempted_)
+        return modelPlain_.pipe.id != 0;
+    modelProgramAttempted_ = true;
+    const auto plain = link(compile(GL_VERTEX_SHADER, kModelVertex), compile(GL_FRAGMENT_SHADER, kFragment, kBase));
+    if (!plain)
+        return false;
+    const auto destination = link(compile(GL_VERTEX_SHADER, kModelVertex),
+                                  compile(GL_FRAGMENT_SHADER, kFragment, framebufferFetch_ ? kFetch : kCopy));
+    if (!destination) {
+        glDeleteProgram(plain);
+        return false;
+    }
+    init_model_program(modelPlain_, plain);
+    init_model_program(modelDestinationRead_, destination);
+    return true;
+}
+
+GlesSprites::ModelProgram &GlesSprites::use_model_program(const Texture *texture, const Blend *blend)
+{
+    if (blend)
+        return modelDestinationRead_;
+    // One optional program for the ordinary uploaded path. Destination reads,
+    // render targets, replacements, and anisotropic draws keep the generic programs.
+    if (!texture || !texture->id || texture->sourceW != 0 || texture->replacement.w != 0 ||
+        texture->anisotropy > 1)
+        return modelPlain_;
+    if (!modelUploadedAttempted_) {
+        modelUploadedAttempted_ = true;
+        const auto id = link(compile(GL_VERTEX_SHADER, kModelVertex),
+                             compile(GL_FRAGMENT_SHADER, kFragment, kUploaded));
+        if (id)
+            init_model_program(modelUploaded_, id);
+    }
+    return modelUploaded_.pipe.id ? modelUploaded_ : modelPlain_;
+}
+
+void GlesSprites::init_model_program(ModelProgram &p, GLuint id)
+{
+    init_program(p.pipe, id);
+    p.matrix = glGetUniformLocation(id, "modelMatrix");
+    p.params = glGetUniformLocation(id, "modelParams[0]");
+    p.mode.location = glGetUniformLocation(id, "modelMode");
+    p.lighting = glGetUniformLocation(id, "modelLight[0]");
+}
+
+void GlesSprites::model_state(ModelProgram &p, const ModelDraw &model, bool fog)
+{
+    const auto &vu = model.vu;
+    const auto &view = model.view;
+    const auto &part = model.part;
+    const float sx = 2.0f * vu.viewScale[0] / view.gsWidth;
+    const float sy = -2.0f * vu.viewScale[1] / view.gsHeight;
+    const float cx = 2.0f * (vu.viewCenter[0] - view.offsetX * (1.0f / 16) +
+                             0.5f * view.gsWidth / view.pixelWidth) / view.gsWidth - 1.0f;
+    const float cy = 1.0f - 2.0f * (vu.viewCenter[1] - view.offsetY * (1.0f / 16) +
+                                       0.4375f * view.gsHeight / view.pixelHeight) / view.gsHeight;
+    const float sz = 2.0f * pgl::prim::depthOf(1, view.zPsm);
+    const float params[6][4] = {
+        {sx, sy, cx, cy},
+        {vu.viewScale[2], vu.viewCenter[2] + model.overlay, sz, vu.projZ[2]},
+        {vu.projZ[0], vu.projZ[1], vu.viewCenter[3], vu.viewScale[3]},
+        {model.texW, model.texH, vu.limits[3], 0},
+        {part.hideC[0], part.hideC[1], part.hideC[2], part.hideOn},
+        {part.hideH[0], part.hideH[1], part.hideH[2], part.morphWeight},
+    };
+    if (replace_uniform_data(p.matrixValue, vu.m, sizeof(vu.m)))
+        glUniformMatrix4fv(p.matrix, 1, GL_FALSE, vu.m);
+    if (replace_uniform_data(p.paramsValue, params[0], sizeof(params)))
+        glUniform4fv(p.params, 6, params[0]);
+    p.mode.set<glUniform4i>(model.light, model.exponent, model.format, fog);
+    GLsizei lightVectors = 0;
+    switch (model.light) {
+    case ModelLight::Unlit: break;
+    case ModelLight::Diffuse:
+    case ModelLight::Spec2: lightVectors = 9; break;
+    case ModelLight::Spec4: lightVectors = 16; break;
+    case ModelLight::Constant: lightVectors = 3; break;
+    case ModelLight::Local: lightVectors = 5; break;
+    case ModelLight::EnvSphere:
+    case ModelLight::EnvPanorama: lightVectors = 6; break;
+    }
+    if (lightVectors && replace_uniform_data(p.lightingValue, part.light[0], lightVectors * sizeof(part.light[0])))
+        glUniform4fv(p.lighting, lightVectors, part.light[0]);
+}
+
+void GlesSprites::bind_program(GLuint id)
+{
+    if (activeProgram_ != id) {
+        glUseProgram(id);
+        activeProgram_ = id;
+    }
+}
+
 GlesSprites::Program &GlesSprites::use_program(const Blend *blend)
 {
     auto &p = blend ? destinationRead_ : plain_;
-    glUseProgram(p.id);
+    bind_program(p.id);
     return p;
 }
 
@@ -650,7 +950,7 @@ void GlesSprites::capture(int left, int bottom, int width, int height)
 void GlesSprites::draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, const View &view,
                        const Texture *texture, const Alpha *alpha, const Blend *blend)
 {
-    const auto &p = use_program(blend);
+    auto &p = use_program(blend);
     glUniform4f(p.transform, static_cast<float>(view.offsetX), static_cast<float>(view.offsetY),
                 2.0f / view.gsWidth, -2.0f / view.gsHeight);
     // GLES's lower-left origin reverses the horizontal-edge tie from D3D.
@@ -660,9 +960,9 @@ void GlesSprites::draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, co
                 (0.5f - 1.0f / 16.0f) * view.gsHeight / view.pixelHeight);
     glUniform2f(p.designScale, view.designX, view.designY);
     glUniform2f(p.depthScale, pgl::prim::depthOf(1, view.zPsm), pgl::prim::depthOf(UINT32_MAX, view.zPsm));
-    glUniform1i(p.projected, false);
-    glUniform1i(p.gouraud, false);
-    glUniform4f(p.fogColor, 0, 0, 0, 0);
+    p.projected.set<glUniform1i>(false);
+    p.gouraud.set<glUniform1i>(false);
+    p.fogColor.set<glUniform4f>(0, 0, 0, 0);
     fragment_state(p, texture, alpha, blend);
     glBindVertexArray(vao_);
     glBindBuffer(GL_ARRAY_BUFFER, buffer_);
@@ -680,82 +980,158 @@ void GlesSprites::load_triangles(const Vertex *vertices, GLsizei count, const ui
     }
 }
 
+bool GlesSprites::load_model_geometry(ModelGeometry &geometry, const gt3vif::Mesh &mesh)
+{
+    if (geometry)
+        return geometry.owner_ == this;
+    if (mesh.indices.empty() || !plain_.id || !init_model_programs())
+        return false;
+
+    release_retired_models();
+    const auto bytes = mesh.vertices.size() * sizeof(gt3vif::Vertex) + mesh.indices.size() * sizeof(uint32_t);
+    if (bytes > kMaxResidentModelBytes - residentModelBytes_)
+        return false;
+    const auto *indices = mesh.indices.data();
+    if (std::any_of(mesh.batches.begin(), mesh.batches.end(), [](const gt3vif::Batch &batch) {
+        return batch.indexCount && batch.firstVertex;
+    })) {
+        // VIF batches append their indices in packet order. Rebase once,
+        // preserving both the batch's firstIndex and the provoking vertex.
+        modelIndices_.clear();
+        modelIndices_.reserve(mesh.indices.size());
+        for (const auto &batch : mesh.batches)
+            for (uint32_t i = 0; i < batch.indexCount; ++i)
+                modelIndices_.push_back(indices[batch.firstIndex + i] + batch.firstVertex);
+        indices = modelIndices_.data();
+    }
+
+    ModelBuffers buffers;
+    buffers.bytes = bytes;
+    glGenVertexArrays(1, &buffers.vao);
+    glGenBuffers(2, buffers.buffers);
+    glBindVertexArray(buffers.vao);
+    glBindBuffer(GL_ARRAY_BUFFER, buffers.buffers[0]);
+    glBufferData(GL_ARRAY_BUFFER, mesh.vertices.size() * sizeof(gt3vif::Vertex), mesh.vertices.data(), GL_STATIC_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers.buffers[1]);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, mesh.indices.size() * sizeof(*indices), indices, GL_STATIC_DRAW);
+    using V = gt3vif::Vertex;
+    const auto attr = [](GLuint slot, GLint size, GLenum type, std::size_t offset) {
+        glVertexAttribPointer(slot, size, type, GL_FALSE, sizeof(V), reinterpret_cast<const void *>(offset));
+        glEnableVertexAttribArray(slot);
+    };
+    attr(0, 3, GL_FLOAT, offsetof(V, pos));
+    attr(2, 3, GL_FLOAT, offsetof(V, nrm));
+    attr(4, 2, GL_FLOAT, offsetof(V, st));
+    attr(6, 4, GL_UNSIGNED_BYTE, offsetof(V, rgba));
+    const auto format = gt3vif::modeFormat(mesh.mode);
+    if (format == gt3vif::FMT_MORPH_COLOR || format == gt3vif::FMT_MORPH_FLOAT) {
+        attr(1, 3, GL_FLOAT, offsetof(V, pos2));
+        attr(3, 3, GL_FLOAT, offsetof(V, nrm2));
+        attr(5, 2, GL_FLOAT, offsetof(V, st2));
+        if (format == gt3vif::FMT_MORPH_COLOR)
+            attr(7, 4, GL_UNSIGNED_BYTE, offsetof(V, rgba2));
+    }
+    const auto error = glGetError();
+    if (error != GL_NO_ERROR || !buffers.vao || !buffers.buffers[0] || !buffers.buffers[1]) {
+        pclog::write("GLES: resident model upload failed (0x%04X)", error);
+        buffers.release();
+        return false;
+    }
+
+    if (freeModelBuffers_) {
+        geometry.slot_ = freeModelBuffers_;
+        auto &slot = modelBuffers_[freeModelBuffers_ - 1];
+        freeModelBuffers_ = slot.next;
+        slot = buffers;
+    } else {
+        modelBuffers_.push_back(buffers);
+        geometry.slot_ = modelBuffers_.size();
+    }
+    geometry.owner_ = this;
+    residentModelBytes_ += bytes;
+    return true;
+}
+
 void GlesSprites::draw_triangles(GLenum mode, GLint first, GLsizei count, bool gouraud, const Texture *texture,
                                  const Alpha &alpha, const Blend *blend, bool indexed, const pgl::gs::FogCol *fog,
-                                 const FlareSample *flare)
+                                 const FlareSample *flare, const ModelDraw *model)
 {
-    auto &p = use_program(blend);
-    if (flare) {
-        glActiveTexture(GL_TEXTURE2);
-        glBindTexture(GL_TEXTURE_2D, flare->texture);
-        glActiveTexture(GL_TEXTURE0);
-        glUniform2i(p.flarePixel, flare->x, flare->y);
-        p.flareActive = true;
-    } else if (p.flareActive) {
-        glUniform2i(p.flarePixel, 0, -1);
-        p.flareActive = false;
+    auto *modelProgram = model ? &use_model_program(texture, blend) : nullptr;
+    auto &p = modelProgram ? modelProgram->pipe : use_program(blend);
+    if (modelProgram) {
+        bind_program(p.id);
+        model_state(*modelProgram, *model, fog != nullptr);
+    } else {
+        if (flare) {
+            glActiveTexture(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_2D, flare->texture);
+            glActiveTexture(GL_TEXTURE0);
+            glUniform2i(p.flarePixel, flare->x, flare->y);
+            p.flareActive = true;
+        } else if (p.flareActive) {
+            glUniform2i(p.flarePixel, 0, -1);
+            p.flareActive = false;
+        }
+        p.projected.set<glUniform1i>(true);
     }
-    glUniform1i(p.projected, true);
-    glUniform1i(p.gouraud, gouraud);
+    p.gouraud.set<glUniform1i>(gouraud);
     if (fog)
-        glUniform4f(p.fogColor, fog->r, fog->g, fog->b, 1);
+        p.fogColor.set<glUniform4f>(fog->r, fog->g, fog->b, 1);
     else
-        glUniform4f(p.fogColor, 0, 0, 0, 0);
+        p.fogColor.set<glUniform4f>(0, 0, 0, 0);
     fragment_state(p, texture, &alpha, blend);
-    glBindVertexArray(triangleVao_);
-    if (indexed)
+    glBindVertexArray(model ? modelBuffers_[model->geometry.slot_ - 1].vao : triangleVao_);
+    if (model || indexed)
         glDrawElements(mode, count, GL_UNSIGNED_INT,
                        reinterpret_cast<const void *>(static_cast<uintptr_t>(first) * sizeof(uint32_t)));
     else
         glDrawArrays(mode, first, count);
 }
 
-void GlesSprites::fragment_state(const Program &p, const Texture *texture, const Alpha *alpha, const Blend *blend)
+void GlesSprites::fragment_state(Program &p, const Texture *texture, const Alpha *alpha, const Blend *blend)
 {
     if (alpha)
-        glUniform4i(p.alphaTest, static_cast<int>(alpha->gate), static_cast<int>(alpha->compare),
-                    alpha->reference, alpha->forceHighBit);
+        p.alphaTest.set<glUniform4i>(alpha->gate, alpha->compare, alpha->reference, alpha->forceHighBit);
     else
-        glUniform4i(p.alphaTest, 0, 0, 0, 0);
-    glUniform1i(p.frame16, alpha && alpha->frame16);
+        p.alphaTest.set<glUniform4i>(0, 0, 0, 0);
+    p.frame16.set<glUniform1i>(alpha && alpha->frame16);
     if (alpha && alpha->scanmask >= 2)
-        glUniform3f(p.scanmask, alpha->scanmask, alpha->rowScale, alpha->targetHeight);
+        p.scanmask.set<glUniform3f>(alpha->scanmask, alpha->rowScale, alpha->targetHeight);
     else
-        glUniform3f(p.scanmask, 0, 0, 0);
+        p.scanmask.set<glUniform3f>(0, 0, 0);
     if (blend) {
         const auto &b = blend->equation;
-        glUniform3i(p.blendEquation, b.a, b.b, b.d);
-        glUniform3i(p.blendFactor, blend->enabled ? b.c : -1, b.fix, blend->opaqueDestination);
-        if (p.destinationOrigin >= 0)
-            glUniform2i(p.destinationOrigin, blend->left, blend->bottom);
-        glUniform2i(p.destinationTest, blend->date, blend->pabe);
-        glUniform1ui(p.destinationMask, blend->fbmask);
+        p.blendEquation.set<glUniform3i>(b.a, b.b, b.d);
+        p.blendFactor.set<glUniform3i>(blend->enabled ? b.c : -1, b.fix, blend->opaqueDestination);
+        p.destinationOrigin.set<glUniform2i>(blend->left, blend->bottom);
+        p.destinationTest.set<glUniform2i>(blend->date, blend->pabe);
+        p.destinationMask.set<glUniform1ui>(blend->fbmask);
     }
     if (texture) {
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, texture->id); // sampler's default unit is zero
+        // The renderer restores unit zero after flare, feedback and post effects.
+        glBindTexture(GL_TEXTURE_2D, texture->id);
         const int minFilter = texture->minFilter >= 0 ? texture->minFilter : texture->linear;
-        glUniform4i(p.textureMode, texture->function, texture->useAlpha, texture->fullColor,
-                    texture->linear | (minFilter << 1) | (texture->anisotropy << 2));
+        p.textureMode.set<glUniform4i>(texture->function, texture->useAlpha, texture->fullColor,
+                                      texture->linear | (minFilter << 1) | (texture->anisotropy << 2));
         const auto &clamp = texture->clamp;
-        glUniform3i(p.clampU, clamp.wms, clamp.minu, clamp.maxu);
-        glUniform3i(p.clampV, clamp.wmt, clamp.minv, clamp.maxv);
+        p.clampU.set<glUniform3i>(clamp.wms, clamp.minu, clamp.maxu);
+        p.clampV.set<glUniform3i>(clamp.wmt, clamp.minv, clamp.maxv);
         const auto &r = texture->replacement;
         if (r.w) {
-            glUniform4i(p.targetShape, -1, 0, 0, 0);
-            glUniform4i(p.replacementRegion, r.x, r.y, r.w, r.h);
+            p.targetShape.set<glUniform4i>(-1, 0, 0, 0);
+            p.replacementRegion.set<glUniform4i>(r.x, r.y, r.w, r.h);
             const bool wrapS = (clamp.wms == 0 || clamp.wms == 3) && r.x == 0 && int(r.w) >= texture->texW;
             const bool wrapT = (clamp.wmt == 0 || clamp.wmt == 3) && r.y == 0 && int(r.h) >= texture->texH;
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrapS ? GL_REPEAT : GL_CLAMP_TO_EDGE);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrapT ? GL_REPEAT : GL_CLAMP_TO_EDGE);
         } else {
-            glUniform4i(p.targetShape, texture->sourceW, texture->sourceH, texture->texW, texture->texH);
+            p.targetShape.set<glUniform4i>(texture->sourceW, texture->sourceH, texture->texW, texture->texH);
         }
         const auto &a = texture->texa;
         if (texture->sourceW)
-            glUniform4i(p.targetFormat, texture->psm, a.ta0, a.ta1, a.aem);
+            p.targetFormat.set<glUniform4i>(texture->psm, a.ta0, a.ta1, a.aem);
     } else {
-        glUniform4i(p.textureMode, -1, 0, 0, 0);
+        p.textureMode.set<glUniform4i>(-1, 0, 0, 0);
     }
 }
 
@@ -765,7 +1141,7 @@ bool GlesSprites::begin_effect(GLuint source, int mode)
         effect_ = link(compile(GL_VERTEX_SHADER, kEffectVertex), compile(GL_FRAGMENT_SHADER, kEffectFragment));
         if (!effect_)
             return false;
-        glUseProgram(effect_);
+        bind_program(effect_);
         glUniform1i(glGetUniformLocation(effect_, "curve"), 1);
         effectMode_ = glGetUniformLocation(effect_, "mode");
         effectSize_ = glGetUniformLocation(effect_, "outputSize");
@@ -776,7 +1152,7 @@ bool GlesSprites::begin_effect(GLuint source, int mode)
         effectWeightsX_ = glGetUniformLocation(effect_, "wx[0]");
         effectWeightsY_ = glGetUniformLocation(effect_, "wy[0]");
     } else {
-        glUseProgram(effect_);
+        bind_program(effect_);
     }
     glDisable(GL_BLEND);
     glDisable(GL_DEPTH_TEST);

@@ -5,9 +5,11 @@
 #include "platform/log.h"
 #include "platform/settings.h"
 #include <android/trace.h>
+#include <sys/system_properties.h>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -18,6 +20,12 @@ namespace {
 namespace gs = pgl::gs;
 namespace prim = pgl::prim;
 
+uint64_t trace_clock()
+{
+    using namespace std::chrono;
+    return duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
 constexpr GLenum kCompare[] = {GL_NEVER, GL_ALWAYS, GL_LESS, GL_LEQUAL, GL_EQUAL,
                               GL_GEQUAL, GL_GREATER, GL_NOTEQUAL};
 constexpr GLenum kFixedFactor[] = {GL_ZERO, GL_ONE, GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA,
@@ -27,16 +35,26 @@ static_assert(sizeof(kCompare) / sizeof(*kCompare) == static_cast<unsigned>(gs::
 constexpr uint64_t kTextureKey = ~((7ull << 34) | (7ull << 61)); // Ignore TFX/TCC and CLD.
 constexpr double kMaxTargetPixels = 16.0 * 1024 * 1024;
 constexpr uint64_t kMaxSpareBytes = 64ull * 1024 * 1024;
-constexpr size_t kMaxResidentTextures = 256;
+// A single six-car race can cycle through about 400 textures per frame.
+// Budget GPU storage as well as entry metadata to keep big atlases bounded.
+constexpr size_t kMaxResidentTextures = 1024;
 constexpr size_t kMaxResidentBytes = 48u * 1024 * 1024;
+constexpr size_t kMaxResidentRawBytes = 16u * 1024 * 1024;
 
-template <class Fn>
-void for_texture_blocks(uint32_t psm, uint32_t base, uint32_t bw, const gstex::Rect &rect, Fn visit)
+enum class Rejection {
+    PrimCommand, ModelCommand, PrimPayload, ModelPayload, ModelPart, ModelLighting, ModelFlare,
+    DecodePacket, ModelDecode, ModelBatch, GsState, MissingTarget, TargetFormat, FlareFeedback,
+    DepthCopy, PrepareTarget, DepthTarget, TextureCoordinates, DepthSource, DepthFeedback,
+    PrepareSource, ColorFeedback, TextureSource, VuProgram, Count,
+};
+
+// Keep initial samples and occasional repeats without flooding logcat when
+// the same draw fails on consecutive frames. Other causes have their own count.
+bool report_rejection(Rejection reason)
 {
-    const auto g = gstex::psm_geom(psm);
-    for (uint32_t y = rect.y / g.blockH * g.blockH; y < rect.y + rect.h; y += g.blockH)
-        for (uint32_t x = rect.x / g.blockW * g.blockW; x < rect.x + rect.w; x += g.blockW)
-            visit(gstex::block_number(psm, base, bw, x, y) & (gstex::GS_MEM_BLOCKS - 1));
+    static thread_local std::array<uint64_t, static_cast<size_t>(Rejection::Count)> occurrences{};
+    const uint64_t n = ++occurrences[static_cast<size_t>(reason)];
+    return n <= 2 || (n & (n - 1)) == 0;
 }
 
 uint64_t target_bytes(const GlesRenderTarget &target)
@@ -82,8 +100,9 @@ bool decode_part(const VifModel &model, int i, const gt3vif::DecodeOptions &opti
     mesh.clear();
     mesh.mode = model.mode;
     if (!gt3vif::decodePart(part.data, part.qwc, part.tex, i, model.mode, options, mesh)) {
-        pclog::write("GLES: VIF model %p part %d: %s", &model, i,
-                     mesh.warnings.empty() ? "cannot decode packet" : mesh.warnings.front().c_str());
+        if (report_rejection(Rejection::DecodePacket))
+            pclog::write("GLES: VIF model %p part %d: %s", &model, i,
+                         mesh.warnings.empty() ? "cannot decode packet" : mesh.warnings.front().c_str());
         return false;
     }
     for (const auto &batch : mesh.batches) {
@@ -332,6 +351,9 @@ bool GlesSpriteExecutor::submit(const pglr::CmdList &list, const Sublists *subli
     anisotropy_ = settings::anisotropic_filtering();
     originalEnvironment_ = settings::env_map_detail() == settings::EnvMapDetail::original;
     section_ = -1;
+    countDraws_ = ATrace_isEnabled();
+    if (!countDraws_)
+        drawCounts_ = {};
     // File-backed model memory can disappear without a renderer callback.
     // Drop idle decoded copies; never dereference their old packet addresses.
     if ((++submission_ & 255) == 0) {
@@ -349,6 +371,22 @@ bool GlesSpriteExecutor::submit(const pglr::CmdList &list, const Sublists *subli
     if (sectionOpen_) {
         ATrace_endSection();
         sectionOpen_ = false;
+    }
+    if (countDraws_ && ++drawCounts_.frames == 16) {
+        const auto &p = drawCounts_;
+        pclog::write("GLES trace: %u frames, %u batches, %u model vertices (%u resident), %u indexed uploads, "
+                     "%u draws (%u on two-pass batches, %u framebuffer fetch), %u destination copies",
+                     p.frames, p.batches, p.modelVertices, p.residentVertices, p.indexedUploads,
+                     p.calls, p.twoPassCalls, p.fetchCalls, p.captures);
+        const double perFrame = 1e-6 / p.frames;
+        pclog::write("GLES trace: CPU wall ms/frame: texture %.2f, raster %.2f, vertices %.2f, draw %.2f",
+                     p.bindingNs * perFrame, p.rasterNs * perFrame, p.verticesNs * perFrame, p.submitNs * perFrame);
+        pclog::write("GLES trace: %u texture uploads (%u isolated), %u evictions, %u self-read snapshots; "
+                     "%zu textures, %.1f MiB resident", p.textureUploads, p.sourceUploads, p.textureEvictions,
+                     p.textureSnapshots, residentTextures_.size(), residentBytes_ / (1024.0 * 1024.0));
+        pclog::write("GLES trace: refresh causes: %u misses, %u texel writes, %u TEXA, %u CLUT; %u unchanged on bind",
+                     p.textureMisses, p.changedTexels, p.changedTexa, p.changedPalette, p.unchangedTexels);
+        drawCounts_ = {};
     }
     const GLenum error = glGetError();
     if (error != GL_NO_ERROR)
@@ -370,7 +408,25 @@ bool GlesSpriteExecutor::execute(const pglr::CmdList &list, const Sublists *subl
                 return false;
             }
         } else if (!command(type, list.payload(i))) {
-            pclog::write("GLES: unsupported or invalid GS command %u at index %zu", unsigned(type), i);
+            const bool model = type == pglr::CMD_MODEL;
+            if (model || type == pglr::CMD_PRIM) {
+                if (report_rejection(model ? Rejection::ModelCommand : Rejection::PrimCommand)) {
+                    pclog::write("GLES: command %u rejected at %zu/%zu (submit %llu section %d list depth %u)",
+                                 unsigned(type), i, list.size(), static_cast<unsigned long long>(submission_),
+                                 section_, depth);
+                    // A rejected scene draw can prevent the one-shot race
+                    // afterimage capture from populating its texture planes.
+                    for (size_t j = i + 1; j < list.size(); ++j) {
+                        if (list.type(j) != pglr::CMD_PFX_SPLIT)
+                            continue;
+                        const auto &split = *static_cast<const pglr::CmdPfxSplit *>(list.payload(j));
+                        pclog::write("GLES: discarded plane capture at %zu: src=0x%x RGB=0x%x/0x%x/0x%x (%dx%d)",
+                                     j, split.src, split.r, split.g, split.b, split.w, split.h);
+                    }
+                }
+            } else {
+                pclog::write("GLES: unsupported or invalid GS command %u at index %zu", unsigned(type), i);
+            }
             return false;
         }
     }
@@ -1031,18 +1087,8 @@ bool GlesSpriteExecutor::texture_source(const TexSource &source)
 
 void GlesSpriteExecutor::mark_upload(const pglr::CmdUpload &cmd)
 {
-    const uint64_t epoch = ++uploadGeneration_;
-    for_texture_blocks(cmd.dpsm, cmd.dbp, cmd.dbw,
-                       {uint32_t(cmd.dx), uint32_t(cmd.dy), uint32_t(cmd.w), uint32_t(cmd.h)},
-                       [&](uint32_t block) { blockEpoch_[block] = epoch; });
-}
-
-uint64_t GlesSpriteExecutor::texture_content(const gstex::Tex0 &format) const
-{
-    uint64_t epoch = 0;
-    for_texture_blocks(format.psm, format.tbp0, format.tbw, {0, 0, format.width(), format.height()},
-                       [&](uint32_t block) { epoch = std::max(epoch, blockEpoch_[block]); });
-    return epoch;
+    textureEpochs_.mark(vram_, cmd.dpsm, cmd.dbp, cmd.dbw,
+                        {uint32_t(cmd.dx), uint32_t(cmd.dy), uint32_t(cmd.w), uint32_t(cmd.h)});
 }
 
 bool GlesSpriteExecutor::same_palette(Texture &entry, const gstex::Tex0 &format)
@@ -1069,10 +1115,13 @@ GlesSpriteExecutor::Texture &GlesSpriteExecutor::resident_texture(uint64_t key, 
         return it->second->second;
     }
     while (residentTextures_.size() >= kMaxResidentTextures || residentBytes_ + bytes > kMaxResidentBytes) {
+        if (countDraws_)
+            ++drawCounts_.textureEvictions;
         const auto &old = residentTextures_.back();
         if (stagedTexture_ == &old.second)
             stagedTexture_ = nullptr;
         residentBytes_ -= old.second.bytes;
+        residentRawBytes_ -= old.second.rawBytes;
         residentIndex_.erase(old.first);
         residentTextures_.pop_back();
     }
@@ -1097,6 +1146,10 @@ void GlesSpriteExecutor::texture(GlesSprites::Texture &binding, const gstex::Tex
             const auto info = gstex::TexClut::decode(texclut);
             if (gstex::psm_indexed(format.psm))
                 sourceClutBuffer_.load(sourceVram_, gstex::pgl_clut_load(format), &info);
+            if (countDraws_) {
+                ++drawCounts_.textureUploads;
+                ++drawCounts_.sourceUploads;
+            }
             sourceReady_ = tex.res.upload(sourceVram_, format, &sourceClutBuffer_, alpha, staging_);
             stagedTexture_ = sourceReady_ ? &tex : nullptr;
             if (!sourceReady_)
@@ -1113,10 +1166,27 @@ void GlesSpriteExecutor::texture(GlesSprites::Texture &binding, const gstex::Tex
     if (!vram_.written(format.tbp0) || format.tw > 10 || format.th > 10 || !gstex::psm_valid(format.psm))
         return;
     auto &tex = resident_texture(packed, size_t(format.width()) * format.height() * 4);
-    const uint64_t epoch = tex.checkedUpload == uploadGeneration_ ? tex.content : texture_content(format);
+    if (tex.coverage.empty())
+        tex.coverage = GsTextureEpochs::capture(format);
+    const uint64_t generation = textureEpochs_.generation();
+    const uint64_t epoch = tex.checkedUpload == generation ? tex.content
+                                                          : textureEpochs_.newest(tex.coverage, tex.content);
     const bool paletteMatch = !gstex::psm_indexed(format.psm) || same_palette(tex, format);
-    tex.checkedUpload = uploadGeneration_;
-    if (!tex.valid || tex.alpha != texa || tex.content != epoch || !paletteMatch) {
+    const bool texelsChanged = tex.content != epoch;
+    // Another pass can overwrite and then restore these GS blocks before
+    // this texture is sampled again. Compare bytes before decoding/uploading.
+    const bool unchanged = texelsChanged && tex.rawTexels &&
+        GsTextureEpochs::matches(vram_, tex.coverage, tex.rawTexels.get());
+    if (countDraws_ && unchanged)
+        ++drawCounts_.unchangedTexels;
+    if (!tex.valid || tex.alpha != texa || (texelsChanged && !unchanged) || !paletteMatch) {
+        if (countDraws_) {
+            ++drawCounts_.textureUploads;
+            drawCounts_.textureMisses += !tex.valid;
+            drawCounts_.changedTexels += tex.valid && tex.content != epoch;
+            drawCounts_.changedTexa += tex.valid && tex.alpha != texa;
+            drawCounts_.changedPalette += tex.valid && !paletteMatch;
+        }
         if (stagedTexture_ == &tex)
             stagedTexture_ = nullptr;
         tex.valid = tex.res.upload(vram_, format, &clut_, alpha, staging_);
@@ -1127,8 +1197,20 @@ void GlesSpriteExecutor::texture(GlesSprites::Texture &binding, const gstex::Tex
         stagedTexture_ = &tex;
         tex.observed = false;
         tex.alpha = texa;
-        tex.content = epoch;
+        if (!tex.rawTexels) {
+            const size_t bytes = GsTextureEpochs::bytes(tex.coverage);
+            if (bytes <= kMaxResidentRawBytes - residentRawBytes_) {
+                tex.rawTexels.reset(new uint8_t[bytes]);
+                tex.rawBytes = bytes;
+                residentRawBytes_ += bytes;
+                GsTextureEpochs::save(vram_, tex.coverage, tex.rawTexels.get());
+            }
+        } else if (texelsChanged && !unchanged) {
+            GsTextureEpochs::save(vram_, tex.coverage, tex.rawTexels.get());
+        }
     }
+    tex.content = epoch;
+    tex.checkedUpload = generation;
     binding.id = tex.res.id();
     if (const auto *mask = replacements_.owner(format))
         replacement(binding, tex, vram_, format, clut_, alpha, mask, false);
@@ -1167,26 +1249,23 @@ bool GlesSpriteExecutor::draw(const pglr::CmdPrim &cmd)
 {
     if (cmd.n == 0)
         return true;
-    if (cmd.n < 0 || (cmd.flags & ~uint32_t(PGLR_HALF_HEIGHT)))
+    const auto reject = [&](const char *reason, int vertex = -1) {
+        if (report_rejection(Rejection::PrimPayload))
+            pclog::write("GLES: PRIM payload rejected: %s (PRIM=0x%x n=%d flags=0x%x vertex=%d)",
+                         reason, cmd.prim, cmd.n, cmd.flags, vertex);
         return false;
+    };
+    if (cmd.n < 0 || (cmd.flags & ~uint32_t(PGLR_HALF_HEIGHT)))
+        return reject("invalid vertex count or flags");
     const auto *vertices = reinterpret_cast<const prim::GsVertex *>(&cmd + 1);
     if ((cmd.prim & 7) == prim::PRIM_SPRITE) {
         if (cmd.n & 1)
-            return false;
+            return reject("odd sprite vertex count");
         for (int i = 0; i < cmd.n; i += 2)
             if (vertices[i].kick || !vertices[i + 1].kick)
-                return false;
+                return reject("invalid sprite kicks", i);
     }
-    if (draw(cmd.prim, vertices, cmd.n))
-        return true;
-    const auto &regs = contexts_[(cmd.prim & prim::PRIM_CTXT) != 0];
-    pclog::write("GLES: immediate draw rejected: PRIM=0x%x n=%d FRAME=%llx ZBUF=%llx TEST=%llx TEX0=%llx TEX1=%llx",
-                 cmd.prim, cmd.n, static_cast<unsigned long long>(regs.reg[gs::REG_FRAME]),
-                 static_cast<unsigned long long>(regs.reg[gs::REG_ZBUF]),
-                 static_cast<unsigned long long>(regs.reg[gs::REG_TEST]),
-                 static_cast<unsigned long long>(regs.reg[gs::REG_TEX0]),
-                 static_cast<unsigned long long>(regs.reg[gs::REG_TEX1]));
-    return false;
+    return draw(cmd.prim, vertices, cmd.n);
 }
 
 void GlesSpriteExecutor::project_immediate(const prim::GsVertex *vertices, int count, gs::PrimType type,
@@ -1346,16 +1425,24 @@ bool GlesSpriteExecutor::draw_model(const pglr::CmdModel &cmd)
     const auto &part = cmd.part;
     if (!cmd.vu.prog)
         return true;
+    const auto reject = [&](Rejection cause, const char *reason, int detail = 0, int expected = 0) {
+        if (report_rejection(cause))
+            pclog::write("GLES: model rejected: %s (model=%p part=%d prog=0x%x light=0x%x qwords=%d flags=0x%x "
+                         "detail=%d expected=%d)", reason, part.model, part.part, cmd.vu.prog, part.lightProg,
+                         part.lightQwords, cmd.flags, detail, expected);
+        return false;
+    };
     if (!part.model || (cmd.flags & ~uint32_t(PGLR_HALF_HEIGHT)))
-        return false;
+        return reject(Rejection::ModelPayload, "missing model or invalid flags");
     const auto &model = *static_cast<const VifModel *>(part.model);
-    if (part.part < 0 || part.part >= model.nParts || gt3vif::modeFormat(model.mode) > gt3vif::FMT_FIXED16)
-        return false;
+    if (part.part < 0 || part.part >= model.nParts)
+        return reject(Rejection::ModelPart, "part index out of range", part.part, model.nParts);
+    if (gt3vif::modeFormat(model.mode) > gt3vif::FMT_FIXED16)
+        return reject(Rejection::ModelPart, "unsupported mode", model.mode);
     const auto program = lighting(part.lightProg);
-    if (!program || part.lightQwords < program->qwords) {
-        pclog::write("GLES: unsupported VU1 light program 0x%x (%d qwords)", part.lightProg, part.lightQwords);
-        return false;
-    }
+    if (!program || part.lightQwords < program->qwords)
+        return reject(Rejection::ModelLighting, program ? "incomplete lighting block" : "unknown lighting program",
+                      part.lightQwords, program ? program->qwords : 0);
     float flare = 255;
     GlesSprites::FlareSample flareSample;
     if (program->mode == Light::Flare) {
@@ -1371,7 +1458,7 @@ bool GlesSpriteExecutor::draw_model(const pglr::CmdModel &cmd)
             flareSample = {stripFrame.target.colorTexture(), part.flareQ & 63, stripFrame.target.height() - 1 - row};
         } else {
             if (!part.flareResults || part.flareIndex >= 4)
-                return false;
+                return reject(Rejection::ModelFlare, "missing flare results or invalid index", part.flareIndex, 4);
             flare = part.flareResults[part.flareIndex] & 255;
             if (!flare)
                 return true;
@@ -1381,18 +1468,21 @@ bool GlesSpriteExecutor::draw_model(const pglr::CmdModel &cmd)
     auto &loaded = models_[part.model];
     loaded.used = submission_;
     const gt3vif::Mesh *mesh;
+    ModelPart *resident = nullptr;
     if (part.preXyz && part.preXyzCount > 0) {
         gt3vif::DecodeOptions options;
         options.preXyz = part.preXyz;
         options.preXyzCount = part.preXyzCount;
         if (!decode_part(model, part.part, options, transientModel_))
-            return false;
+            return reject(Rejection::ModelDecode, "pre-XYZ packet decode failed", src.qwc, part.preXyzCount);
         mesh = &transientModel_;
     } else {
         if (loaded.parts.size() != model.nParts)
             loaded.parts.resize(model.nParts);
         auto &cache = loaded.parts[part.part];
         if (cache.data != src.data || cache.qwc != src.qwc || cache.tex != src.tex || cache.mode != model.mode) {
+            cache.geometry.reset();
+            cache.geometryAttempted = false;
             cache.data = src.data;
             cache.qwc = src.qwc;
             cache.tex = src.tex;
@@ -1400,20 +1490,22 @@ bool GlesSpriteExecutor::draw_model(const pglr::CmdModel &cmd)
             cache.decoded = decode_part(model, part.part, {}, cache.mesh);
         }
         if (!cache.decoded)
-            return false;
+            return reject(Rejection::ModelDecode, "cached packet decode failed", src.qwc, model.mode);
         mesh = &cache.mesh;
+        resident = &cache;
     }
     for (const auto &batch : mesh->batches) {
         if (batch.flags & (gt3vif::BATCH_BAD_REGS | gt3vif::BATCH_NO_PRE | gt3vif::BATCH_TOO_MANY |
                            gt3vif::BATCH_NOT_TRIANGLES | gt3vif::BATCH_BROKEN_FORMAT)) {
-            pclog::write("GLES: unsupported VIF model mode 0x%x part %d batch flags 0x%x (PRIM 0x%x)",
-                         model.mode, part.part, batch.flags, batch.prim);
+            if (report_rejection(Rejection::ModelBatch))
+                pclog::write("GLES: unsupported VIF model %p mode 0x%x part %d batch flags 0x%x (PRIM 0x%x)",
+                             part.model, model.mode, part.part, batch.flags, batch.prim);
             return false;
         }
         if (!batch.indexCount)
             continue;
         const uint32_t bits = (batch.prim & ~part.primMask) | (part.primAttr & part.primMask);
-        const ModelBatch drawBatch{cmd, *mesh, batch, loaded.overlay, flare, flareSample};
+        const ModelBatch drawBatch{cmd, *mesh, batch, loaded.overlay, flare, flareSample, resident};
         if (!draw(bits, nullptr, batch.vertexCount, nullptr, nullptr, &drawBatch))
             return false;
     }
@@ -1425,6 +1517,21 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
 {
     const auto &r = contexts_[(bits & prim::PRIM_CTXT) != 0];
     const auto state = gs::translate(r, bits);
+    const auto reject = [&](Rejection cause, const char *reason, uint32_t value = 0, uint32_t expected = 0) {
+        if (report_rejection(cause)) {
+            const auto *part = model ? &model->command.part : nullptr;
+            pclog::write("GLES: draw rejected: %s (value=0x%x expected=0x%x) submit=%llu section=%d "
+                         "model=%p part=%d light=0x%x PRIM=0x%x n=%d FRAME=%llx ZBUF=%llx TEST=%llx TEX0=%llx TEX1=%llx",
+                         reason, value, expected, static_cast<unsigned long long>(submission_), section_,
+                         part ? part->model : nullptr, part ? part->part : -1, part ? part->lightProg : 0,
+                         bits, count, static_cast<unsigned long long>(r.reg[gs::REG_FRAME]),
+                         static_cast<unsigned long long>(r.reg[gs::REG_ZBUF]),
+                         static_cast<unsigned long long>(r.reg[gs::REG_TEST]),
+                         static_cast<unsigned long long>(r.reg[gs::REG_TEX0]),
+                         static_cast<unsigned long long>(r.reg[gs::REG_TEX1]));
+        }
+        return false;
+    };
     constexpr uint16_t shaderFlags = gs::INEXACT_BLEND_FORM | gs::INEXACT_BLEND_FIX | gs::INEXACT_BLEND_AD |
         gs::INEXACT_FRAME_16 | gs::INEXACT_FBMSK | gs::INEXACT_PABE;
     const bool vu1 = strip || tri16 || model;
@@ -1438,21 +1545,21 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
     // Like the desktop renderer, rasterize AA1 geometry without GS coverage alpha.
     // Rejecting it would discard the whole frame (the Arcade car chooser uses it).
     const uint16_t unsupported = state.inexact & ~(shaderFlags | gs::INEXACT_AA1);
-    if (!validType || (state.fog && !projected) || unsupported) {
-        pclog::write("GLES: unsupported GS state PRIM 0x%x, flags 0x%x", bits, unsupported);
-        return false;
-    }
+    if (!validType || (state.fog && !projected) || unsupported)
+        return reject(Rejection::GsState, !validType ? "unsupported primitive type" : state.fog && !projected
+                      ? "fog on an unprojected sprite" : "unsupported GS flags", unsupported);
     const auto reg = gs::decodeFrame(r.reg[gs::REG_FRAME]);
     const auto frameBlock = reg.fbp * gstex::GS_PAGE_BLOCKS;
     auto it = targets_.find(frameBlock);
     if (it == targets_.end())
-        return false;
+        return reject(Rejection::MissingTarget, "frame target missing (block)", frameBlock);
     Frame &frame = it->second;
     if (!frame.declared || reg.psm != frame.psm)
-        return false;
+        return reject(Rejection::TargetFormat, frame.declared ? "frame PSM mismatch (register/target)"
+                      : "frame target not declared (register/target PSM)", reg.psm, frame.psm);
     const auto *flare = model && model->flareSample.texture ? &model->flareSample : nullptr;
     if (flare && frameBlock == model->command.part.flareStripBlock)
-        return false; // GLES cannot sample a framebuffer attachment while drawing to it.
+        return reject(Rejection::FlareFeedback, "flare sampling its own target (block)", frameBlock);
     const bool environment = model && environment_pass(model->command.part.lightProg);
     const int reflectionLimit = environment && frame.width >= 512 ? reflectionLimit_ : 0;
     // Even with reflections off, retain the map's identity if the game
@@ -1465,12 +1572,16 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
         }
         return true;
     }
-    if (gstex::psm_depth(frame.psm))
-        return !projected && copy_depth(frame, frameBlock, state, r, vertices, count);
+    if (gstex::psm_depth(frame.psm)) {
+        if (!projected && copy_depth(frame, frameBlock, state, r, vertices, count))
+            return true;
+        return reject(Rejection::DepthCopy, projected ? "projected draw to a depth frame" : "depth copy rejected",
+                      frameBlock, frame.psm);
+    }
     if (state.scanmask >= 2 && frame.width <= 64)
         use_gs_resolution(frame); // The wheel effect composites individual GS rows.
     if (!prepare(frame))
-        return false;
+        return reject(Rejection::PrepareTarget, "frame target allocation failed (block)", frameBlock);
     if (section_ == PGLR_SEC_SCENE && frame.width == 640 && frame.height == 448 && frame.psm == gs::PSMCT32) {
         const Extent size{frame.target.width(), frame.target.height()};
         if (size.width != loggedScene_.width || size.height != loggedScene_.height) {
@@ -1487,24 +1598,34 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
         const uint32_t z = gs::decodeZbuf(r.reg[gs::REG_ZBUF]).zbp * gstex::GS_PAGE_BLOCKS;
         zbuffer = depth(z, state.zpsm, frame.width, frame.height, frame.target.width(), frame.target.height());
         if (!zbuffer)
-            return false;
+            return reject(Rejection::DepthTarget, "depth allocation failed (block/PSM)", z, state.zpsm);
     }
 
+    uint64_t phase = countDraws_ ? trace_clock() : 0;
+    const auto timed = [&](uint64_t &total) {
+        if (countDraws_) {
+            const uint64_t now = trace_clock();
+            total += now - phase;
+            phase = now;
+        }
+    };
     GlesSprites::Texture input{};
     const GlesSprites::Texture *sampling = nullptr;
     float texW = 1, texH = 1;
     if (state.prim.tme) {
         const auto format = gstex::Tex0::decode(r.reg[gs::REG_TEX0]);
         const auto filter = gstex::Tex1::decode(r.reg[gs::REG_TEX1]);
-        if (state.prim.fst == vu1 || (!model && filter.mxl))
-            return false;
+        if (state.prim.fst == vu1)
+            return reject(Rejection::TextureCoordinates, "unsupported UV/STQ mode (FST/VU1)", state.prim.fst, vu1);
+        if (!model && filter.mxl)
+            return reject(Rejection::TextureCoordinates, "unsupported mipmapping (MXL)", filter.mxl);
         input = {0, gstex::Clamp::decode(r.reg[gs::REG_CLAMP]), format.tfx, format.tcc != 0,
                  (bits & prim::PRIM_FULL_COLOR) != 0, filter.mmag != 0};
         input.minFilter = filter.mmin == 1 || filter.mmin == 4 || filter.mmin == 5;
         if (gstex::psm_depth(format.psm)) {
             const auto found = depths_.find(format.tbp0);
             if (found == depths_.end())
-                return false;
+                return reject(Rejection::DepthSource, "depth source missing (TBP/PSM)", format.tbp0, format.psm);
             auto &source = found->second;
             input.id = source.target.depthTexture();
             input.sourceW = source.width;
@@ -1512,7 +1633,7 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
             if (&source == zbuffer) {
                 const GlesRenderTarget::Rect area{0, 0, source.target.width(), source.target.height()};
                 if (!resize_target(depthFeedback_, area.right, area.top))
-                    return false;
+                    return reject(Rejection::DepthFeedback, "depth feedback allocation failed (TBP)", format.tbp0);
                 glDisable(GL_SCISSOR_TEST);
                 source.target.blit(depthFeedback_.framebuffer(), area, area, GL_NEAREST);
                 input.id = depthFeedback_.depthTexture();
@@ -1525,20 +1646,31 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
                     set_environment_size(format.tbp0, *source);
             }
             if (!prepare(*source))
-                return false;
+                return reject(Rejection::PrepareSource, "color source allocation failed (TBP)", format.tbp0);
             input.id = source->target.colorTexture();
             input.sourceW = source->width;
             input.sourceH = source->height;
             if (source == &frame) {
+                if (countDraws_)
+                    ++drawCounts_.textureSnapshots;
                 if (!snapshot(*source))
-                    return false;
+                    return reject(Rejection::ColorFeedback, "color feedback allocation failed (TBP)", format.tbp0);
                 input.id = feedback_.colorTexture();
             }
         }
         if (!input.id)
             texture(input, format, r.gen[gs::GEN_TEXA], r.gen[gs::GEN_TEXCLUT]);
-        if (!input.id)
-            return false;
+        if (!input.id) {
+            const bool isolated = uses_source(r.reg[gs::REG_TEX0]);
+            const auto &space = isolated ? sourceVram_ : vram_;
+            const auto &palette = isolated ? sourceClutBuffer_ : clut_;
+            const char *reason = !gstex::psm_valid(format.psm) || format.tw > 10 || format.th > 10
+                ? "unsupported texture format or size" : !space.written(format.tbp0)
+                ? (isolated ? "unwritten Tex1 source" : "unwritten VRAM texture")
+                : gstex::psm_indexed(format.psm) && !palette.loaded() ? "indexed texture has no CLUT"
+                : (isolated ? "Tex1 source upload failed" : "VRAM texture upload failed");
+            return reject(Rejection::TextureSource, reason, format.tbp0, format.psm);
+        }
         input.psm = format.psm;
         input.texa = gstex::Texa::decode(r.gen[gs::GEN_TEXA]);
         input.texW = format.width();
@@ -1549,7 +1681,17 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
         texW = format.width();
         texH = format.height();
     }
-    frame.target.bind_depth(zbuffer ? zbuffer->target.depthTexture() : 0);
+    timed(drawCounts_.bindingNs);
+    if (zbuffer) {
+        frame.target.bind_depth(zbuffer->target.depthTexture());
+    } else {
+        // With depth testing off the attachment is unused. Keep it
+        // resident unless this draw samples it, to avoid a tile store/load
+        // when the next draw re-enables depth on the same scene target.
+        if (input.sourceW && gstex::psm_depth(input.psm))
+            frame.target.detach_depth(input.id);
+        frame.target.bind();
+    }
     const bool frame16 = frame.psm == gs::PSMCT16 || frame.psm == gs::PSMCT16S;
     const bool pabe = (state.inexact & gs::INEXACT_PABE) != 0;
     const uint32_t mask = (state.inexact & gs::INEXACT_FBMSK) ? state.fbmsk : 0;
@@ -1567,7 +1709,6 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
     };
     const auto fetchedBlend = destination(0, 0);
     const auto *nativeBlend = readsDestination && !capture ? &fetchedBlend : nullptr;
-    glDisable(GL_CULL_FACE);
     glDisable(GL_STENCIL_TEST);
     glEnable(GL_SCISSOR_TEST);
     const auto bounds = state.scissor;
@@ -1592,78 +1733,111 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
                                   state.scanmask, float(frame.target.height()) / frame.height,
                                   float(frame.target.height())};
     };
+    if (countDraws_) {
+        ++drawCounts_.batches;
+        if (model)
+            drawCounts_.modelVertices += count;
+    }
+    timed(drawCounts_.rasterNs);
     uint32_t program = 0;
+    std::optional<GlesSprites::ModelDraw> residentDraw;
     if (vu1 && state.passCount) {
         const auto &vu = strip ? strip->vu : tri16 ? tri16->vu : model->command.vu;
         if (!vu.prog)
             return true;
         program = vu.prog >= 0x33e ? vu.prog - 0x33e : vu.prog - 0x320;
         if (program != 0 && program != 0xa && program != 0x14)
-            return false;
-        projected_.resize(count);
-        const float sx = 2.0f * vu.viewScale[0] / view.gsWidth;
-        const float sy = -2.0f * vu.viewScale[1] / view.gsHeight;
-        const float cx = 2.0f * (vu.viewCenter[0] - view.offsetX * (1.0f / 16) + 0.5f * view.gsWidth / view.pixelWidth) /
-                         view.gsWidth - 1.0f;
-        const float cy = 1.0f - 2.0f * (vu.viewCenter[1] - view.offsetY * (1.0f / 16) +
-                                       0.4375f * view.gsHeight / view.pixelHeight) / view.gsHeight;
-        const float sz = 2.0f * prim::depthOf(1, view.zPsm);
+            return reject(Rejection::VuProgram, "unsupported VU1 draw program", vu.prog, program);
         const auto light = model ? *lighting(model->command.part.lightProg) : Lighting{Light::Unlit};
         const auto format = model ? gt3vif::modeFormat(model->mesh.mode) : gt3vif::FMT_FLOAT;
-        ProjectedBounds reflectionBounds;
-        bool checkReflection = reflectionLimit > 0;
-        for (int i = 0; i < count; ++i) {
-            auto &v = projected_[i];
-            float p[3];
-            v.hide = 0;
-            if (model) {
-                v.rgba = model_vertex(model->mesh.vertices[model->batch.firstVertex + i],
-                                      model->command.part, format, light, model->flare, p, v);
-                v.st[0] *= texW;
-                v.st[1] *= texH;
-            } else if (strip) {
-                for (int j = 0; j < 3; ++j)
-                    p[j] = strip->xyz[3 * i + j];
-            } else {
-                for (int j = 0; j < 3; ++j)
-                    p[j] = tri16->xyzw[4 * i + j];
+        // Keep the CPU vertices when they are needed for bounds or when the
+        // model's positions are supplied by the current frame's VIF unpack.
+        static const bool residentEnabled = [] {
+            char value[PROP_VALUE_MAX]{};
+            return __system_property_get("debug.gt3.resident_geometry", value) == 0 || std::strcmp(value, "0") != 0;
+        }();
+        if (residentEnabled && !capture && !reflectionLimit && model && model->cache && light.mode != Light::Flare) {
+            auto &cache = *model->cache;
+            if (!cache.geometryAttempted) {
+                cache.geometryAttempted = true;
+                sprites_.load_model_geometry(cache.geometry, model->mesh);
             }
-            float clip[4];
-            for (unsigned j = 0; j < 4; ++j)
-                clip[j] = p[0] * vu.m[j] + p[1] * vu.m[j + 4] + p[2] * vu.m[j + 8] + vu.m[j + 12];
-            const float w = clip[3];
-            v.xyzw[0] = clip[0] * sx + w * cx;
-            v.xyzw[1] = clip[1] * sy + w * cy;
-            const float gsZ = vu.projZ[2] != 0 ? vu.projZ[1] + vu.projZ[0] * w : clip[2];
-            const float bias = model ? float(model->overlay) : 0;
-            v.xyzw[2] = (gsZ * vu.viewScale[2] + w * (vu.viewCenter[2] + bias)) * sz - w;
-            v.xyzw[3] = w;
-            if (checkReflection)
-                checkReflection = reflectionBounds.include(v);
-            v.fog = state.fog && w != 0
-                ? std::clamp(vu.viewCenter[3] + vu.viewScale[3] * std::min(w, vu.limits[3]) / w, 0.0f, 255.0f)
-                : 255.0f;
-            if (strip) {
-                v.st[0] = strip->st ? strip->st[2 * i] * texW : 0;
-                v.st[1] = strip->st ? strip->st[2 * i + 1] * texH : 0;
-                v.rgba = strip->rgba ? strip->rgba[i] : strip->constRgba;
-            } else if (tri16) {
-                v.st[0] = tri16->st ? tri16->st[2 * i] * (texW * (1.0f / 4096.0f)) : 0;
-                v.st[1] = tri16->st ? tri16->st[2 * i + 1] * (texH * (1.0f / 4096.0f)) : 0;
-                v.rgba = tri16->rgba ? tri16->rgba[i] : 0x80808080;
+            if (cache.geometry) {
+                using ShaderLight = GlesSprites::ModelLight;
+                constexpr ShaderLight modes[]{ShaderLight::Unlit, ShaderLight::Diffuse, ShaderLight::Spec2,
+                                              ShaderLight::Spec4, ShaderLight::Local, ShaderLight::EnvSphere,
+                                              ShaderLight::EnvPanorama, ShaderLight::Constant};
+                residentDraw.emplace(GlesSprites::ModelDraw{cache.geometry, vu, model->command.part, view,
+                                     modes[static_cast<unsigned>(light.mode)], light.exponent, format,
+                                     texW, texH, float(model->overlay)});
+                if (countDraws_)
+                    drawCounts_.residentVertices += count;
             }
         }
-        // If a vertex crosses the eye, keep the pass; the rasterizer clips it.
-        if (checkReflection) {
-            const auto &area = reflectionBounds;
-            const float x0 = bounds.x0, x1 = std::min(frame.width, bounds.x1 + 1);
-            const float y0 = bounds.y0, y1 = std::min(frame.height, bounds.y1 + 1);
-            const float w = std::min(x1, area.pixel(area.right, frame.width)) -
-                            std::max(x0, area.pixel(area.left, frame.width));
-            const float h = std::min(y1, area.pixel(-area.bottom, frame.height)) -
-                            std::max(y0, area.pixel(-area.top, frame.height));
-            if (w < reflectionLimit && h < reflectionLimit)
-                return true;
+        if (!residentDraw) {
+            projected_.resize(count);
+            const float sx = 2.0f * vu.viewScale[0] / view.gsWidth;
+            const float sy = -2.0f * vu.viewScale[1] / view.gsHeight;
+            const float cx = 2.0f * (vu.viewCenter[0] - view.offsetX * (1.0f / 16) +
+                                    0.5f * view.gsWidth / view.pixelWidth) / view.gsWidth - 1.0f;
+            const float cy = 1.0f - 2.0f * (vu.viewCenter[1] - view.offsetY * (1.0f / 16) +
+                                           0.4375f * view.gsHeight / view.pixelHeight) / view.gsHeight;
+            const float sz = 2.0f * prim::depthOf(1, view.zPsm);
+            ProjectedBounds reflectionBounds;
+            bool checkReflection = reflectionLimit > 0;
+            for (int i = 0; i < count; ++i) {
+                auto &v = projected_[i];
+                float p[3];
+                v.hide = 0;
+                if (model) {
+                    v.rgba = model_vertex(model->mesh.vertices[model->batch.firstVertex + i],
+                                          model->command.part, format, light, model->flare, p, v);
+                    v.st[0] *= texW;
+                    v.st[1] *= texH;
+                } else if (strip) {
+                    for (int j = 0; j < 3; ++j)
+                        p[j] = strip->xyz[3 * i + j];
+                } else {
+                    for (int j = 0; j < 3; ++j)
+                        p[j] = tri16->xyzw[4 * i + j];
+                }
+                float clip[4];
+                for (unsigned j = 0; j < 4; ++j)
+                    clip[j] = p[0] * vu.m[j] + p[1] * vu.m[j + 4] + p[2] * vu.m[j + 8] + vu.m[j + 12];
+                const float w = clip[3];
+                v.xyzw[0] = clip[0] * sx + w * cx;
+                v.xyzw[1] = clip[1] * sy + w * cy;
+                const float gsZ = vu.projZ[2] != 0 ? vu.projZ[1] + vu.projZ[0] * w : clip[2];
+                const float bias = model ? float(model->overlay) : 0;
+                v.xyzw[2] = (gsZ * vu.viewScale[2] + w * (vu.viewCenter[2] + bias)) * sz - w;
+                v.xyzw[3] = w;
+                if (checkReflection)
+                    checkReflection = reflectionBounds.include(v);
+                v.fog = state.fog && w != 0
+                    ? std::clamp(vu.viewCenter[3] + vu.viewScale[3] * std::min(w, vu.limits[3]) / w, 0.0f, 255.0f)
+                    : 255.0f;
+                if (strip) {
+                    v.st[0] = strip->st ? strip->st[2 * i] * texW : 0;
+                    v.st[1] = strip->st ? strip->st[2 * i + 1] * texH : 0;
+                    v.rgba = strip->rgba ? strip->rgba[i] : strip->constRgba;
+                } else if (tri16) {
+                    v.st[0] = tri16->st ? tri16->st[2 * i] * (texW * (1.0f / 4096.0f)) : 0;
+                    v.st[1] = tri16->st ? tri16->st[2 * i + 1] * (texH * (1.0f / 4096.0f)) : 0;
+                    v.rgba = tri16->rgba ? tri16->rgba[i] : 0x80808080;
+                }
+            }
+            // If a vertex crosses the eye, keep the pass; the rasterizer clips it.
+            if (checkReflection) {
+                const auto &area = reflectionBounds;
+                const float x0 = bounds.x0, x1 = std::min(frame.width, bounds.x1 + 1);
+                const float y0 = bounds.y0, y1 = std::min(frame.height, bounds.y1 + 1);
+                const float w = std::min(x1, area.pixel(area.right, frame.width)) -
+                                std::max(x0, area.pixel(area.left, frame.width));
+                const float h = std::min(y1, area.pixel(-area.bottom, frame.height)) -
+                                std::max(y0, area.pixel(-area.top, frame.height));
+                if (w < reflectionLimit && h < reflectionLimit)
+                    return true;
+            }
         }
         if (program) {
             glEnable(GL_CULL_FACE);
@@ -1674,6 +1848,8 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
     } else if (immediate && state.passCount) {
         project_immediate(vertices, count, type, view);
     }
+    if (!program)
+        glDisable(GL_CULL_FACE);
     if (projected && state.passCount) {
         const auto *indices = model ? model->mesh.indices.data() + model->batch.firstIndex
             : immediate ? immediateIndices_.data() : nullptr;
@@ -1682,7 +1858,12 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
         const bool indexed = model || immediate;
         if (indexed && !indexCount)
             return true;
-        sprites_.load_triangles(projected_.data(), vertexCount, indices, indexCount);
+        if (!residentDraw) {
+            sprites_.load_triangles(projected_.data(), vertexCount, indices, indexCount);
+            if (countDraws_ && indexed)
+                ++drawCounts_.indexedUploads;
+        }
+        timed(drawCounts_.verticesNs);
         const auto fog = gs::decodeFogCol(r.gen[gs::GEN_FOGCOL]);
         const int height = frame.target.height();
         const int glBottom = height - bottom, glTop = height - top;
@@ -1690,9 +1871,18 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
         const GLenum mode = strip ? GL_TRIANGLE_STRIP : thinLine ? GL_LINES : GL_TRIANGLES;
         const int primitiveSize = thinLine ? 2 : line ? 6 : 3;
         const auto render = [&](int first, int n, const GlesSprites::Blend *b) {
+            if (countDraws_) {
+                drawCounts_.calls += state.passCount;
+                if (state.passCount == 2)
+                    drawCounts_.twoPassCalls += state.passCount;
+                if (b && !capture)
+                    drawCounts_.fetchCalls += state.passCount;
+            }
+            const int offset = residentDraw ? model->batch.firstIndex + first : first;
             for (unsigned p = 0; p < state.passCount; ++p)
-                sprites_.draw_triangles(mode, first, n, state.prim.iip, sampling, passState(state.pass[p]), b,
-                                        indexed, state.fog ? &fog : nullptr, flare);
+                sprites_.draw_triangles(mode, offset, n, state.prim.iip, sampling, passState(state.pass[p]), b,
+                                        indexed, state.fog ? &fog : nullptr, flare,
+                                        residentDraw ? &*residentDraw : nullptr);
         };
         const int groups = strip && strip->nStrips ? strip->nStrips : 1;
         const int elementCount = indexed ? indexCount : count;
@@ -1733,18 +1923,27 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
                     if (r <= l || t <= b)
                         continue;
                     sprites_.capture(l, b, r - l, t - b);
+                    if (countDraws_)
+                        ++drawCounts_.captures;
                     const auto blend = destination(l, b);
                     render(first + i, primitiveSize, &blend);
                 }
             }
             first += n;
         }
+        timed(drawCounts_.submitNs);
         return true;
     }
     if (projected)
         return true;
+    timed(drawCounts_.verticesNs);
     const auto drawPass = [&](const gs::Pass &pass, const prim::GsVertex *pairs, GLsizei count,
                               const GlesSprites::Blend *blend = nullptr) {
+        if (countDraws_) {
+            ++drawCounts_.calls;
+            drawCounts_.twoPassCalls += state.passCount == 2;
+            drawCounts_.fetchCalls += blend && !capture;
+        }
         const auto alpha = passState(pass);
         sprites_.draw(pairs, count, view, sampling, &alpha, blend);
     };
@@ -1764,6 +1963,8 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
                 continue;
             const int glBottom = frame.target.height() - y1;
             sprites_.capture(x0, glBottom, x1 - x0, y1 - y0);
+            if (countDraws_)
+                ++drawCounts_.captures;
             const auto blend = destination(x0, glBottom);
             for (unsigned p = 0; p < state.passCount; ++p)
                 drawPass(state.pass[p], vertices + i, 1, &blend);
@@ -1777,6 +1978,7 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
             drawPass(state.pass[1], vertices + i, 1, nativeBlend);
         }
     }
+    timed(drawCounts_.submitNs);
     return true;
 }
 

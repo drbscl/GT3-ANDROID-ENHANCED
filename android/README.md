@@ -110,11 +110,19 @@ Android uses the system OpenGL ES driver. The renderer checks the active context
 
 Turnip is a Vulkan driver, not a replacement for this app's GLES driver. The app does not bundle or load custom drivers. The [Retroid Pocket 6](https://www.goretroid.com/products/retroid-pocket-6-handheld) uses Adreno 740; use its system driver for now. On newer Android devices that ship [system ANGLE](https://developer.android.com/games/develop/vulkan/overview#about-angle), ANGLE is an OS-level GLES-on-Vulkan alternative, not native Vulkan or a guarantee of faster rendering.
 
-For performance comparisons, use signed non-debug builds, the same device and driver, the same internal and output dimensions, and the same course, grid and camera. Mid-Field in Arcade → Time Attack is a repeatable solo test. Start timing after the `GLES: presented race` line, discard the first mixed timing interval, and compare several complete `frame:` intervals from the log. Software emulator results do not predict phone or handheld performance.
+For performance comparisons, use signed non-debug builds and match the device, driver, internal and output dimensions, course, grid and camera. Super Speedway in Arcade → Single Race supports the expanded grid: choose **Settings → Race → Race Cars → 32 cars**, set **Display → Resolution Scale → 100%**, and check for `GLES: presented race internal 1920x1080` (on a 1080p device) and `PC: grid: place 32` in the game log.
+
+Discard mixed loading/gameplay intervals. Cross-check the game log against SurfaceFlinger presentation timestamps: a rejected frame can count toward the game's frame rate without appearing on screen. Software emulator results do not predict phone or handheld performance.
 
 In one matched ARM64 SwiftShader run at 1920×1080, five complete Mid-Field racing intervals averaged 0.49 fps before the changes and 0.53 fps after. This does not establish a meaningful gameplay speedup. The updated APK also raced at 1080p with the emulator's Apple M1 Pro host renderer, but still reported about 1–1.5 fps. The baseline session crashed in the menu on that driver, so there is no matched host-renderer comparison.
 
-The standalone decoder check matched scalar output in 1,716 cases and was 5.5–17.6× faster for the three measured GS formats (T8, T4, and CT32). This measures decoding only, not frame rate. Neither emulator exposed coherent framebuffer fetch. Adreno/RP6 behavior and performance are not yet verified.
+The standalone decoder check matched scalar output in 1,716 cases and was 5.5–17.6× faster for the three measured GS formats (T8, T4, and CT32). This measures decoding only, not frame rate. Neither emulator exposed coherent framebuffer fetch; the RP6's stock Adreno 740 driver does.
+
+On the RP6, the signed build with resident model geometry, a larger bounded texture cache and the race texture fixes presented about 42 fps in a six-car Super Speedway run at 50% render scale (960×540 internal, 1920×1080 output, 120 Hz display, VSync off). That is not a native-1080p or 32-car performance result, and it does not reach 120 fps. The resident mesh shader matched the CPU path byte for byte in 48 standalone Adreno render cases covering morph colors, flat and Gouraud shading, lighting, fog and alpha testing.
+
+The Android emulator started and presented a 32-car Super Speedway race at 1920×1080 internal. Its trace showed 2,013–2,546 texture refreshes avoided per 16 frames by checking for byte-identical GS data after an overwrite. This is an upload-count check, not a hardware FPS or utilization measurement.
+
+For a renderer breakdown, run `adb shell atrace -b 49152 -t 6 -a org.gt3enhanced.android,org.gt3enhanced.android:game gfx sched freq > gt3-trace.txt` during the race. The `PGL Submit` slice and `GLES trace:` entries in logcat report renderer submission, draw counts and (on drivers that expose disjoint timer queries) sampled GPU timings.
 
 ## Verify the Android scheduler
 
