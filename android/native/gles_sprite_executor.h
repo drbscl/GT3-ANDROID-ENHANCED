@@ -77,6 +77,7 @@ private:
         GsTextureEpochs::Coverage coverage;
         std::unique_ptr<uint8_t[]> rawTexels;
         size_t rawBytes = 0;
+        Texture *rawNewer = nullptr, *rawOlder = nullptr;
         std::array<uint32_t, 256> palette;
         size_t bytes = 0;
         bool valid = false;
@@ -87,6 +88,9 @@ private:
     void mark_upload(const pglr::CmdUpload &cmd);
     bool same_palette(Texture &entry, const gstex::Tex0 &format);
     Texture &resident_texture(uint64_t key, size_t bytes);
+    void unlink_raw_snapshot(Texture &entry);
+    void touch_raw_snapshot(Texture &entry);
+    void drop_raw_snapshot(Texture &entry);
     struct ModelPart {
         const void *data = nullptr;
         uint16_t qwc = 0, tex = 0;
@@ -192,6 +196,8 @@ private:
     std::list<std::pair<uint64_t, Texture>> residentTextures_;
     std::unordered_map<uint64_t, decltype(residentTextures_)::iterator> residentIndex_;
     size_t residentBytes_ = 0;
+    // Separate LRU of residents that own a raw snapshot; links live in Texture.
+    Texture *rawNewest_ = nullptr, *rawOldest_ = nullptr;
     size_t residentRawBytes_ = 0;
     GsTextureEpochs textureEpochs_;
     gstex::TexSpace vram_;
@@ -241,6 +247,7 @@ private:
         uint64_t setupNs = 0, bindingNs = 0, rasterNs = 0, verticesNs = 0, submitNs = 0;
         unsigned translations = 0, translationHits = 0, colorMaskUpdates = 0, depthMaskUpdates = 0;
         unsigned textureUploads = 0, sourceUploads = 0, textureEvictions = 0, textureSnapshots = 0;
+        unsigned rawSnapshotEvictions = 0;
         unsigned textureMisses = 0, changedTexels = 0, changedTexa = 0, changedPalette = 0;
         unsigned unchangedTexels = 0;
     } drawCounts_;

@@ -6,6 +6,7 @@
 #include <EGL/eglext.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -104,32 +105,34 @@ struct alignas(16) GifPacket {
     SmokeStrip first, second;
 };
 
-bool present_packet(GlesSpriteExecutor &executor, uint32_t framePage,
-                    const GifPacket &packet, Image &pixels, const char *name)
+void write_reg(pglr::CmdList &list, unsigned reg, uint64_t value)
 {
-    const uint32_t frameBlock = framePage * gstex::GS_PAGE_BLOCKS;
-    pglr::CmdList list;
-    append(list, pglr::CMD_TARGET, pglr::CmdTarget{frameBlock, 1, kPsm, kWidth, kHeight, 0, 0});
-    append(list, pglr::CMD_UPLOAD, pglr::CmdUpload{kTextureBlock, 1, kPsm, 0, 0, 4, 2, kTexture.data()});
-    const auto ad = [&](unsigned reg, uint64_t value) {
-        append(list, pglr::CMD_AD, pglr::CmdAd{reg, 0, value});
-    };
-    ad(0x4c, framePage | (1ull << 16));                            // FRAME: FBW=1, PSMCT32
-    ad(0x40, (uint64_t(kWidth - 1) << 16) | (uint64_t(kHeight - 1) << 48)); // SCISSOR
-    ad(0x06, kTextureBlock | (1ull << 14) | (2ull << 26) | (1ull << 30) | (1ull << 34)); // TEX0: 4x2 RGBA, MODULATE
-    ad(0x14, 0);                                                   // TEX1: point, no mipmaps
-    ad(0x08, 5);                                                   // CLAMP: clamp S and T
-    ad(0x46, 1);                                                   // COLCLAMP: on
-    ad(0x1a, 1);                                                   // PRMODECONT: attributes from PRIM
-    append(list, pglr::CMD_GIF, pglr::CmdGif{&packet, sizeof(packet) / 16, 0});
+    append(list, pglr::CMD_AD, pglr::CmdAd{reg, 0, value});
+}
 
+void setup_target(pglr::CmdList &list, uint32_t framePage)
+{
+    append(list, pglr::CMD_TARGET,
+           pglr::CmdTarget{framePage * gstex::GS_PAGE_BLOCKS, 1, kPsm, kWidth, kHeight, 0, 0});
+    write_reg(list, 0x4c, framePage | (1ull << 16)); // FRAME: FBW=1, PSMCT32
+    write_reg(list, 0x40, (uint64_t(kWidth - 1) << 16) | (uint64_t(kHeight - 1) << 48)); // SCISSOR
+    write_reg(list, 0x14, 0); // TEX1: point, no mipmaps
+    write_reg(list, 0x08, 5); // CLAMP: clamp S and T
+    write_reg(list, 0x46, 1); // COLCLAMP: on
+    write_reg(list, 0x1a, 1); // PRMODECONT: attributes from PRIM
+}
+
+bool submit_read(GlesSpriteExecutor &executor, const pglr::CmdList &list, uint32_t framePage,
+                 Image &pixels, const char *name)
+{
     // The executor uses a 640x448 reference picture; this keeps the fixture at 1:1 GS pixels.
     if (!executor.submit(list, nullptr, 640, 448, 100)) {
         std::fprintf(stderr, "%s: GLES submit rejected (see GT3 logcat)\n", name);
         return false;
     }
     GlesRenderTarget::Rect source;
-    if (!executor.blit_display(frameBlock, kPsm, 0, 0, kWidth, kHeight, {0, 0, kWidth, kHeight}, source)) {
+    if (!executor.blit_display(framePage * gstex::GS_PAGE_BLOCKS, kPsm, 0, 0, kWidth, kHeight,
+                               {0, 0, kWidth, kHeight}, source)) {
         std::fprintf(stderr, "%s: display blit failed (see GT3 logcat)\n", name);
         return false;
     }
@@ -155,11 +158,16 @@ bool expect_pixel(const Image &image, const char *name, int x, int y, Pixel expe
 
 bool test_smoke(GlesSpriteExecutor &executor, uint32_t framePage, const char *name, bool varyingQ)
 {
+    pglr::CmdList list;
+    setup_target(list, framePage);
+    append(list, pglr::CMD_UPLOAD, pglr::CmdUpload{kTextureBlock, 1, kPsm, 0, 0, 4, 2, kTexture.data()});
+    write_reg(list, 0x06, gstex::Tex0{kTextureBlock, 1, kPsm, 2, 1, 1}.encode()); // 4x2 RGBA, MODULATE
     constexpr uint64_t prim = 4 | pgl::prim::PRIM_TME; // triangle strip, ST rather than UV
     const GifPacket packet{{(1ull << 60) | 0x8001, 0x0e, prim, 0x00}, // PACKED A+D: PRIM
                            smoke_quad(4, 3, 24, 17, 1), smoke_quad(38, 11, 58, 27, varyingQ ? 4 : 1)};
     Image image;
-    if (!present_packet(executor, framePage, packet, image, name))
+    append(list, pglr::CMD_GIF, pglr::CmdGif{&packet, sizeof(packet) / 16, 0});
+    if (!submit_read(executor, list, framePage, image, name))
         return false;
 
     // Interior samples from both triangles of both strips, away from edges and texel boundaries.
@@ -180,6 +188,126 @@ bool test_smoke(GlesSpriteExecutor &executor, uint32_t framePage, const char *na
         std::printf("PASS: %s\n", name);
     return ok;
 }
+
+void write_texel(pglr::CmdList &list, const gstex::Tex0 &texture, const Pixel &color)
+{
+    append(list, pglr::CMD_UPLOAD, pglr::CmdUpload{texture.tbp0, texture.tbw, kPsm, 0, 0, 1, 1, color.data()});
+}
+
+void draw_texel(pglr::CmdList &list, const gstex::Tex0 &texture, int x, int y, int texelX = 0)
+{
+    using namespace pgl::prim;
+    struct Sprite {
+        pglr::CmdPrim command;
+        GsVertex vertices[2];
+    };
+    static_assert(offsetof(Sprite, vertices) == sizeof(pglr::CmdPrim));
+    write_reg(list, 0x06, texture.encode());
+    const auto vertex = [texelX](int px, int py, bool kick) {
+        // Keep pixel centers off raster edges after the renderer's GS pixel-center bias.
+        return GsVertex{uint16_t(px * 16 - 8), uint16_t(py * 16 - 8), 0, 255, 0x80808080u,
+                        uint16_t(texelX * 16 + 8), 8, kick};
+    };
+    append(list, pglr::CMD_PRIM, Sprite{{PRIM_SPRITE | PRIM_TME | PRIM_FST, 0, 2},
+                                      {vertex(x, y, false), vertex(x + 1, y + 1, true)}});
+}
+
+// Leave a border so none of the one-pixel sprites depend on viewport clipping.
+constexpr int cell_x(int i) { return 1 + i % (kWidth - 2); }
+constexpr int cell_y(int i) { return 1 + i / (kWidth - 2); }
+
+template<size_t N>
+std::array<Pixel, N> texture_colors()
+{
+    std::array<Pixel, N> colors;
+    for (size_t i = 0; i < N; ++i)
+        colors[i] = {uint8_t(i), uint8_t(32 + i / 256), uint8_t(173 - i), 128};
+    return colors;
+}
+
+bool test_working_set(GlesSpriteExecutor &executor)
+{
+    constexpr int count = 1056, restored = 17, changed = 1037;
+    static_assert(cell_y(count - 1) < kHeight - 1);
+    const auto colors = texture_colors<count>();
+    constexpr Pixel rewrite{248, 217, 67, 128};
+    const auto texture = [](int i) { return gstex::Tex0{256u + unsigned(i), 1, kPsm, 0, 0, 1}; };
+    for (int pass = 0; pass < 2; ++pass) {
+        const auto framePage = uint32_t(3 + pass);
+        const char *name = pass ? "resident TEX0 working set, reverse pass after rewrites"
+                                : "resident TEX0 working set, initial pass";
+        pglr::CmdList list;
+        setup_target(list, framePage);
+        if (pass == 0) {
+            for (int i = 0; i < count; ++i)
+                write_texel(list, texture(i), colors[i]);
+        } else {
+            write_texel(list, texture(restored), rewrite);
+            write_texel(list, texture(restored), colors[restored]);
+            write_texel(list, texture(changed), rewrite);
+        }
+        for (int cell = 0; cell < count; ++cell) {
+            const int i = pass ? count - 1 - cell : cell;
+            draw_texel(list, texture(i), cell_x(cell), cell_y(cell));
+        }
+
+        Image image;
+        if (!submit_read(executor, list, framePage, image, name))
+            return false;
+        for (int cell = 0; cell < count; ++cell) {
+            const int i = pass ? count - 1 - cell : cell;
+            if (!expect_pixel(image, name, cell_x(cell), cell_y(cell), pass && i == changed ? rewrite : colors[i]))
+                return false;
+        }
+    }
+    std::printf("PASS: 1056 resident TEX0 textures, two passes with restore and change\n");
+    return true;
+}
+
+bool test_snapshot_aliases(GlesSpriteExecutor &executor)
+{
+    // 65 views of 256 KiB apiece exceed the 16 MiB raw snapshot budget.
+    // The views overlap in VRAM and only their first texels need uploads.
+    constexpr int count = 65;
+    const auto colors = texture_colors<count>();
+    const auto view = [](int i) {
+        return gstex::Tex0{4096 + unsigned(i) * gstex::GS_PAGE_BLOCKS, 4, kPsm, 8, 8, 1};
+    };
+    pglr::CmdList list;
+    Image image;
+    constexpr char initial[] = "raw snapshot aliases, pressure pass";
+    setup_target(list, 5);
+    for (int i = 0; i < count; ++i)
+        write_texel(list, view(i), colors[i]);
+    for (int i = 0; i < count; ++i)
+        draw_texel(list, view(i), cell_x(i), cell_y(i));
+    if (!submit_read(executor, list, 5, image, initial))
+        return false;
+    for (int i = 0; i < count; ++i)
+        if (!expect_pixel(image, initial, cell_x(i), cell_y(i), colors[i]))
+            return false;
+
+    list.clear();
+    setup_target(list, 6);
+    constexpr Pixel rewrite{245, 67, 202, 128};
+    write_texel(list, view(0), rewrite);
+    write_texel(list, view(0), colors[0]);
+    write_texel(list, view(1), rewrite);
+    // At CT32 page width 64, the second page of view 0 is the first page of view 1.
+    draw_texel(list, view(0), 1, 1);
+    draw_texel(list, view(0), 2, 1, 64);
+    draw_texel(list, view(1), 3, 1);
+    draw_texel(list, view(count - 1), 4, 1);
+    constexpr char revisit[] = "raw snapshot aliases, restored and shared texels";
+    if (!submit_read(executor, list, 6, image, revisit) ||
+        !expect_pixel(image, revisit, 1, 1, colors[0]) ||
+        !expect_pixel(image, revisit, 2, 1, rewrite) ||
+        !expect_pixel(image, revisit, 3, 1, rewrite) ||
+        !expect_pixel(image, revisit, 4, 1, colors.back()))
+        return false;
+    std::printf("PASS: raw snapshot aliases, restored and shared texels after budget pressure\n");
+    return true;
+}
 } // namespace
 
 int main()
@@ -192,5 +320,7 @@ int main()
     // One executor per context; distinct GS pages give each case a fresh clear.
     const bool retail = test_smoke(*executor, 0, "RaceSmoke GIF strips (retail Q=1, untouched gap)", false);
     const bool perspective = test_smoke(*executor, 2, "RaceSmoke GIF strips (point-sampled varying Q)", true);
-    return retail && perspective ? 0 : 1;
+    const bool workingSet = test_working_set(*executor);
+    const bool aliases = test_snapshot_aliases(*executor);
+    return retail && perspective && workingSet && aliases ? 0 : 1;
 }

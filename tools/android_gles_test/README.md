@@ -10,6 +10,14 @@ XYZF3/no-kick vertices. Both strips must render and the full gap must remain
 clear. A second case varies Q across the second strip and checks point-sampled
 texels that distinguish perspective-correct sampling from affine sampling.
 
+The texture working-set case reads every cell of 1,056 distinct 1×1 TEX0
+textures, first in forward order, then in reverse after overwriting and
+restoring texture 17 and changing texture 1,037 (zero-based). The snapshot
+case draws 65 overlapping 256×256 views backed by sparse uploads, enough
+to exceed the raw snapshot budget, and then verifies that a restored texel
+and a changed texel shared by two views read correctly. Both cases check
+display pixels, not cache counters, memory usage, or timings.
+
 Build with the Android NDK and Ninja, then select an Android serial you own
 with GLES 3 support (use `adb devices` to identify it):
 

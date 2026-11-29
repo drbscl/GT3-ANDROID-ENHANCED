@@ -42,9 +42,9 @@ constexpr uint32_t kTranslateGeneral = (1u << gs::GEN_COLCLAMP) | (1u << gs::GEN
 constexpr uint64_t kTextureKey = ~((7ull << 34) | (7ull << 61)); // Ignore TFX/TCC and CLD.
 constexpr double kMaxTargetPixels = 16.0 * 1024 * 1024;
 constexpr uint64_t kMaxSpareBytes = 64ull * 1024 * 1024;
-// A single six-car race can cycle through about 400 textures per frame.
-// Budget GPU storage as well as entry metadata to keep big atlases bounded.
-constexpr size_t kMaxResidentTextures = 1024;
+// Keep a metadata backstop for tiny textures, but let the byte budget govern
+// large grids that already churned at 1024 entries with most of it unused.
+constexpr size_t kMaxResidentTextures = 4096;
 constexpr size_t kMaxResidentBytes = 48u * 1024 * 1024;
 constexpr size_t kMaxResidentRawBytes = 16u * 1024 * 1024;
 
@@ -459,6 +459,8 @@ bool GlesSpriteExecutor::submit(const pglr::CmdList &list, const Sublists *subli
         pclog::write("GLES trace: %u texture uploads (%u isolated), %u evictions, %u self-read snapshots; "
                      "%zu textures, %.1f MiB resident", p.textureUploads, p.sourceUploads, p.textureEvictions,
                      p.textureSnapshots, residentTextures_.size(), residentBytes_ / (1024.0 * 1024.0));
+        pclog::write("GLES trace: %.1f MiB raw texture snapshots, %u raw budget evictions",
+                     residentRawBytes_ / (1024.0 * 1024.0), p.rawSnapshotEvictions);
         pclog::write("GLES trace: refresh causes: %u misses, %u texel writes, %u TEXA, %u CLUT; %u unchanged on bind",
                      p.textureMisses, p.changedTexels, p.changedTexa, p.changedPalette, p.unchangedTexels);
         drawCounts_ = {};
@@ -1204,11 +1206,11 @@ GlesSpriteExecutor::Texture &GlesSpriteExecutor::resident_texture(uint64_t key, 
     while (residentTextures_.size() >= kMaxResidentTextures || residentBytes_ + bytes > kMaxResidentBytes) {
         if (countDraws_)
             ++drawCounts_.textureEvictions;
-        const auto &old = residentTextures_.back();
+        auto &old = residentTextures_.back();
         if (stagedTexture_ == &old.second)
             stagedTexture_ = nullptr;
         residentBytes_ -= old.second.bytes;
-        residentRawBytes_ -= old.second.rawBytes;
+        drop_raw_snapshot(old.second);
         residentIndex_.erase(old.first);
         residentTextures_.pop_back();
     }
@@ -1218,6 +1220,44 @@ GlesSpriteExecutor::Texture &GlesSpriteExecutor::resident_texture(uint64_t key, 
     auto &entry = residentTextures_.front().second;
     entry.bytes = bytes;
     return entry;
+}
+
+void GlesSpriteExecutor::unlink_raw_snapshot(Texture &entry)
+{
+    if (entry.rawNewer)
+        entry.rawNewer->rawOlder = entry.rawOlder;
+    else
+        rawNewest_ = entry.rawOlder;
+    if (entry.rawOlder)
+        entry.rawOlder->rawNewer = entry.rawNewer;
+    else
+        rawOldest_ = entry.rawNewer;
+    entry.rawNewer = entry.rawOlder = nullptr;
+}
+
+void GlesSpriteExecutor::touch_raw_snapshot(Texture &entry)
+{
+    if (rawNewest_ == &entry)
+        return;
+    // A linked entry other than the head always has a newer neighbor.
+    if (entry.rawNewer)
+        unlink_raw_snapshot(entry);
+    entry.rawOlder = rawNewest_;
+    if (rawNewest_)
+        rawNewest_->rawNewer = &entry;
+    else
+        rawOldest_ = &entry;
+    rawNewest_ = &entry;
+}
+
+void GlesSpriteExecutor::drop_raw_snapshot(Texture &entry)
+{
+    if (!entry.rawTexels)
+        return;
+    unlink_raw_snapshot(entry);
+    residentRawBytes_ -= entry.rawBytes;
+    entry.rawBytes = 0;
+    entry.rawTexels.reset();
 }
 
 void GlesSpriteExecutor::texture(GlesSprites::Texture &binding, const gstex::Tex0 &format,
@@ -1286,7 +1326,12 @@ void GlesSpriteExecutor::texture(GlesSprites::Texture &binding, const gstex::Tex
         tex.alpha = texa;
         if (!tex.rawTexels) {
             const size_t bytes = GsTextureEpochs::bytes(tex.coverage);
-            if (bytes <= kMaxResidentRawBytes - residentRawBytes_) {
+            if (bytes <= kMaxResidentRawBytes) {
+                while (bytes > kMaxResidentRawBytes - residentRawBytes_) {
+                    drop_raw_snapshot(*rawOldest_);
+                    if (countDraws_)
+                        ++drawCounts_.rawSnapshotEvictions;
+                }
                 tex.rawTexels.reset(new uint8_t[bytes]);
                 tex.rawBytes = bytes;
                 residentRawBytes_ += bytes;
@@ -1296,6 +1341,8 @@ void GlesSpriteExecutor::texture(GlesSprites::Texture &binding, const gstex::Tex
             GsTextureEpochs::save(vram_, tex.coverage, tex.rawTexels.get());
         }
     }
+    if (tex.rawTexels)
+        touch_raw_snapshot(tex);
     tex.content = epoch;
     tex.checkedUpload = generation;
     binding.id = tex.res.id();
