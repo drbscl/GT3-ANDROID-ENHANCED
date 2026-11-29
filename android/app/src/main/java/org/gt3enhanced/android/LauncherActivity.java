@@ -5,7 +5,6 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.AssetManager;
 import android.graphics.Color;
@@ -42,8 +41,6 @@ public final class LauncherActivity extends Activity {
     private static final String PICKER_REPLACING = "picker_replacing";
     private static final String PENDING_REPLACEMENT = "pending_replacement";
     private static final String SETTINGS_OPEN = "settings_open";
-    private static final String GAME_LANGUAGE = "game_language";
-    private static final String SKIP_INTRO = "skip_intro";
     private static final int AUTO_LANGUAGE = -1;
     // Indices are the shared language.h country ids.
     private static final int[] LANGUAGE_LABELS = {
@@ -60,10 +57,12 @@ public final class LauncherActivity extends Activity {
 
     private static native int[] indexDisc(int fd) throws IOException;
     private static native void loadSettings(String filesDir, AssetManager assets, String localeTag);
+    private static native void reloadSettings();
+    private static native int gameLanguage();
+    private static native boolean skipIntroEnabled();
     private static native void setGameLanguage(int language);
     private static native void setSkipIntro(boolean skip);
 
-    private SharedPreferences preferences;
     private DiscLibrary discLibrary;
     private Button libraryButton;
     private Button choose;
@@ -83,6 +82,7 @@ public final class LauncherActivity extends Activity {
     private boolean pendingPicked;
     private Uri pendingReplacement;
     private Uri pickerReplacing;
+    private boolean refreshAfterGame;
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -94,10 +94,7 @@ public final class LauncherActivity extends Activity {
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
-        preferences = getSharedPreferences("launcher", MODE_PRIVATE);
         discLibrary = new DiscLibrary(this);
-        setGameLanguage(preferences.getInt(GAME_LANGUAGE, AUTO_LANGUAGE));
-        setSkipIntro(preferences.getBoolean(SKIP_INTRO, false));
         setContentView(createLauncher());
         pickerReplacing = savedUri(state, PICKER_REPLACING);
         Uri saved = savedUri(state, PENDING_DISC);
@@ -135,6 +132,12 @@ public final class LauncherActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (refreshAfterGame) {
+            refreshAfterGame = false;
+            reloadSettings();
+            skipIntro.setChecked(skipIntroEnabled());
+            if (verifiedDisc != null) updateLanguageButton(effectiveLanguage());
+        }
         long seconds = 0;
         try {
             seconds = Math.max(0, Long.parseLong(LauncherProfile.read("Stats", "PlayTime", "0")));
@@ -233,11 +236,8 @@ public final class LauncherActivity extends Activity {
         skipIntro.setTextColor(Color.WHITE);
         skipIntro.setMinHeight(dp(48));
         skipIntro.setFocusable(true);
-        skipIntro.setChecked(preferences.getBoolean(SKIP_INTRO, false));
-        skipIntro.setOnCheckedChangeListener((view, checked) -> {
-            preferences.edit().putBoolean(SKIP_INTRO, checked).apply();
-            setSkipIntro(checked);
-        });
+        skipIntro.setChecked(skipIntroEnabled());
+        skipIntro.setOnCheckedChangeListener((view, checked) -> setSkipIntro(checked));
         card.addView(skipIntro, new LinearLayout.LayoutParams(-1, -2));
         settingsButton = launcherButton(R.string.launcher_settings);
         settingsButton.setOnClickListener(v -> showSettings());
@@ -248,6 +248,7 @@ public final class LauncherActivity extends Activity {
             play.setEnabled(false);
             play.setOnClickListener(v -> {
                 if (verifiedDisc != null) {
+                    refreshAfterGame = true;
                     startActivity(new Intent(this, GameActivity.class).setData(verifiedDisc)
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
                 }
@@ -298,6 +299,11 @@ public final class LauncherActivity extends Activity {
         languageButton.setText(getString(R.string.game_language_value, getString(languageLabel(effective))));
     }
 
+    private int effectiveLanguage() {
+        int selected = gameLanguage();
+        return selected >= 0 && (availableLanguages & (1 << selected)) != 0 ? selected : discLanguage;
+    }
+
     private void pickLanguage() {
         ArrayList<Integer> ids = new ArrayList<>();
         ArrayList<CharSequence> labels = new ArrayList<>();
@@ -309,12 +315,11 @@ public final class LauncherActivity extends Activity {
                 labels.add(getText(LANGUAGE_LABELS[i]));
             }
         }
-        int checked = Math.max(0, ids.indexOf(preferences.getInt(GAME_LANGUAGE, AUTO_LANGUAGE)));
+        int checked = Math.max(0, ids.indexOf(gameLanguage()));
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(R.string.game_language)
                 .setSingleChoiceItems(labels.toArray(new CharSequence[0]), checked, (popup, which) -> {
                     int language = ids.get(which);
-                    preferences.edit().putInt(GAME_LANGUAGE, language).apply();
                     setGameLanguage(language);
                     updateLanguageButton(language == AUTO_LANGUAGE ? discLanguage : language);
                     popup.dismiss();

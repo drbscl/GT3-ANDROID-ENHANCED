@@ -5,7 +5,7 @@
     <string name="settings_close">Close</string>
     <string name="settings_back">Back</string>
     <string name="settings_apply">Apply</string>
-    <string name="settings_applies_on_launch">Settings apply the next time you start the game.</string>
+    <string name="settings_applies_on_launch">Changes are saved when applied and take effect the next time you start the game.</string>
     <string name="settings_row">%1$s\n%2$s</string>
     <string name="settings_off">Off</string>
     <string name="settings_on">On</string>

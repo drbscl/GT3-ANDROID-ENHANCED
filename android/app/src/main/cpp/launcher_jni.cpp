@@ -47,6 +47,24 @@ Java_org_gt3enhanced_android_LauncherActivity_indexDisc(JNIEnv *env, jclass, jin
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_org_gt3enhanced_android_LauncherActivity_reloadSettings(JNIEnv *, jclass)
+{
+    settings::load();
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_gt3enhanced_android_LauncherActivity_gameLanguage(JNIEnv *, jclass)
+{
+    return settings::language();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_gt3enhanced_android_LauncherActivity_skipIntroEnabled(JNIEnv *, jclass)
+{
+    return settings::skip_intro();
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_org_gt3enhanced_android_LauncherActivity_setGameLanguage(JNIEnv *, jclass, jint language)
 {
     settings::set_language(language);
