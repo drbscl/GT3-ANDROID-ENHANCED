@@ -22,6 +22,11 @@ The integer blend case checks unblended source and destination baselines,
 source-only blending with truncation and saturation, a destination-alpha
 equation, stored source alpha, and PABE's low-alpha bypass.
 
+The destination-alpha case checks both DATE polarities against RGBA8 pixels
+with alpha `0x7f` and `0x80`. A second draw applies a partial FBMSK to one row
+and checks the exact RGBA bit merge against the prior DATE results, leaving
+the other row as a DATE-only control.
+
 The resident model case draws two independently colored meshes in one scene,
 including a batch that starts after earlier vertices and indices and morphs
 both position and color. It then retires one mesh and draws the surviving and

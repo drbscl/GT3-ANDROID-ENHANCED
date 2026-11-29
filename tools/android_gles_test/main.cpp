@@ -199,7 +199,8 @@ void write_texel(pglr::CmdList &list, const gstex::Tex0 &texture, const Pixel &c
     append(list, pglr::CMD_UPLOAD, pglr::CmdUpload{texture.tbp0, texture.tbw, kPsm, 0, 0, 1, 1, color.data()});
 }
 
-void draw_texel(pglr::CmdList &list, const gstex::Tex0 &texture, int x, int y, int texelX = 0, bool abe = false)
+void draw_texel_patch(pglr::CmdList &list, const gstex::Tex0 &texture, int x, int y,
+                      int width, int height, int texelX = 0, bool abe = false)
 {
     using namespace pgl::prim;
     struct Sprite {
@@ -214,7 +215,13 @@ void draw_texel(pglr::CmdList &list, const gstex::Tex0 &texture, int x, int y, i
                         uint16_t(texelX * 16 + 8), 8, kick};
     };
     const uint32_t prim = PRIM_SPRITE | PRIM_TME | PRIM_FST | (abe ? PRIM_ABE : 0);
-    append(list, pglr::CMD_PRIM, Sprite{{prim, 0, 2}, {vertex(x, y, false), vertex(x + 1, y + 1, true)}});
+    append(list, pglr::CMD_PRIM,
+           Sprite{{prim, 0, 2}, {vertex(x, y, false), vertex(x + width, y + height, true)}});
+}
+
+void draw_texel(pglr::CmdList &list, const gstex::Tex0 &texture, int x, int y, int texelX = 0, bool abe = false)
+{
+    draw_texel_patch(list, texture, x, y, 1, 1, texelX, abe);
 }
 
 bool test_integer_blend(GlesSpriteExecutor &executor)
@@ -270,6 +277,63 @@ bool test_integer_blend(GlesSpriteExecutor &executor)
     if (ok)
         std::printf("PASS: %s (source-only, destination-dependent, PABE)\n", name);
     return ok;
+}
+
+bool test_destination_alpha_mask(GlesSpriteExecutor &executor)
+{
+    constexpr uint32_t framePage = 100;
+    constexpr gstex::Tex0 lowTex{2051, 1, kPsm, 0, 0, 1}, highTex{2052, 1, kPsm, 0, 0, 1};
+    constexpr gstex::Tex0 patchTex{2053, 1, kPsm, 0, 0, 1}, maskTex{2054, 1, kPsm, 0, 0, 1};
+    constexpr Pixel low{0x17, 0x2a, 0x69, 0x7f}, high{0xd4, 0xc1, 0x36, 0x80};
+    constexpr Pixel patch{0xa9, 0x57, 0xde, 0x35}, maskedSource{0x42, 0xeb, 0x81, 0xe3};
+    constexpr uint64_t date = 1ull << 14, datm = 1ull << 15;
+    constexpr uint32_t fbmsk = 0xdaa500f0; // Preserve selected R, B and A bits; write all of G.
+    constexpr int left = 11, top = 7;
+    pglr::CmdList list;
+    setup_target(list, framePage);
+    write_reg(list, 0x47, 0); // TEST_1: all tests off
+    write_texel(list, lowTex, low);
+    write_texel(list, highTex, high);
+    write_texel(list, patchTex, patch);
+    write_texel(list, maskTex, maskedSource);
+    for (int x = 0; x < 4; x += 2) {
+        draw_texel_patch(list, lowTex, left + x, top, 1, 2);
+        draw_texel_patch(list, highTex, left + x + 1, top, 1, 2);
+    }
+    write_reg(list, 0x47, date); // DATE passes when destination alpha bit 7 equals DATM.
+    draw_texel_patch(list, patchTex, left, top, 2, 2);
+    write_reg(list, 0x47, date | datm);
+    draw_texel_patch(list, patchTex, left + 2, top, 2, 2);
+
+    write_reg(list, 0x47, 0);
+    write_reg(list, 0x4c, framePage | (1ull << 16) | (uint64_t(fbmsk) << 32));
+    // Keep the first row as a DATE-only control. The second row mixes bits from both
+    // the newly written patch and the rejected pixels, without a submit/blit boundary.
+    draw_texel_patch(list, maskTex, left, top + 1, 4, 1);
+
+    Image image;
+    constexpr char name[] = "GS destination alpha test and partial FBMSK";
+    if (!submit_read(executor, list, framePage, image, name))
+        return false;
+    constexpr Pixel afterDate[]{patch, high, low, patch};
+    for (int y = 0; y < kHeight; ++y) {
+        for (int x = 0; x < kWidth; ++x) {
+            Pixel expected{};
+            if (x >= left && x < left + 4 && (y == top || y == top + 1)) {
+                expected = afterDate[x - left];
+                if (y == top + 1) {
+                    for (size_t c = 0; c < expected.size(); ++c) {
+                        const auto mask = uint8_t(fbmsk >> (8 * c));
+                        expected[c] = (expected[c] & mask) | (maskedSource[c] & ~mask);
+                    }
+                }
+            }
+            if (!expect_pixel(image, name, x, y, expected))
+                return false;
+        }
+    }
+    std::printf("PASS: %s\n", name);
+    return true;
 }
 
 // Leave a border so none of the one-pixel sprites depend on viewport clipping.
@@ -551,6 +615,7 @@ int main()
     const bool aliases = test_snapshot_aliases(*executor);
     const bool palette = test_indexed_palette_reload(*executor);
     const bool blend = test_integer_blend(*executor);
+    const bool destination = test_destination_alpha_mask(*executor);
     const bool geometry = test_resident_geometry();
-    return retail && perspective && workingSet && aliases && palette && blend && geometry ? 0 : 1;
+    return retail && perspective && workingSet && aliases && palette && blend && destination && geometry ? 0 : 1;
 }

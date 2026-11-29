@@ -450,6 +450,11 @@ bool GlesSpriteExecutor::submit(const pglr::CmdList &list, const Sublists *subli
                      "%u draws (%u on two-pass batches, %u framebuffer fetch), %u destination copies",
                      p.frames, p.batches, p.modelVertices, p.residentVertices, p.indexedUploads,
                      p.calls, p.twoPassCalls, p.fetchCalls, p.captures);
+        pclog::write("GLES trace: %u framebuffer-read draws (overlapping reasons): "
+                     "GS DATE %u, partial per-bit mask %u, shader blend %u (C=As %u, C=Ad %u, C=FIX %u), "
+                     "shader blend without DATE or mask %u; C=As with GS alpha compare guaranteeing As=128 before FBA %u",
+                     p.framebufferReadCalls, p.dateCalls, p.partialMaskCalls, p.shaderBlendCalls,
+                     p.blendAsCalls, p.blendAdCalls, p.blendFixCalls, p.blendWithoutDateOrMaskCalls, p.blendAs128Calls);
         const double perFrame = 1e-6 / p.frames;
         pclog::write("GLES trace: CPU wall ms/frame: texture %.2f, raster %.2f, vertices %.2f, draw %.2f",
                      p.bindingNs * perFrame, p.rasterNs * perFrame, p.verticesNs * perFrame, p.submitNs * perFrame);
@@ -1974,6 +1979,44 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
                                   state.scanmask, float(frame.target.height()) / frame.height,
                                   float(frame.target.height())};
     };
+    const auto countDrawCalls = [&](const GlesSprites::Blend *b, const gs::Pass *passes, unsigned calls) {
+        auto &p = drawCounts_;
+        p.calls += calls;
+        if (state.passCount == 2)
+            p.twoPassCalls += calls;
+        if (!b)
+            return;
+        if (!capture)
+            p.fetchCalls += calls;
+        p.framebufferReadCalls += calls;
+        const bool date = b->date >= 0;
+        const bool partialMask = b->fbmask != 0;
+        p.dateCalls += date ? calls : 0;
+        p.partialMaskCalls += partialMask ? calls : 0;
+        if (!b->enabled)
+            return;
+        p.shaderBlendCalls += calls;
+        if (!date && !partialMask)
+            p.blendWithoutDateOrMaskCalls += calls;
+        if (b->equation.c == 0) {
+            p.blendAsCalls += calls;
+            if (state.aref == 128) {
+                // EQUAL on the passing gate or NOTEQUAL on the failing gate
+                // admits only As=128. The shader tests this before blend and FBA.
+                const auto exactGate = state.alphaFunc == gs::Compare::Equal ? gs::AlphaGate::Pass
+                    : state.alphaFunc == gs::Compare::NotEqual ? gs::AlphaGate::Fail : gs::AlphaGate::None;
+                if (exactGate != gs::AlphaGate::None) {
+                    p.blendAs128Calls += passes[0].gate == exactGate;
+                    if (calls == 2)
+                        p.blendAs128Calls += passes[1].gate == exactGate;
+                }
+            }
+        } else if (b->equation.c == 1) {
+            p.blendAdCalls += calls;
+        } else {
+            p.blendFixCalls += calls; // The shader uses FIX for C selectors other than 0 and 1.
+        }
+    };
     if (countDraws_) {
         ++drawCounts_.batches;
         if (model)
@@ -2106,13 +2149,8 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
         const GLenum mode = strip ? GL_TRIANGLE_STRIP : thinLine ? GL_LINES : GL_TRIANGLES;
         const int primitiveSize = thinLine ? 2 : line ? 6 : 3;
         const auto render = [&](int first, int n, const GlesSprites::Blend *b) {
-            if (countDraws_) {
-                drawCounts_.calls += state.passCount;
-                if (state.passCount == 2)
-                    drawCounts_.twoPassCalls += state.passCount;
-                if (b && !capture)
-                    drawCounts_.fetchCalls += state.passCount;
-            }
+            if (countDraws_)
+                countDrawCalls(b, state.pass, state.passCount);
             const int offset = residentDraw ? model->batch.firstIndex + first : first;
             for (unsigned p = 0; p < state.passCount; ++p)
                 sprites_.draw_triangles(mode, offset, n, state.prim.iip, sampling, passState(state.pass[p]), b,
@@ -2174,11 +2212,8 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
     timed(drawCounts_.verticesNs);
     const auto drawPass = [&](const gs::Pass &pass, const prim::GsVertex *pairs, GLsizei count,
                               const GlesSprites::Blend *blend = nullptr) {
-        if (countDraws_) {
-            ++drawCounts_.calls;
-            drawCounts_.twoPassCalls += state.passCount == 2;
-            drawCounts_.fetchCalls += blend && !capture;
-        }
+        if (countDraws_)
+            countDrawCalls(blend, &pass, 1);
         const auto alpha = passState(pass);
         sprites_.draw(pairs, count, view, sampling, &alpha, blend);
     };

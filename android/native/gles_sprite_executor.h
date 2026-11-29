@@ -250,6 +250,9 @@ private:
         unsigned frames = 0, batches = 0, modelVertices = 0, residentVertices = 0, indexedUploads = 0;
         unsigned offscreen = 0;
         unsigned calls = 0, twoPassCalls = 0, fetchCalls = 0, captures = 0;
+        unsigned framebufferReadCalls = 0, dateCalls = 0, partialMaskCalls = 0, shaderBlendCalls = 0;
+        unsigned blendAsCalls = 0, blendAdCalls = 0, blendFixCalls = 0, blendWithoutDateOrMaskCalls = 0;
+        unsigned blendAs128Calls = 0;
         uint64_t setupNs = 0, bindingNs = 0, rasterNs = 0, verticesNs = 0, submitNs = 0;
         unsigned translations = 0, translationHits = 0, colorMaskUpdates = 0, depthMaskUpdates = 0;
         unsigned textureUploads = 0, sourceUploads = 0, textureEvictions = 0, textureSnapshots = 0;
