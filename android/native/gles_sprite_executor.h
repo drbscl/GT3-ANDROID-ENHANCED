@@ -153,6 +153,7 @@ private:
     bool transfer_image(const uint8_t *bytes, size_t length);
     bool write_ad(uint32_t address, uint64_t value);
     void set_register(unsigned context, unsigned reg, uint64_t value);
+    void set_general_register(unsigned reg, uint64_t value);
     void flush(const pglr::CmdRegs &regs);
     bool texture_source(const TexSource &source);
     void texture(GlesSprites::Texture &binding, const gstex::Tex0 &format, uint64_t texa, uint64_t texclut);
@@ -162,6 +163,16 @@ private:
     bool uses_source(uint64_t tex0) const;
 
     pgl::gs::Regs contexts_[2]{};
+    struct Translated {
+        pgl::gs::DrawState state;
+        uint32_t prim = 0;
+        bool valid = false;
+    } translated_[2]{};
+    // Only valid inside submit(). Clears update the changed mask; effect
+    // commands that set their own GL state invalidate both.
+    struct WriteMasks {
+        int color = -1, depth = -1;
+    } writeMasks_;
     pgl::prim::GsVertex gifVertex_{};
     pgl::prim::GsVertex gifFirst_{};
     std::vector<pgl::prim::GsVertex> gifSprites_;
@@ -223,8 +234,10 @@ private:
     bool countDraws_ = false;
     struct DrawCounts {
         unsigned frames = 0, batches = 0, modelVertices = 0, residentVertices = 0, indexedUploads = 0;
+        unsigned offscreen = 0;
         unsigned calls = 0, twoPassCalls = 0, fetchCalls = 0, captures = 0;
-        uint64_t bindingNs = 0, rasterNs = 0, verticesNs = 0, submitNs = 0;
+        uint64_t setupNs = 0, bindingNs = 0, rasterNs = 0, verticesNs = 0, submitNs = 0;
+        unsigned translations = 0, translationHits = 0, colorMaskUpdates = 0, depthMaskUpdates = 0;
         unsigned textureUploads = 0, sourceUploads = 0, textureEvictions = 0, textureSnapshots = 0;
         unsigned textureMisses = 0, changedTexels = 0, changedTexa = 0, changedPalette = 0;
         unsigned unchangedTexels = 0;

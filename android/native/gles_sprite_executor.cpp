@@ -32,6 +32,13 @@ constexpr GLenum kFixedFactor[] = {GL_ZERO, GL_ONE, GL_CONSTANT_ALPHA, GL_ONE_MI
                                    GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA, GL_DST_COLOR};
 constexpr GLenum kBlendOp[] = {GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT};
 static_assert(sizeof(kCompare) / sizeof(*kCompare) == static_cast<unsigned>(gs::Compare::NotEqual) + 1);
+// Register inputs to gs::translate; texture writes do not change this state.
+constexpr uint32_t kTranslateContext = (1u << gs::REG_FRAME) | (1u << gs::REG_XYOFFSET) |
+    (1u << gs::REG_FBA) | (1u << gs::REG_ZBUF) | (1u << gs::REG_SCISSOR) |
+    (1u << gs::REG_ALPHA) | (1u << gs::REG_TEST);
+constexpr uint32_t kTranslateGeneral = (1u << gs::GEN_COLCLAMP) | (1u << gs::GEN_DTHE) |
+    (1u << gs::GEN_FOGCOL) | (1u << gs::GEN_PABE) | (1u << gs::GEN_PRMODECONT) |
+    (1u << gs::GEN_SCANMSK);
 constexpr uint64_t kTextureKey = ~((7ull << 34) | (7ull << 61)); // Ignore TFX/TCC and CLD.
 constexpr double kMaxTargetPixels = 16.0 * 1024 * 1024;
 constexpr uint64_t kMaxSpareBytes = 64ull * 1024 * 1024;
@@ -105,7 +112,7 @@ bool decode_part(const VifModel &model, int i, const gt3vif::DecodeOptions &opti
                          mesh.warnings.empty() ? "cannot decode packet" : mesh.warnings.front().c_str());
         return false;
     }
-    for (const auto &batch : mesh.batches) {
+    for (auto &batch : mesh.batches) {
         auto *indices = mesh.indices.data();
         for (uint32_t k = batch.firstIndex; k < batch.firstIndex + batch.indexCount; k += 3) {
             // The decoder puts the GS kicking vertex first. GLES uses the
@@ -115,8 +122,71 @@ bool decode_part(const VifModel &model, int i, const gt3vif::DecodeOptions &opti
             indices[k + 1] = indices[k + 2] - batch.firstVertex;
             indices[k + 2] = kick - batch.firstVertex;
         }
+        if (!batch.indexCount || options.preXyz)
+            continue;
+        const auto *vertices = mesh.vertices.data() + batch.firstVertex;
+        const bool morph = (mesh.attribs & gt3vif::ATTR_MORPH) != 0;
+        batch.hasBounds = true;
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            float low = vertices[0].pos[axis], high = low;
+            for (uint32_t j = 0; j < batch.vertexCount; ++j) {
+                const float a = vertices[j].pos[axis], b = morph ? vertices[j].pos2[axis] : a;
+                if (!std::isfinite(a) || !std::isfinite(b)) {
+                    batch.hasBounds = false;
+                    break;
+                }
+                low = std::min(low, std::min(a, b));
+                high = std::max(high, std::max(a, b));
+            }
+            batch.bmin[axis] = low;
+            batch.bmax[axis] = high;
+        }
     }
     return true;
+}
+
+struct ModelProjection {
+    float sx, sy, cx, cy;
+};
+
+ModelProjection model_projection(const PglrVu1 &vu, const GlesSprites::View &view)
+{
+    return {
+        2.0f * vu.viewScale[0] / view.gsWidth,
+        -2.0f * vu.viewScale[1] / view.gsHeight,
+        2.0f * (vu.viewCenter[0] - view.offsetX * (1.0f / 16) +
+                0.5f * view.gsWidth / view.pixelWidth) / view.gsWidth - 1.0f,
+        1.0f - 2.0f * (vu.viewCenter[1] - view.offsetY * (1.0f / 16) +
+                       0.4375f * view.gsHeight / view.pixelHeight) / view.gsHeight,
+    };
+}
+
+bool outside_view(const gt3vif::Batch &batch, const PglrVu1 &vu, ModelProjection projection)
+{
+    // Test homogeneous X/Y clip planes. Unlike a projected rectangle, this
+    // also works for boxes spanning the eye, without dividing by W.
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        const float scale = axis == 0 ? projection.sx : projection.sy;
+        const float center = axis == 0 ? projection.cx : projection.cy;
+        for (float side : {-1.0f, 1.0f}) {
+            float distance = 0, magnitude = 0;
+            for (unsigned j = 0; j < 4; ++j) {
+                const float a = side * scale * vu.m[j * 4 + axis];
+                const float b = (side * center - 1.0f) * vu.m[j * 4 + 3];
+                const float coeff = a + b;
+                const float lo = j < 3 ? batch.bmin[j] : 1.0f;
+                const float hi = j < 3 ? batch.bmax[j] : 1.0f;
+                distance += coeff * (coeff < 0 ? hi : lo);
+                // Keep a margin for different GPU rounding/contraction,
+                // including cancellation in the original W and center terms.
+                magnitude += (std::abs(a) + (std::abs(center) + 1.0f) * std::abs(vu.m[j * 4 + 3])) *
+                             std::max(std::abs(lo), std::abs(hi));
+            }
+            if (distance > (1.0f + magnitude) * 1e-5f)
+                return true;
+        }
+    }
+    return false;
 }
 
 enum class Light { Unlit, Diffuse, Spec2, Spec4, Local, EnvSphere, EnvPanorama, Constant, Flare };
@@ -367,6 +437,7 @@ bool GlesSpriteExecutor::submit(const pglr::CmdList &list, const Sublists *subli
     designX_ = designY_ = 1.0f;
     lineWidth_ = 1.0f;
     halfBlock_.reset();
+    writeMasks_ = {};
     const bool executed = sprites_.init() && execute(list, sublists, 0);
     if (sectionOpen_) {
         ATrace_endSection();
@@ -381,6 +452,10 @@ bool GlesSpriteExecutor::submit(const pglr::CmdList &list, const Sublists *subli
         const double perFrame = 1e-6 / p.frames;
         pclog::write("GLES trace: CPU wall ms/frame: texture %.2f, raster %.2f, vertices %.2f, draw %.2f",
                      p.bindingNs * perFrame, p.rasterNs * perFrame, p.verticesNs * perFrame, p.submitNs * perFrame);
+        pclog::write("GLES trace: draw setup %.2f ms/frame; %u GS state cache hits, %u misses; "
+                     "%u draw color masks, %u draw depth masks set", p.setupNs * perFrame,
+                     p.translationHits, p.translations, p.colorMaskUpdates, p.depthMaskUpdates);
+        pclog::write("GLES trace: %u off-screen model batches skipped", p.offscreen);
         pclog::write("GLES trace: %u texture uploads (%u isolated), %u evictions, %u self-read snapshots; "
                      "%zu textures, %.1f MiB resident", p.textureUploads, p.sourceUploads, p.textureEvictions,
                      p.textureSnapshots, residentTextures_.size(), residentBytes_ / (1024.0 * 1024.0));
@@ -452,12 +527,12 @@ bool GlesSpriteExecutor::command(pglr::CmdType type, const void *payload)
     case pglr::CMD_TRI16: return draw_tri16(*static_cast<const pglr::CmdTri16 *>(payload));
     case pglr::CMD_MODEL: return draw_model(*static_cast<const pglr::CmdModel *>(payload));
     case pglr::CMD_GIF: return gif(*static_cast<const pglr::CmdGif *>(payload));
-    case pglr::CMD_READBACK: return readback(*static_cast<const pglr::CmdReadback *>(payload));
+    case pglr::CMD_READBACK: writeMasks_ = {}; return readback(*static_cast<const pglr::CmdReadback *>(payload));
     case pglr::CMD_HALF_BLEND: return half_blend(*static_cast<const pglr::CmdHalfBlend *>(payload));
-    case pglr::CMD_PFX_COLOR: return color_correct(*static_cast<const pglr::CmdPfxColor *>(payload));
-    case pglr::CMD_PFX_SPLIT: return split_planes(*static_cast<const pglr::CmdPfxSplit *>(payload));
-    case pglr::CMD_FLARE_QUERY: return flare_query(*static_cast<const PglrFlareQuery *>(payload));
-    case pglr::CMD_POST_AA: return post_aa(*static_cast<const pglr::CmdPostAa *>(payload));
+    case pglr::CMD_PFX_COLOR: writeMasks_ = {}; return color_correct(*static_cast<const pglr::CmdPfxColor *>(payload));
+    case pglr::CMD_PFX_SPLIT: writeMasks_ = {}; return split_planes(*static_cast<const pglr::CmdPfxSplit *>(payload));
+    case pglr::CMD_FLARE_QUERY: writeMasks_ = {}; return flare_query(*static_cast<const PglrFlareQuery *>(payload));
+    case pglr::CMD_POST_AA: writeMasks_ = {}; return post_aa(*static_cast<const pglr::CmdPostAa *>(payload));
     case pglr::CMD_GPU_SECTION: return gpu_section(static_cast<const pglr::CmdSection *>(payload)->id);
     case pglr::CMD_LINE_WIDTH:
         lineWidth_ = static_cast<const pglr::CmdLineWidth *>(payload)->px;
@@ -669,6 +744,7 @@ bool GlesSpriteExecutor::prepare(Frame &frame)
     frame.target.bind_depth(0);
     glDisable(GL_SCISSOR_TEST);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    writeMasks_.color = gs::WRITE_RGB | gs::WRITE_A;
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
     frame.needsClear = false;
@@ -690,6 +766,7 @@ GlesSpriteExecutor::Depth *GlesSpriteExecutor::depth(uint32_t block, uint32_t ps
         out.target.bind();
         glDisable(GL_SCISSOR_TEST);
         glDepthMask(GL_TRUE);
+        writeMasks_.depth = GL_TRUE;
         glClearDepthf(0);
         glClear(GL_DEPTH_BUFFER_BIT);
         out.width = width;
@@ -776,6 +853,7 @@ bool GlesSpriteExecutor::half_blend(const pglr::CmdHalfBlend &cmd)
     glDisable(GL_STENCIL_TEST);
     glDisable(GL_CULL_FACE);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+    writeMasks_.color = gs::WRITE_RGB;
     glEnable(GL_BLEND);
     glBlendColor(0, 0, 0, 0.5f);
     glBlendEquation(GL_FUNC_ADD);
@@ -968,6 +1046,8 @@ bool GlesSpriteExecutor::flare_query(const PglrFlareQuery &query)
 void GlesSpriteExecutor::set_register(unsigned context, unsigned index, uint64_t value)
 {
     auto &r = contexts_[context];
+    if ((kTranslateContext & (1u << index)) && r.reg[index] != value)
+        translated_[context].valid = false;
     r.reg[index] = value;
     if (index == gs::REG_TEX2) {
         constexpr uint64_t mask = (0x3Full << 20) | (~0ull << 37);
@@ -992,6 +1072,13 @@ void GlesSpriteExecutor::set_register(unsigned context, unsigned index, uint64_t
     ++paletteGeneration_;
 }
 
+void GlesSpriteExecutor::set_general_register(unsigned index, uint64_t value)
+{
+    if ((kTranslateGeneral & (1u << index)) && contexts_[0].gen[index] != value)
+        translated_[0].valid = translated_[1].valid = false;
+    contexts_[0].gen[index] = contexts_[1].gen[index] = value;
+}
+
 bool GlesSpriteExecutor::write_ad(uint32_t address, uint64_t value)
 {
     address &= 0xFF;
@@ -1004,7 +1091,7 @@ bool GlesSpriteExecutor::write_ad(uint32_t address, uint64_t value)
     }
     for (unsigned i = 0; i < gs::GEN_COUNT; ++i) {
         if (address == gs::kGeneralRegisterAddresses[i]) {
-            contexts_[0].gen[i] = contexts_[1].gen[i] = value;
+            set_general_register(i, value);
             return true;
         }
     }
@@ -1026,7 +1113,7 @@ void GlesSpriteExecutor::flush(const pglr::CmdRegs &regs)
     while (mask) {
         const unsigned i = pglr::command_bit_index(mask);
         if (i < gs::GEN_COUNT)
-            contexts_[0].gen[i] = contexts_[1].gen[i] = regs.gen[i];
+            set_general_register(i, regs.gen[i]);
         mask &= mask - 1;
     }
 }
@@ -1515,8 +1602,27 @@ bool GlesSpriteExecutor::draw_model(const pglr::CmdModel &cmd)
 bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int count,
                              const pglr::CmdStrip *strip, const pglr::CmdTri16 *tri16, const ModelBatch *model)
 {
-    const auto &r = contexts_[(bits & prim::PRIM_CTXT) != 0];
-    const auto state = gs::translate(r, bits);
+    uint64_t phase = countDraws_ ? trace_clock() : 0;
+    const auto timed = [&](uint64_t &total) {
+        if (countDraws_) {
+            const uint64_t now = trace_clock();
+            total += now - phase;
+            phase = now;
+        }
+    };
+    const unsigned context = (bits & prim::PRIM_CTXT) != 0;
+    const auto &r = contexts_[context];
+    auto &translated = translated_[context];
+    if (!translated.valid || translated.prim != bits) {
+        translated.state = gs::translate(r, bits);
+        translated.prim = bits;
+        translated.valid = true;
+        if (countDraws_)
+            ++drawCounts_.translations;
+    } else if (countDraws_) {
+        ++drawCounts_.translationHits;
+    }
+    const auto &state = translated.state;
     const auto reject = [&](Rejection cause, const char *reason, uint32_t value = 0, uint32_t expected = 0) {
         if (report_rejection(cause)) {
             const auto *part = model ? &model->command.part : nullptr;
@@ -1570,9 +1676,11 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
             if (const auto *source = color_source(format))
                 note_environment_source(format.tbp0, *source);
         }
+        timed(drawCounts_.setupNs);
         return true;
     }
     if (gstex::psm_depth(frame.psm)) {
+        timed(drawCounts_.setupNs);
         if (!projected && copy_depth(frame, frameBlock, state, r, vertices, count))
             return true;
         return reject(Rejection::DepthCopy, projected ? "projected draw to a depth frame" : "depth copy rejected",
@@ -1601,14 +1709,26 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
             return reject(Rejection::DepthTarget, "depth allocation failed (block/PSM)", z, state.zpsm);
     }
 
-    uint64_t phase = countDraws_ ? trace_clock() : 0;
-    const auto timed = [&](uint64_t &total) {
-        if (countDraws_) {
-            const uint64_t now = trace_clock();
-            total += now - phase;
-            phase = now;
-        }
-    };
+    const GlesSprites::View view{state.offset.ofx, state.offset.ofy, float(frame.width), float(frame.height),
+                                 frame.target.width(), frame.target.height(), state.zpsm, designX_, designY_};
+    static const bool modelCulling = [] {
+        char value[PROP_VALUE_MAX]{};
+        return __system_property_get("debug.gt3.model_culling", value) == 0 || std::strcmp(value, "0") != 0;
+    }();
+    if (modelCulling && model && !environment && !flare && model->batch.hasBounds &&
+        (model->command.vu.prog == 0x320 || model->command.vu.prog == 0x32a ||
+         model->command.vu.prog == 0x334 || model->command.vu.prog == 0x33e ||
+         model->command.vu.prog == 0x348 || model->command.vu.prog == 0x352) &&
+        (!(model->mesh.attribs & gt3vif::ATTR_MORPH) ||
+         (model->command.part.morphWeight >= 0 && model->command.part.morphWeight <= 1)) &&
+        outside_view(model->batch, model->command.vu, model_projection(model->command.vu, view))) {
+        if (countDraws_)
+            ++drawCounts_.offscreen;
+        timed(drawCounts_.setupNs);
+        return true;
+    }
+
+    timed(drawCounts_.setupNs);
     GlesSprites::Texture input{};
     const GlesSprites::Texture *sampling = nullptr;
     float texW = 1, texH = 1;
@@ -1702,7 +1822,7 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
     const bool capture = readsDestination && !sprites_.framebuffer_fetch();
     if (shaderBlend)
         glDisable(GL_BLEND);
-    const auto equation = gs::decodeAlpha(r.reg[gs::REG_ALPHA]);
+    const auto equation = readsDestination ? gs::decodeAlpha(r.reg[gs::REG_ALPHA]) : gs::Alpha{};
     const auto destination = [&](int x, int y) {
         return GlesSprites::Blend{equation, x, y, reg.psm == gs::PSMCT24, shaderBlend,
                                   state.date ? int(state.datm) : -1, mask, pabe};
@@ -1723,12 +1843,20 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
     } else {
         glDisable(GL_DEPTH_TEST);
     }
-    const GlesSprites::View view{state.offset.ofx, state.offset.ofy, float(frame.width), float(frame.height),
-                                 frame.target.width(), frame.target.height(), state.zpsm, designX_, designY_};
     const auto passState = [&](const gs::Pass &pass) {
-        glDepthMask(pass.depthWrite);
-        glColorMask((pass.writeMask & gs::WRITE_R) != 0, (pass.writeMask & gs::WRITE_G) != 0,
-                    (pass.writeMask & gs::WRITE_B) != 0, (pass.writeMask & gs::WRITE_A) != 0);
+        if (writeMasks_.depth != pass.depthWrite) {
+            glDepthMask(pass.depthWrite);
+            writeMasks_.depth = pass.depthWrite;
+            if (countDraws_)
+                ++drawCounts_.depthMaskUpdates;
+        }
+        if (writeMasks_.color != pass.writeMask) {
+            glColorMask((pass.writeMask & gs::WRITE_R) != 0, (pass.writeMask & gs::WRITE_G) != 0,
+                        (pass.writeMask & gs::WRITE_B) != 0, (pass.writeMask & gs::WRITE_A) != 0);
+            writeMasks_.color = pass.writeMask;
+            if (countDraws_)
+                ++drawCounts_.colorMaskUpdates;
+        }
         return GlesSprites::Alpha{pass.gate, state.alphaFunc, state.aref, state.fba, frame16,
                                   state.scanmask, float(frame.target.height()) / frame.height,
                                   float(frame.target.height())};
@@ -1776,12 +1904,7 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
         }
         if (!residentDraw) {
             projected_.resize(count);
-            const float sx = 2.0f * vu.viewScale[0] / view.gsWidth;
-            const float sy = -2.0f * vu.viewScale[1] / view.gsHeight;
-            const float cx = 2.0f * (vu.viewCenter[0] - view.offsetX * (1.0f / 16) +
-                                    0.5f * view.gsWidth / view.pixelWidth) / view.gsWidth - 1.0f;
-            const float cy = 1.0f - 2.0f * (vu.viewCenter[1] - view.offsetY * (1.0f / 16) +
-                                           0.4375f * view.gsHeight / view.pixelHeight) / view.gsHeight;
+            const auto [sx, sy, cx, cy] = model_projection(vu, view);
             const float sz = 2.0f * prim::depthOf(1, view.zPsm);
             ProjectedBounds reflectionBounds;
             bool checkReflection = reflectionLimit > 0;
@@ -1864,7 +1987,6 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
                 ++drawCounts_.indexedUploads;
         }
         timed(drawCounts_.verticesNs);
-        const auto fog = gs::decodeFogCol(r.gen[gs::GEN_FOGCOL]);
         const int height = frame.target.height();
         const int glBottom = height - bottom, glTop = height - top;
         const bool thinLine = line && lineWidth_ <= 1.0f;
@@ -1881,7 +2003,7 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
             const int offset = residentDraw ? model->batch.firstIndex + first : first;
             for (unsigned p = 0; p < state.passCount; ++p)
                 sprites_.draw_triangles(mode, offset, n, state.prim.iip, sampling, passState(state.pass[p]), b,
-                                        indexed, state.fog ? &fog : nullptr, flare,
+                                        indexed, state.fog ? &state.fogColor : nullptr, flare,
                                         residentDraw ? &*residentDraw : nullptr);
         };
         const int groups = strip && strip->nStrips ? strip->nStrips : 1;
