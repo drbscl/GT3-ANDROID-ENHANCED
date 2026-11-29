@@ -204,6 +204,7 @@ void CarIconMaker::drawIcon(int car, GSBuffer *out)
 #endif
     model->drawBody(0.0f, 0);                           /* in the current matrix */
     model->drawMenuTires(&spec);
+    modelset_set_env_tex(NULL);                         /* the table points into this stack frame */
 
     /* the alpha normalised: 0x80 where the destination alpha bit is set */
     gfx_disable(PGL_CAP_ALPHA_TEST);

@@ -61,7 +61,6 @@
 #include "game/car/model/T180_race_car_model.h"       /* RaceCarModel::getCarModel */
 #include "game/car/model/T446_car_model.h"            /* CarModel::callback (lod, lodDist) */
 #include "game/car/model/T181_car_lighting.h"         /* CarRenderCtx */
-#include "game/car/model/T184_car_icon_maker.h"       /* GsTexPacket */
 #include "game/car/physics/T289_car_mode.h"             /* car_display_level, CAR_SHOW_* */
 #include "game/car/physics/T302_car_state.h"            /* RaceCarState, car_view_x / y / z */
 #include "game/sound/T288_car_sound.h"            /* DynCarState::noController (RaceCarState::st) */
@@ -651,13 +650,13 @@ void RacePS2Base::drawCars(GSBuffer *envBuf, int lod, int tyreBlur, f32 t)
     f32 eyeZ = cm->getPositionZ();
     entries->sortByDistance(eyeX, eyeY, eyeZ);
 
-    GsTexPacket envRegs;                                                    /* sp+0x00 */
+    GsTexRegs envRegs[2];                                                  /* environment map and wheel face */
     GSBuffer envTex;                                                        /* sp+0x50 */
     envTex.copy(envBuf);
     if (course->runway->hasLights != 0)
         envTex.allocVram();
-    envTex.makeTexRegs(&envRegs.regs);
-    modelset_set_env_tex(&envRegs.regs);
+    envTex.makeTexRegs(&envRegs[0]);
+    modelset_set_env_tex(envRegs);
 
     RaceEntryCar *target = cm->views[cm->current].targetInfo.car[0];
     const int pcCockpit = lod != 2 ? cm->pcCockpit() : 0;   /* PC: not the mirror's (lod 2); 1 or 2: the slot */
@@ -896,9 +895,9 @@ void RacePS2Base::drawCarReflections(GSBuffer *envBuf, f32 t)
     f32 eyeY = cm->getPositionY();
     f32 eyeZ = cm->getPositionZ();
     entries->sortByDistance(eyeX, eyeY, eyeZ);
-    GsTexPacket envRegs;                                                    /* sp+0x40 */
-    envBuf->makeTexRegs(&envRegs.regs);
-    modelset_set_env_tex(&envRegs.regs);
+    GsTexRegs envRegs[2];                                                  /* environment map and wheel face */
+    envBuf->makeTexRegs(&envRegs[0]);
+    modelset_set_env_tex(envRegs);
     /* PC: the reflection's own detail ([Graphics] ReflectionDetail, game/app/
      * pc_detail.h), whatever the levels of detail: the original's (LOD 2
      * below, the tyre cylinders) or the full detail.  32 cars at the full

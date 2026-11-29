@@ -607,9 +607,9 @@ static void pc_draw_menu_wheel(WheelFile2 *w, RaceTireModel *m)
 //   In the current matrix (turned by RaceTireModel::draw): moved by
 //   -width / 2 along x, scaled by the rim radius (pgl_set_scale), mirrored
 //   in z (and the other cull face: the winding flips) when the wheel file
-//   asks for it; this packet receives the shader passes (bindPassCallback).  With the face
-//   seen, the wheel face (blurred if asked: drawWheelTexture into faceBuf /
-//   faceTex); the tread blur into treadBuf; the tread side (packetOut,
+//   asks for it; this packet receives the shader passes (bindPassCallback).  Set up the
+//   wheel face when seen or used by the hexagon (drawWheelTexture into faceBuf /
+//   faceTex); then the tread blur into treadBuf and the tread side (packetOut,
 //   colour only).  With the brake and the face seen: the disc (its texture
 //   from the brake file, made resident unless linked: g_00352AD0; alpha
 //   test reference 0x40) and the caliper (reference 0x7F, alpha blended;
@@ -640,7 +640,8 @@ void RaceTirePacket::draw(int blurPasses, f32 spinRad, f32 glow, f32 blur)
     WheelFile2 *pcMenu = callback.lod < RACE_TIRE_HEXAGON ? pc_menu_wheel_now() : NULL;
     GSBuffer faceBuf;                       /* sp+0x00 */
     TexSet faceTex;                         /* sp+0x40 */
-    if (m->faceVisible != 0 && pcMenu == NULL)
+    // packetOut still binds the hexagon's texture when its face is back-facing.
+    if (pcMenu == NULL && (m->faceVisible != 0 || hexagon != 0))
         drawWheelTexture(&faceBuf, &faceTex, blurPasses, blur);
     {
         GSBuffer treadBuf;                  /* sp+0x80 */
