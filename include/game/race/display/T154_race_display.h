@@ -8,8 +8,8 @@
  * display events of the race event queue (the poll* methods; the events are
  * T194_race_display_event.h's), virtual_3 draws the enabled ones of the
  * enabled panels (RD_PANEL_*); setLayout places them from the race mode's
- * records of g_002F00C0, the two tachometer layouts are g_002BC080 /
- * g_002BC120.  The display images (race/<country>/display.imgs) and the
+ * records of g_002F00C0 and the onboard/remote meter sets. The display
+ * images (race/<country>/display.imgs) and the
  * font font/menu.fnt are shared by the live displays (reference counted).
  * RaceBasicWithRaceDisplay (T132) holds one, RaceSplitDisplay (T155) two;
  * RaceTimeTrialDisplay (T141), RaceFreeRunDisplay (T143) and
@@ -162,38 +162,6 @@ extern int         g_00351FB4;              /* 0x00351FB4 gp-0x5A3C the start ev
  * T140). */
 extern u8          g_00351FB8;              /* 0x00351FB8 gp-0x5A38 */
 extern const char *g_00351FBC;              /* 0x00351FBC gp-0x5A34 "font/menu.fnt" */
-
-/* An entry of the meter layouts (T154 .bss, built by the static initializer
- * initializer of T154, 0x00195230): {member, region, alignment}, ended by a
- * null member.  Defined in T154 with initializers: egcs builds them at run
- * time (the pointers to members are not constant to it), each entry
- * memset to zero, then its fields. */
-class RaceDisplay;
-struct RaceMeterLayout {
-    /* egcs stores a pointer to a data member as its offset + 1 (0: the
-     * null pointer); layoutMeters reads it again for each use, as
-     * this->*member does. */
-    RaceDisplayObjectBase RaceDisplay::*member; /* 0x0 */
-    s16 x;                                  /* 0x4 */
-    s16 y;                                  /* 0x6 */
-    s16 w;                                  /* 0x8 */
-    s16 h;                                  /* 0xA */
-    u8  alignX;                             /* 0xC (u052 alignH) */
-    u8  alignY;                             /* 0xD (u052 alignV) */
-};
-EGCS_SIZE_ABI(RaceMeterLayout, 0x10);
-/* The entries with the null one (GT3 10 / 9).  The enhanced engine adds the
- * battery gauge to both, and with ENH_HUD_TELEMETRY_CYCLE the accel / brake
- * monitor and the steering display to the remote one (hud.md C1, C4). */
-#define RD_METERS_ONBOARD_ENTRIES 11
-#if ENH_HUD_TELEMETRY_CYCLE
-#define RD_METERS_REMOTE_ENTRIES  12
-#else
-#define RD_METERS_REMOTE_ENTRIES  10
-#endif
-extern RaceMeterLayout g_002BC080[RD_METERS_ONBOARD_ENTRIES];   /* 0x002BC080 layout 0: the onboard tachometer,
-                                                                   the speedometer */
-extern RaceMeterLayout g_002BC120[RD_METERS_REMOTE_ENTRIES];    /* 0x002BC120 layout 1: the remote tachometer */
 
 /* The texture coordinates of the four corners of a w x h image in its
  * power-of-two texture, from the prim buffer. */

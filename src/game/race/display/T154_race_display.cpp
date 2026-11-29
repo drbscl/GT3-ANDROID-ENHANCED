@@ -9,8 +9,8 @@
  * put the matching ones on the event board or the time displays.
  * virtual_3 draws the enabled objects of the enabled panels (RD_PANEL_*),
  * filtered by the display items (RD_SHOW_*).  setLayout places the objects
- * from the race mode's racedetail.db records (g_002F00C0); the two
- * tachometer layouts are the tables g_002BC080 / g_002BC120.
+ * from the race mode's racedetail.db records (g_002F00C0); layoutMeters
+ * places the onboard and remote meter sets.
  *
  * <new> first: retail's T154 .rodata opens with "bad_alloc" (0x0032DF90,
  * nothing references it; <new>'s inline what(), DATA.md) and 6 zero bytes
@@ -39,7 +39,7 @@
 #include "game/camera/T383_race_camera_base.h"     /* RaceCameraBase */
 
 /* own translation unit */
-#include "game/race/display/T154_race_display.h"         /* RaceDisplay, RaceDisplayBase, RaceMiniMap, RaceMeterLayout, the
+#include "game/race/display/T154_race_display.h"      /* RaceDisplay, RaceDisplayBase, RaceMiniMap,
                                                T154 data and free functions; T156, T157, T160 RaceMeterBase,
                                                T161, T162 RaceOnboardSpeedmeter, T163, T127 */
 #define GAME_T194_EMITS_TYPEINFO            /* RaceDisplayEventBase's type name (only the name) */
@@ -2225,38 +2225,61 @@ void RaceDisplay::layoutTimeDisplay(int variant)
 }
 
 // FUNC 0x00194FF8 RaceDisplay::layoutMeters
-//   setLayout's RD_ITEM_METERS below 0x40: the meter set RD_METERS_ONBOARD
-//   (the onboard tachometer, layout g_002BC080, back panel RD_BACK_SHAPE)
-//   or RD_METERS_REMOTE (the remote tachometer, g_002BC120, RD_BACK_FRAME),
-//   with the digital speedometer's unit and the gear's lamp offsets (the
-//   inline setUnitOffset / setLampOffset).  Every object of the table gets
-//   its region and alignment (virtual calls) and is enabled: this->*member,
-//   read again for each use.
+//   Places the onboard (retail g_002BC080) or remote (g_002BC120) meter set
+//   and configures the back panel, speed unit offset and gear lamp offset.
 void RaceDisplay::layoutMeters(int kind)
 {
-    RaceMeterLayout *entry;
+    // Use a real base-class reference. The old cast between data-member
+    // pointer types let Clang bypass the tachometer's alignment override,
+    // leaving its embedded dial centered instead of anchored.
+    const auto place = [](RaceDisplayObjectBase &object, int x, int y, int w, int h,
+                          u8 alignX, u8 alignY) {
+        object.setRegion(x, y, w, h);
+        object.setAlignment(alignX, alignY);
+        object.enabled = 1;
+    };
     switch (kind) {
     case RD_METERS_ONBOARD:
         digitalSpeed.setUnitOffset(-0x2C, 0x14);
-        entry = g_002BC080;
+        place(onboardTacho,    0x15E, 0x1B4,  0xAA, 0x6E, 0, 1);
+        place(speedometer,     0x122, 0x1B4,  0xAA, 0x6E, 1, 1);
+        place(digitalSpeed,    0x15E, 0x19A, -0x2C, 0x14, 1, 1);
+        place(boostMeter,      0x212, 0x1B4,  0x48, 0x40, 0, 1);
+        place(gearDisplay,     0x140, 0x168,  0x49, 0x1F, 2, 2);
+        place(odometer,       0xCD,  0x1AC,  0,    0,    2, 2);
+        place(tripMeter,      0xCD,  0x172,  0,    0,    2, 2);
+        place(indicators,     0x1B3, 0x1AE,  0,    0,    2, 2);
+        place(backPanel,      0x140, 0x168,  0x4E, 0x1F, 2, 2);
+        place(capacityMonitor, 0x267, 0x1B3,  0x1E, 0x46, 5, 1);  /* Lupo 2 hybrid gauge */
         activeTacho = &onboardTacho;
         gearDisplay.setLampOffset(-0x23, 0);
         backPanel.setPanel(RD_BACK_SHAPE);
         break;
     case RD_METERS_REMOTE:
         digitalSpeed.setUnitOffset(5, 0);
-        entry = g_002BC120;
+        place(remoteTacho,     0x26C, 0x140, 0xA0, 0x8C, 5, 2);
+        place(digitalSpeed,    0x244, 0x181, 5,    0,    5, 2);
+#if ENH_HUD_TELEMETRY_CYCLE
+        place(boostMeter,     0x1DB, 0x1AE, 0x48, 0x40, 5, 1);  /* Lupo 2: six units higher */
+#else
+        place(boostMeter,     0x1DB, 0x1B4, 0x48, 0x40, 5, 1);
+#endif
+        place(gearDisplay,    0x26C, 0x145, 0x96, 0x8C, 5, 2);
+        place(odometer,       0x25D, 0x1A8, 0,    0,    5, 2);
+        place(tripMeter,      0x20D, 0x1A8, 0,    0,    5, 2);
+        place(indicators,     0x26C, 0x19F, 0x7D, 0xA,  5, 2);
+        place(backPanel,      0x26C, 0x1AE, 0x88, 0x1E, 5, 1);
+        place(capacityMonitor, 0x26C, 0x172, 0x1C, 0x40, 5, 1);  /* Lupo 2 hybrid gauge */
+#if ENH_HUD_TELEMETRY_CYCLE
+        place(abMonitor,      0x44,  0x1B3, 0x1E, 0x64, 4, 1);
+        place(steering,       0x140, 0x1A4, 0x4B, 0x44, 2, 2);
+#endif
         activeTacho = &remoteTacho;
         gearDisplay.setLampOffset(-4, -0xC);
         backPanel.setPanel(RD_BACK_FRAME);
         break;
     default:
         return;
-    }
-    for (; entry->member != 0; entry++) {
-        (this->*entry->member).setRegion(entry->x, entry->y, entry->w, entry->h);
-        (this->*entry->member).setAlignment(entry->alignX, entry->alignY);
-        (this->*entry->member).enabled = 1;
     }
 }
 
@@ -2317,58 +2340,6 @@ const char *const g_raceDisplayEnhTexts[RD_TEXT_COUNT] = {
     "Replay",                                       /* [22] */
     "PP",                                           /* [24] */
 };
-
-/* The two meter layouts (layoutMeters).  egcs does not take the pointers to
- * members as constants: the tables go to .bss and the static initializer
- * below builds them at run time, each entry memset to zero, then its
- * fields (the members are RaceDisplayObjectBase-derived objects of
- * RaceDisplay; egcs's pointer is the member's offset + 1). */
-#define RD_METER(m)     ((RaceDisplayObjectBase RaceDisplay::*)&RaceDisplay::m)
-/* The enhanced engine (Lupo 2's layoutMeters L2 0x00193018 builds its
- * tables on the stack; GT3's stay static): the battery gauge in both
- * (hud.md C1 / C4: nothing is drawn for a car that is not a hybrid), and
- * with ENH_HUD_TELEMETRY_CYCLE the accel / brake monitor and the steering
- * display in the remote one, its boost meter 6 higher (C4). */
-RaceMeterLayout g_002BC080[RD_METERS_ONBOARD_ENTRIES] = {   /* 0x002BC080 */
-    { RD_METER(onboardTacho), 0x15E, 0x1B4, 0xAA, 0x6E, 0, 1 },
-    { RD_METER(speedometer), 0x122, 0x1B4, 0xAA, 0x6E, 1, 1 },
-    { RD_METER(digitalSpeed), 0x15E, 0x19A, -0x2C, 0x14, 1, 1 },
-    { RD_METER(boostMeter), 0x212, 0x1B4, 0x48, 0x40, 0, 1 },
-    { RD_METER(gearDisplay), 0x140, 0x168, 0x49, 0x1F, 2, 2 },
-    { RD_METER(odometer), 0xCD, 0x1AC, 0, 0, 2, 2 },
-    { RD_METER(tripMeter), 0xCD, 0x172, 0, 0, 2, 2 },
-    { RD_METER(indicators), 0x1B3, 0x1AE, 0, 0, 2, 2 },
-    { RD_METER(backPanel), 0x140, 0x168, 0x4E, 0x1F, 2, 2 },
-    { RD_METER(capacityMonitor), 0x267, 0x1B3, 0x1E, 0x46, 5, 1 },  /* Lupo 2 (615, 435, 30 x 70) */
-    { 0 }
-};
-RaceMeterLayout g_002BC120[RD_METERS_REMOTE_ENTRIES] = {    /* 0x002BC120 */
-    { RD_METER(remoteTacho), 0x26C, 0x140, 0xA0, 0x8C, 5, 2 },
-    { RD_METER(digitalSpeed), 0x244, 0x181, 5, 0, 5, 2 },
-#if ENH_HUD_TELEMETRY_CYCLE
-    { RD_METER(boostMeter), 0x1DB, 0x1AE, 0x48, 0x40, 5, 1 },      /* Lupo 2: y 430 (GT3 436) */
-#else
-    { RD_METER(boostMeter), 0x1DB, 0x1B4, 0x48, 0x40, 5, 1 },
-#endif
-    { RD_METER(gearDisplay), 0x26C, 0x145, 0x96, 0x8C, 5, 2 },
-    { RD_METER(odometer), 0x25D, 0x1A8, 0, 0, 5, 2 },
-    { RD_METER(tripMeter), 0x20D, 0x1A8, 0, 0, 5, 2 },
-    { RD_METER(indicators), 0x26C, 0x19F, 0x7D, 0xA, 5, 2 },
-    { RD_METER(backPanel), 0x26C, 0x1AE, 0x88, 0x1E, 5, 1 },
-    { RD_METER(capacityMonitor), 0x26C, 0x172, 0x1C, 0x40, 5, 1 }, /* Lupo 2 (620, 370, 28 x 64) */
-#if ENH_HUD_TELEMETRY_CYCLE
-    { RD_METER(abMonitor), 0x44, 0x1B3, 0x1E, 0x64, 4, 1 },        /* Lupo 2 (68, 435, 30 x 100) */
-    { RD_METER(steering), 0x140, 0x1A4, 0x4B, 0x44, 2, 2 },        /* Lupo 2 (320, 420, 75 x 68) */
-#endif
-    { 0 }
-};
-
-/* Compiler-generated: egcs's static initializer of T154 (.ctors entry
- * 0x0028F130), named after the file's first global function (the
- * constructor, __11RaceDisplay) and emitted at the end of the unit's own
- * functions, before the inline copies. */
-// FUNC 0x00195230 T154_static_init (_GLOBAL_$I$__11RaceDisplay)
-/* implicit: memset (the run-time initializers of g_002BC080 / g_002BC120) */
 
 /* ======================================================================== */
 /* The T154 display events (T194_race_display_event.h)                      */

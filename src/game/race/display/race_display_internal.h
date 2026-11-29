@@ -13,8 +13,8 @@
  *         time difference / speed / information / replay view mode), the draw
  *         (virtual_3), the finish, start and lap time messages, the layout
  *         loader (the race mode's racedetail.db records of g_002F00C0 -> the
- *         display objects), the two meter layouts g_002BC080 / g_002BC120 and
- *         their static initializer, and the out-of-line copies of the inline
+ *         display objects), the onboard and remote meter layouts, and the
+ *         out-of-line copies of the inline
  *         members (the T154 difference events, RaceDisplay's accessors,
  *         RaceMeterBase, RaceMiniMap, RaceOnboardSpeedmeter) with the
  *         typeinfo functions.
@@ -118,8 +118,8 @@ enum { RD_VARIANT_ALL = 0x7F };
 /* layoutMeters' kinds (setLayout's RD_ITEM_METERS subType) and the back
  * panels they use (RaceBackPanel::setPanel: below 0x40 an image). */
 enum {
-    RD_METERS_ONBOARD = 0,                  /* the onboard tachometer, layout g_002BC080 */
-    RD_METERS_REMOTE  = 1,                  /* the remote tachometer, layout g_002BC120 */
+    RD_METERS_ONBOARD = 0,
+    RD_METERS_REMOTE  = 1,
     RD_PANEL_IMAGES   = 0x40,               /* subTypes from here are back panels */
     RD_BACK_FRAME     = 0x40,               /* a frame 3 wide */
     RD_BACK_SHAPE     = 0x41                /* a filled shape (corners cut) */
