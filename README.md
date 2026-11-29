@@ -14,7 +14,7 @@ A native Android port of Gran Turismo 3: A-Spec based on [GT3 PC Enhanced](https
 
 Use the on-screen controls or pair a controller in Android settings. Controller input hides the touch controls in-game; tapping the screen shows them again. You can also navigate the launcher with the D-pad and the controller's south button.
 
-**Preview status:** The European PAL v2.00 ISO booted and entered a race on the ARM64 emulator, but racing there was slow. The upstream port also supports the North American (NTSC-U) and Japanese (NTSC-J) releases; on Android those regions have only been checked with synthetic discs for region detection and asset lookup, not gameplay. The ARMv7 build has not been play-tested.
+**Preview status:** The European PAL v2.00 ISO booted and entered a race on the ARM64 emulator. The upstream port also supports the North American (NTSC-U) and Japanese (NTSC-J) releases; on Android those regions have only been checked with synthetic discs for region detection and asset lookup, not gameplay. The ARMv7 build has not been play-tested.
 
 ## Launcher and settings
 
