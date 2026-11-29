@@ -28,6 +28,10 @@ both position and color. It then retires one mesh and draws the surviving and
 replacement meshes together, checking the display colors and that the retired
 mesh's location stays clear.
 
+The CSM1 palette case checks that reloading a rewritten palette changes
+only the affected color, while the texture indices and a second palette
+stay unchanged.
+
 Build with the Android NDK and Ninja, then select an Android serial you own
 with GLES 3 support (use `adb devices` to identify it):
 

@@ -369,6 +369,57 @@ bool test_snapshot_aliases(GlesSpriteExecutor &executor)
     return true;
 }
 
+bool test_indexed_palette_reload(GlesSpriteExecutor &executor)
+{
+    constexpr gstex::Tex0 primary{8192, 2, gstex::PSMT4, 1, 0, 1, 0, 8224, kPsm, 0, 0, 1};
+    auto alternate = primary;
+    alternate.cbp = 8256;
+    constexpr uint8_t indices = 0xc3; // PSMT4: texels 0 and 1 have indices 3 and 12.
+    constexpr Pixel original{209, 35, 84, 71}, rewrite{46, 175, 231, 163};
+    constexpr Pixel stable{64, 97, 137, 128}, other{186, 101, 23, 219};
+    // CT32 CSM1 for PSMT4 uploads 16 palette entries in an 8 x 2 rectangle.
+    constexpr auto palette = [](Pixel entry3, Pixel entry12) {
+        std::array<Pixel, 16> entries{};
+        entries[3] = entry3;
+        entries[12] = entry12;
+        return entries;
+    };
+    constexpr auto primaryColors = palette(original, stable);
+    constexpr auto alternateColors = palette({}, other);
+    constexpr int row = 8;
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        const uint32_t framePage = 8 + pass;
+        const char *name = pass ? "indexed CSM1 palette, CLD=1 after rewrite"
+                                : "indexed CSM1 palette, repeated CLD=1 and CBP switch";
+        pglr::CmdList list;
+        setup_target(list, framePage);
+        if (pass == 0) {
+            append(list, pglr::CMD_UPLOAD,
+                   pglr::CmdUpload{primary.tbp0, primary.tbw, primary.psm, 0, 0, 2, 1, &indices});
+            append(list, pglr::CMD_UPLOAD, pglr::CmdUpload{primary.cbp, 1, kPsm, 0, 0, 8, 2, primaryColors.data()});
+            append(list, pglr::CMD_UPLOAD, pglr::CmdUpload{alternate.cbp, 1, kPsm, 0, 0, 8, 2, alternateColors.data()});
+        } else {
+            // Only entry 3 changes; the indexed texture and its TEX0 are unchanged.
+            append(list, pglr::CMD_UPLOAD, pglr::CmdUpload{primary.cbp, 1, kPsm, 3, 0, 1, 1, rewrite.data()});
+        }
+        draw_texel(list, primary, 2, row);
+        draw_texel(list, primary, 1, row, 1);
+        draw_texel(list, alternate, 3, row, 1);
+        draw_texel(list, primary, 4, row, 1); // Leave this same TEX0 selected for the next pass.
+
+        Image image;
+        if (!submit_read(executor, list, framePage, image, name))
+            return false;
+        const Pixel expectedRow[]{stable, pass ? rewrite : original, other, stable};
+        for (int y = 0; y < kHeight; ++y)
+            for (int x = 0; x < kWidth; ++x)
+                if (!expect_pixel(image, name, x, y, y == row && x >= 1 && x <= 4 ? expectedRow[x - 1] : Pixel{}))
+                    return false;
+    }
+    std::printf("PASS: indexed CSM1 palette reload and CBP switch (only the rewritten entry changes)\n");
+    return true;
+}
+
 void append_model_triangle(gt3vif::Mesh &mesh, float x, float y, uint32_t firstCorner,
                            const Pixel &color, float morphShift = 0, const Pixel &morphColor = {})
 {
@@ -385,8 +436,8 @@ void append_model_triangle(gt3vif::Mesh &mesh, float x, float y, uint32_t firstC
     vertex.pos2[1] = y;
     std::memcpy(vertex.rgba, color.data(), color.size());
     std::memcpy(vertex.rgba2, morphColor.data(), morphColor.size());
-    // Each mesh uses different indices. The other vertices coincide at the
-    // first corner, so drawing with another mesh's indices cannot pass.
+    // Unused vertices coincide at the first corner, so an incorrect vertex
+    // base or a different corner range cannot produce the expected triangle.
     mesh.vertices.resize(batch.firstVertex + batch.vertexCount, vertex);
     auto *corners = mesh.vertices.data() + batch.firstVertex + firstCorner;
     corners[1].pos[0] += 12;
@@ -407,12 +458,14 @@ bool test_resident_geometry()
         std::fprintf(stderr, "%s: GLES setup failed (see GT3 logcat)\n", name);
         return false;
     }
-    gt3vif::Mesh retired, survivor, replacement;
-    retired.attribs = replacement.attribs = gt3vif::ATTR_POS | gt3vif::ATTR_COLOR;
+    gt3vif::Mesh retired, ordinary, survivor, replacement;
+    retired.attribs = ordinary.attribs = replacement.attribs = gt3vif::ATTR_POS | gt3vif::ATTR_COLOR;
     survivor.attribs = retired.attribs | gt3vif::ATTR_MORPH;
     survivor.mode = gt3vif::FMT_MORPH_COLOR << 5;
     constexpr Pixel red{220, 30, 40, 160}, green{30, 210, 60, 128}, blue{40, 80, 220, 192};
+    constexpr Pixel yellow{210, 170, 45, 144};
     append_model_triangle(retired, 4, 4, 0, red);
+    append_model_triangle(ordinary, 4, 18, 3, yellow);
     append_model_triangle(survivor, 20, 4, 0, red, 0, red); // Not submitted.
     append_model_triangle(survivor, 38, 4, 3, {20, 180, 40, 128}, 12, {40, 240, 80, 128});
     append_model_triangle(replacement, 24, 18, 6, blue);
@@ -448,13 +501,15 @@ bool test_resident_geometry()
         target.blit(0, rect, rect, GL_NEAREST);
         return read_display(image, pass) &&
                expect_pixel(image, pass, 7, 7, oldPixel) &&
+               expect_pixel(image, pass, 7, 21, yellow) &&
                expect_pixel(image, pass, 50, 7, green) && // Inside the morphed triangle.
                expect_pixel(image, pass, 27, 21, newPixel) &&
                expect_pixel(image, pass, 23, 7, {}) && // The leading batch is skipped.
                expect_pixel(image, pass, 40, 7, {});   // Inside only the unmorphed triangle.
     };
-    GlesSprites::ModelGeometry oldGeometry, survivorGeometry, newGeometry;
+    GlesSprites::ModelGeometry oldGeometry, ordinaryGeometry, survivorGeometry, newGeometry;
     if (!sprites.load_model_geometry(oldGeometry, retired) ||
+        !sprites.load_model_geometry(ordinaryGeometry, ordinary) ||
         !sprites.load_model_geometry(survivorGeometry, survivor)) {
         std::fprintf(stderr, "%s: initial mesh upload failed (see GT3 logcat)\n", name);
         return false;
@@ -462,6 +517,7 @@ bool test_resident_geometry()
     clear();
     draw(survivorGeometry, survivor, 0.5f);
     draw(oldGeometry, retired, 0);
+    draw(ordinaryGeometry, ordinary, 0);
     if (!verify("resident model geometry, initial pass", red, {}))
         return false;
 
@@ -473,9 +529,10 @@ bool test_resident_geometry()
     clear();
     draw(survivorGeometry, survivor, 0.5f);
     draw(newGeometry, replacement, 0);
+    draw(ordinaryGeometry, ordinary, 0);
     if (!verify("resident model geometry, after retirement", {}, blue))
         return false;
-    std::printf("PASS: %s (offset batch, color/position morph, and retirement)\n", name);
+    std::printf("PASS: %s (same-layout rebasing, offset batch, color/position morph, and retirement)\n", name);
     return true;
 }
 } // namespace
@@ -492,7 +549,8 @@ int main()
     const bool perspective = test_smoke(*executor, 2, "RaceSmoke GIF strips (point-sampled varying Q)", true);
     const bool workingSet = test_working_set(*executor);
     const bool aliases = test_snapshot_aliases(*executor);
+    const bool palette = test_indexed_palette_reload(*executor);
     const bool blend = test_integer_blend(*executor);
     const bool geometry = test_resident_geometry();
-    return retail && perspective && workingSet && aliases && blend && geometry ? 0 : 1;
+    return retail && perspective && workingSet && aliases && palette && blend && geometry ? 0 : 1;
 }

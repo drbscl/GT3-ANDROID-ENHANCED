@@ -40,6 +40,7 @@ constexpr uint32_t kTranslateGeneral = (1u << gs::GEN_COLCLAMP) | (1u << gs::GEN
     (1u << gs::GEN_FOGCOL) | (1u << gs::GEN_PABE) | (1u << gs::GEN_PRMODECONT) |
     (1u << gs::GEN_SCANMSK);
 constexpr uint64_t kTextureKey = ~((7ull << 34) | (7ull << 61)); // Ignore TFX/TCC and CLD.
+constexpr uint64_t kClutLoadKey = (0x3Full << 20) | (0xFFFFFFull << 37); // PSM, CBP, CPSM, CSM, CSA.
 constexpr double kMaxTargetPixels = 16.0 * 1024 * 1024;
 constexpr uint64_t kMaxSpareBytes = 64ull * 1024 * 1024;
 // Keep a metadata backstop for tiny textures, but let the byte budget govern
@@ -463,6 +464,8 @@ bool GlesSpriteExecutor::submit(const pglr::CmdList &list, const Sublists *subli
                      residentRawBytes_ / (1024.0 * 1024.0), p.rawSnapshotEvictions);
         pclog::write("GLES trace: refresh causes: %u misses, %u texel writes, %u TEXA, %u CLUT; %u unchanged on bind",
                      p.textureMisses, p.changedTexels, p.changedTexa, p.changedPalette, p.unchangedTexels);
+        pclog::write("GLES trace: %u CLUT loads, %u identical CSM1 reloads skipped, %u resident palette comparisons",
+                     p.clutLoads, p.clutReloadSkips, p.paletteComparisons);
         drawCounts_ = {};
     }
     const GLenum error = glGetError();
@@ -1052,7 +1055,7 @@ void GlesSpriteExecutor::set_register(unsigned context, unsigned index, uint64_t
         translated_[context].valid = false;
     r.reg[index] = value;
     if (index == gs::REG_TEX2) {
-        constexpr uint64_t mask = (0x3Full << 20) | (~0ull << 37);
+        constexpr uint64_t mask = kClutLoadKey | (7ull << 61);
         value = (r.reg[gs::REG_TEX0] & ~mask) | (value & mask);
         r.reg[gs::REG_TEX0] = value;
     } else if (index != gs::REG_TEX0) {
@@ -1069,9 +1072,16 @@ void GlesSpriteExecutor::set_register(unsigned context, unsigned index, uint64_t
             return;
         last = tex.cbp;
     }
+    if (reuse_clut_load(value & kClutLoadKey, tex)) {
+        if (countDraws_)
+            ++drawCounts_.clutReloadSkips;
+        return;
+    }
     const auto info = gstex::TexClut::decode(r.gen[gs::GEN_TEXCLUT]);
     clut_.load(vram_, tex, &info);
     ++paletteGeneration_;
+    if (countDraws_)
+        ++drawCounts_.clutLoads;
 }
 
 void GlesSpriteExecutor::set_general_register(unsigned index, uint64_t value)
@@ -1180,10 +1190,52 @@ void GlesSpriteExecutor::mark_upload(const pglr::CmdUpload &cmd)
                         {uint32_t(cmd.dx), uint32_t(cmd.dy), uint32_t(cmd.w), uint32_t(cmd.h)});
 }
 
+bool GlesSpriteExecutor::reuse_clut_load(uint64_t key, const gstex::Tex0 &tex)
+{
+    const uint64_t epoch = textureEpochs_.generation();
+    const bool sameKey = key == clutLoad_.key;
+    if (sameKey && clutLoad_.epoch == epoch)
+        return true;
+
+    if (!sameKey) {
+        // Only the last actual load can be reused: any other load can
+        // overwrite some of these entries or change the active CLUT format.
+        if (tex.csm || !vram_.blockCount() ||
+            (tex.cpsm != gstex::PSMCT32 && tex.cpsm != gstex::PSMCT24 &&
+             tex.cpsm != gstex::PSMCT16 && tex.cpsm != gstex::PSMCT16S)) {
+            clutLoad_.key = 0;
+            return false;
+        }
+        clutLoad_.key = key;
+        // For these CSM1 formats the 16x16 / 8x2 source covers 1, 2 or 4
+        // consecutive GS blocks from CBP. CSA selects the destination only.
+        clutLoad_.bytes = gstex::clut_blocks(tex, false).count() * gstex::GS_BLOCK_BYTES;
+    }
+
+    // An epoch advance can be due to unrelated uploads. Compare only the
+    // source blocks, with a second span if CBP is at the end of GS memory.
+    clutLoad_.epoch = epoch;
+    const size_t bytes = clutLoad_.bytes;
+    const size_t firstBytes = std::min(bytes, size_t(gstex::GS_MEM_BLOCKS - tex.cbp) * gstex::GS_BLOCK_BYTES);
+    const auto *first = vram_.block(tex.cbp);
+    const auto *rest = firstBytes < bytes ? vram_.block(0) : nullptr;
+    auto *saved = clutLoad_.source.data();
+    if (sameKey && std::memcmp(saved, first, firstBytes) == 0 &&
+        (!rest || std::memcmp(saved + firstBytes, rest, bytes - firstBytes) == 0))
+        return true;
+
+    std::memcpy(saved, first, firstBytes);
+    if (rest)
+        std::memcpy(saved + firstBytes, rest, bytes - firstBytes);
+    return false;
+}
+
 bool GlesSpriteExecutor::same_palette(Texture &entry, const gstex::Tex0 &format)
 {
     if (entry.checkedPalette == paletteGeneration_)
         return true;
+    if (countDraws_)
+        ++drawCounts_.paletteComparisons;
     entry.checkedPalette = paletteGeneration_;
     const auto cpsm = clut_.cpsm();
     bool same = entry.valid && entry.paletteFormat == cpsm;

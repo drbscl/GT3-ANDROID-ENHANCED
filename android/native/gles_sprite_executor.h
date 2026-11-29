@@ -86,6 +86,7 @@ private:
         std::optional<uint64_t> hash;
     };
     void mark_upload(const pglr::CmdUpload &cmd);
+    bool reuse_clut_load(uint64_t key, const gstex::Tex0 &tex);
     bool same_palette(Texture &entry, const gstex::Tex0 &format);
     Texture &resident_texture(uint64_t key, size_t bytes);
     void unlink_raw_snapshot(Texture &entry);
@@ -209,6 +210,11 @@ private:
     uint64_t sourceKey_ = 0, sourceAlpha_ = 0, sourceClut_ = 0;
     bool sourceActive_ = false, sourceReady_ = false, sourceMasked_ = false;
     gstex::ClutBuffer clut_, sourceClutBuffer_;
+    struct ClutLoad {
+        uint64_t key = 0, epoch = 0;
+        size_t bytes = 0;
+        std::array<uint8_t, 4 * gstex::GS_BLOCK_BYTES> source;
+    } clutLoad_;
     GlesTextureStaging staging_;
     GlesSprites sprites_;
     GlesRenderTarget readbackTarget_{false};
@@ -250,5 +256,6 @@ private:
         unsigned rawSnapshotEvictions = 0;
         unsigned textureMisses = 0, changedTexels = 0, changedTexa = 0, changedPalette = 0;
         unsigned unchangedTexels = 0;
+        unsigned clutLoads = 0, clutReloadSkips = 0, paletteComparisons = 0;
     } drawCounts_;
 };
