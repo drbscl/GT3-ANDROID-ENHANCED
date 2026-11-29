@@ -78,7 +78,7 @@ private:
         std::unique_ptr<uint8_t[]> rawTexels;
         size_t rawBytes = 0;
         Texture *rawNewer = nullptr, *rawOlder = nullptr;
-        std::array<uint32_t, 256> palette;
+        gstex::ClutBuffer::RawPalette palette;
         size_t bytes = 0;
         bool valid = false;
         bool observed = false;

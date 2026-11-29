@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 
 namespace gstex {
 
@@ -83,6 +84,31 @@ uint32_t ClutBuffer::lookup_raw(uint32_t psm, uint32_t csa, uint32_t i) const
     if (cpsm_ == PSMCT32)
         return e32_[e & 255];
     return e16_[e & 511];
+}
+
+template<class T, size_t N>
+static bool update_palette_bank(const T (&bank)[N], uint32_t csa, size_t entries,
+                                ClutBuffer::RawPalette &snapshot, bool compare)
+{
+    const size_t offset = (csa * 16) & (N - 1);
+    // CSA can put the active palette across the end of the CLUT bank.
+    const size_t firstBytes = std::min(entries, N - offset) * sizeof(T);
+    const size_t restBytes = entries * sizeof(T) - firstBytes;
+    if (compare && std::memcmp(snapshot, bank + offset, firstBytes) == 0 &&
+        (!restBytes || std::memcmp(snapshot + firstBytes, bank, restBytes) == 0))
+        return true;
+
+    std::memcpy(snapshot, bank + offset, firstBytes);
+    if (restBytes)
+        std::memcpy(snapshot + firstBytes, bank, restBytes);
+    return false;
+}
+
+bool ClutBuffer::update_raw_palette(uint32_t psm, uint32_t csa, RawPalette &snapshot, bool compare) const
+{
+    const size_t entries = psm_t8_family(psm) ? 256 : 16;
+    return cpsm_ == PSMCT32 ? update_palette_bank(e32_, csa, entries, snapshot, compare)
+                           : update_palette_bank(e16_, csa, entries, snapshot, compare);
 }
 
 uint32_t ClutBuffer::lookup(uint32_t psm, uint32_t csa, uint32_t i, const Texa &texa) const

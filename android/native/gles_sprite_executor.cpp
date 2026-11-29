@@ -1243,15 +1243,9 @@ bool GlesSpriteExecutor::same_palette(Texture &entry, const gstex::Tex0 &format)
         ++drawCounts_.paletteComparisons;
     entry.checkedPalette = paletteGeneration_;
     const auto cpsm = clut_.cpsm();
-    bool same = entry.valid && entry.paletteFormat == cpsm;
+    const bool compare = entry.valid && entry.paletteFormat == cpsm;
     entry.paletteFormat = cpsm;
-    const unsigned entries = gstex::psm_field_bits(format.psm) == 4 ? 16 : 256;
-    for (unsigned i = 0; i < entries; ++i) {
-        const uint32_t raw = clut_.lookup_raw(format.psm, format.csa, i);
-        same = same && entry.palette[i] == raw;
-        entry.palette[i] = raw;
-    }
-    return same;
+    return clut_.update_raw_palette(format.psm, format.csa, entry.palette, compare);
 }
 
 GlesSpriteExecutor::Texture &GlesSpriteExecutor::resident_texture(uint64_t key, size_t bytes)

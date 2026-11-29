@@ -68,6 +68,10 @@ public:
     void load(const TexSpace &space, const Tex0 &t, const TexClut *texclut = nullptr);
     /* Raw entry for index i of a texture of psm with CLUT offset csa. */
     uint32_t lookup_raw(uint32_t psm, uint32_t csa, uint32_t i) const;
+    using RawPalette = std::byte[256 * sizeof(uint32_t)];
+    /* Save the active indexed palette in its native entry width. Return true
+     * only if compare is true and a snapshot of the same CPSM/PSM/CSA matches. */
+    bool update_raw_palette(uint32_t psm, uint32_t csa, RawPalette &snapshot, bool compare) const;
     /* RGBA8 of index i (the entry expanded with TEXA when CT16). */
     uint32_t lookup(uint32_t psm, uint32_t csa, uint32_t i, const Texa &texa) const;
     uint32_t cpsm() const { return cpsm_; }
