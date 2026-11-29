@@ -199,6 +199,8 @@ void main() {
 
 constexpr const char *kBase = "#version 300 es\n";
 constexpr const char *kUploaded = "#version 300 es\n#define GT3_UPLOADED_TEXTURE\n";
+constexpr const char *kUploadedNoDiscard = "#version 300 es\n"
+    "#define GT3_UPLOADED_TEXTURE\n#define GT3_NO_DISCARD\n";
 constexpr const char *kCopy = "#version 300 es\n#define GT3_DESTINATION_READ\n";
 constexpr const char *kFetch = "#version 300 es\n"
     "#extension GL_EXT_shader_framebuffer_fetch : require\n"
@@ -225,7 +227,9 @@ uniform ivec4 targetFormat; // PSM, TEXA TA0, TA1, AEM
 uniform ivec3 wrapU, wrapV; // mode, minimum/mask, maximum/fix
 uniform ivec4 alphaTest; // gate, comparison, reference, force alpha high bit
 uniform bool frame16;
+#ifndef GT3_NO_DISCARD
 uniform vec3 scanmask; // alternating row mask, native per GS pixel, native height
+#endif
 uniform highp sampler2D destination;
 uniform ivec3 blendEquation; // A, B and D RGB selectors
 uniform ivec3 blendFactor; // C selector (-1: off), FIX, implicit destination alpha
@@ -377,6 +381,7 @@ vec4 sampleGS() {
     return centre;
 }
 
+#ifndef GT3_NO_DISCARD
 bool testAlpha(int a, int reference, int op) {
     if (op == 0) return false;
     if (op == 1) return true;
@@ -387,6 +392,7 @@ bool testAlpha(int a, int reference, int op) {
     if (op == 6) return a > reference;
     return a != reference;
 }
+#endif
 
 ivec3 selectColor(int mode, ivec3 src, ivec3 dst) {
     return mode == 0 ? src : mode == 1 ? dst : ivec3(0);
@@ -406,18 +412,22 @@ void main() {
             alpha = tfx.x == 0 ? floor(t.a * c.a / 128.0) : tfx.x == 2 ? t.a + c.a : t.a;
         c = min(vec4(rgb, alpha), 255.0);
     }
+#ifndef GT3_NO_DISCARD
     if (scanmask.x >= 2.0) {
         int row = int(floor((scanmask.z - gl_FragCoord.y) / scanmask.y));
         if ((row & 1) == (int(scanmask.x) & 1)) discard;
     }
     if (fh.y > 0.5 && fh.y < 1.5) discard;
     if (fh.y > 1.5 && c.a < 112.0) discard;
+#endif
     if (fogColor.a != 0.0)
         c.rgb = floor(mix(fogColor.rgb, c.rgb, floor(clamp(fh.x, 0.0, 255.0)) / 255.0));
+#ifndef GT3_NO_DISCARD
     if (alphaTest.x != 0) {
         bool passed = testAlpha(int(c.a), alphaTest.z, alphaTest.y);
         if (passed != (alphaTest.x == 1)) discard;
     }
+#endif
 #ifdef GT3_DESTINATION_READ
     ivec4 d = ivec4(0);
     if (blendFactor.x >= 0 || destinationTest.x >= 0 || destinationMask != 0u) {
@@ -670,10 +680,13 @@ void GlesSprites::ModelGeometry::reset() noexcept
     }
 }
 
-void GlesSprites::ModelBuffers::release()
+void GlesSprites::ModelBuffers::release(GLuint &activeVao)
 {
-    if (vao)
+    if (vao) {
         glDeleteVertexArrays(1, &vao);
+        if (activeVao == vao)
+            activeVao = 0;
+    }
     if (buffers[0] || buffers[1])
         glDeleteBuffers(2, buffers);
     vao = buffers[0] = buffers[1] = 0;
@@ -693,7 +706,7 @@ void GlesSprites::release_retired_models()
         auto &buffers = modelBuffers_[slot - 1];
         retiredModelBuffers_ = buffers.next;
         residentModelBytes_ -= buffers.bytes;
-        buffers.release();
+        buffers.release(activeVao_);
         buffers.next = freeModelBuffers_;
         freeModelBuffers_ = slot;
     }
@@ -716,9 +729,10 @@ GlesSprites::~GlesSprites()
     glDeleteProgram(destinationRead_.id);
     glDeleteProgram(modelPlain_.pipe.id);
     glDeleteProgram(modelDestinationRead_.pipe.id);
-    glDeleteProgram(modelUploaded_.pipe.id);
+    for (auto &program : modelUploaded_)
+        glDeleteProgram(program.pipe.id);
     for (auto &buffers : modelBuffers_)
-        buffers.release();
+        buffers.release(activeVao_);
 }
 
 bool GlesSprites::init()
@@ -749,7 +763,7 @@ bool GlesSprites::init()
     static_assert(offsetof(GsVertex, v) == offsetof(GsVertex, u) + sizeof(uint16_t));
     glGenVertexArrays(1, &vao_);
     glGenBuffers(1, &buffer_);
-    glBindVertexArray(vao_);
+    bind_vertex_array(vao_);
     glBindBuffer(GL_ARRAY_BUFFER, buffer_);
     glVertexAttribIPointer(0, 2, GL_UNSIGNED_SHORT, stride, reinterpret_cast<const void *>(offsetof(GsVertex, x)));
     glVertexAttribIPointer(1, 2, GL_UNSIGNED_SHORT, stride,
@@ -766,7 +780,7 @@ bool GlesSprites::init()
         glVertexAttribDivisor(i, 1);
     }
     glGenVertexArrays(1, &triangleVao_);
-    glBindVertexArray(triangleVao_);
+    bind_vertex_array(triangleVao_);
     glBindBuffer(GL_ARRAY_BUFFER, buffer_);
     glGenBuffers(1, &indexBuffer_);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBuffer_);
@@ -785,7 +799,7 @@ bool GlesSprites::init()
         glDeleteVertexArrays(1, &triangleVao_);
         glDeleteProgram(program);
         glDeleteProgram(destination);
-        buffer_ = indexBuffer_ = vao_ = triangleVao_ = 0;
+        buffer_ = indexBuffer_ = vao_ = triangleVao_ = activeVao_ = 0;
         return false;
     }
     init_program(plain_, program);
@@ -844,23 +858,27 @@ bool GlesSprites::init_model_programs()
     return true;
 }
 
-GlesSprites::ModelProgram &GlesSprites::use_model_program(const Texture *texture, const Blend *blend)
+GlesSprites::ModelProgram &GlesSprites::use_model_program(const Texture *texture, const Alpha &alpha,
+                                                         const Blend *blend, const ModelDraw &model)
 {
     if (blend)
         return modelDestinationRead_;
-    // One optional program for the ordinary uploaded path. Destination reads,
-    // render targets, replacements, and anisotropic draws keep the generic programs.
     if (!texture || !texture->id || texture->sourceW != 0 || texture->replacement.w != 0 ||
         texture->anisotropy > 1)
         return modelPlain_;
-    if (!modelUploadedAttempted_) {
-        modelUploadedAttempted_ = true;
+
+    // Keep early depth rejection available for opaque resident draws.
+    const bool noDiscard = alpha.gate == pgl::gs::AlphaGate::None && alpha.scanmask < 2 &&
+                           model.part.hideOn == 0.0f;
+    auto &program = modelUploaded_[noDiscard];
+    if (!modelUploadedAttempted_[noDiscard]) {
+        modelUploadedAttempted_[noDiscard] = true;
         const auto id = link(compile(GL_VERTEX_SHADER, kModelVertex),
-                             compile(GL_FRAGMENT_SHADER, kFragment, kUploaded));
+                             compile(GL_FRAGMENT_SHADER, kFragment, noDiscard ? kUploadedNoDiscard : kUploaded));
         if (id)
-            init_model_program(modelUploaded_, id);
+            init_model_program(program, id);
     }
-    return modelUploaded_.pipe.id ? modelUploaded_ : modelPlain_;
+    return program.pipe.id ? program : modelPlain_;
 }
 
 void GlesSprites::init_model_program(ModelProgram &p, GLuint id)
@@ -920,6 +938,14 @@ void GlesSprites::bind_program(GLuint id)
     }
 }
 
+void GlesSprites::bind_vertex_array(GLuint id)
+{
+    if (activeVao_ != id) {
+        glBindVertexArray(id);
+        activeVao_ = id;
+    }
+}
+
 GlesSprites::Program &GlesSprites::use_program(const Blend *blend)
 {
     auto &p = blend ? destinationRead_ : plain_;
@@ -964,7 +990,7 @@ void GlesSprites::draw(const pgl::prim::GsVertex *pairs, GLsizei spriteCount, co
     p.gouraud.set<glUniform1i>(false);
     p.fogColor.set<glUniform4f>(0, 0, 0, 0);
     fragment_state(p, texture, alpha, blend);
-    glBindVertexArray(vao_);
+    bind_vertex_array(vao_);
     glBindBuffer(GL_ARRAY_BUFFER, buffer_);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(spriteCount) * 2 * sizeof(*pairs), pairs, GL_STREAM_DRAW);
     glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, spriteCount);
@@ -975,7 +1001,7 @@ void GlesSprites::load_triangles(const Vertex *vertices, GLsizei count, const ui
     glBindBuffer(GL_ARRAY_BUFFER, buffer_);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(count) * sizeof(*vertices), vertices, GL_STREAM_DRAW);
     if (indexCount) {
-        glBindVertexArray(triangleVao_);
+        bind_vertex_array(triangleVao_);
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(indexCount) * sizeof(*indices), indices, GL_STREAM_DRAW);
     }
 }
@@ -1009,7 +1035,7 @@ bool GlesSprites::load_model_geometry(ModelGeometry &geometry, const gt3vif::Mes
     buffers.bytes = bytes;
     glGenVertexArrays(1, &buffers.vao);
     glGenBuffers(2, buffers.buffers);
-    glBindVertexArray(buffers.vao);
+    bind_vertex_array(buffers.vao);
     glBindBuffer(GL_ARRAY_BUFFER, buffers.buffers[0]);
     glBufferData(GL_ARRAY_BUFFER, mesh.vertices.size() * sizeof(gt3vif::Vertex), mesh.vertices.data(), GL_STATIC_DRAW);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers.buffers[1]);
@@ -1034,7 +1060,7 @@ bool GlesSprites::load_model_geometry(ModelGeometry &geometry, const gt3vif::Mes
     const auto error = glGetError();
     if (error != GL_NO_ERROR || !buffers.vao || !buffers.buffers[0] || !buffers.buffers[1]) {
         pclog::write("GLES: resident model upload failed (0x%04X)", error);
-        buffers.release();
+        buffers.release(activeVao_);
         return false;
     }
 
@@ -1056,7 +1082,7 @@ void GlesSprites::draw_triangles(GLenum mode, GLint first, GLsizei count, bool g
                                  const Alpha &alpha, const Blend *blend, bool indexed, const pgl::gs::FogCol *fog,
                                  const FlareSample *flare, const ModelDraw *model)
 {
-    auto *modelProgram = model ? &use_model_program(texture, blend) : nullptr;
+    auto *modelProgram = model ? &use_model_program(texture, alpha, blend, *model) : nullptr;
     auto &p = modelProgram ? modelProgram->pipe : use_program(blend);
     if (modelProgram) {
         bind_program(p.id);
@@ -1080,7 +1106,7 @@ void GlesSprites::draw_triangles(GLenum mode, GLint first, GLsizei count, bool g
     else
         p.fogColor.set<glUniform4f>(0, 0, 0, 0);
     fragment_state(p, texture, &alpha, blend);
-    glBindVertexArray(model ? modelBuffers_[model->geometry.slot_ - 1].vao : triangleVao_);
+    bind_vertex_array(model ? modelBuffers_[model->geometry.slot_ - 1].vao : triangleVao_);
     if (model || indexed)
         glDrawElements(mode, count, GL_UNSIGNED_INT,
                        reinterpret_cast<const void *>(static_cast<uintptr_t>(first) * sizeof(uint32_t)));
@@ -1090,10 +1116,10 @@ void GlesSprites::draw_triangles(GLenum mode, GLint first, GLsizei count, bool g
 
 void GlesSprites::fragment_state(Program &p, const Texture *texture, const Alpha *alpha, const Blend *blend)
 {
-    if (alpha)
+    if (alpha && alpha->gate != pgl::gs::AlphaGate::None)
         p.alphaTest.set<glUniform4i>(alpha->gate, alpha->compare, alpha->reference, alpha->forceHighBit);
     else
-        p.alphaTest.set<glUniform4i>(0, 0, 0, 0);
+        p.alphaTest.set<glUniform4i>(0, 0, 0, alpha && alpha->forceHighBit);
     p.frame16.set<glUniform1i>(alpha && alpha->frame16);
     if (alpha && alpha->scanmask >= 2)
         p.scanmask.set<glUniform3f>(alpha->scanmask, alpha->rowScale, alpha->targetHeight);
@@ -1160,7 +1186,7 @@ bool GlesSprites::begin_effect(GLuint source, int mode)
     glDisable(GL_STENCIL_TEST);
     glDisable(GL_SCISSOR_TEST);
     glDepthMask(GL_FALSE);
-    glBindVertexArray(triangleVao_);
+    bind_vertex_array(triangleVao_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, source);
     glUniform1i(effectMode_, mode);

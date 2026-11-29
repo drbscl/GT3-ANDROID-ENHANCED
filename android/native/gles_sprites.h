@@ -14,6 +14,7 @@
 
 // GS sprite pairs and projected triangles. The caller owns depth, scissor
 // and the framebuffer, and keeps this object's context current.
+// Program and vertex array bindings are owned by this renderer.
 class GlesSprites {
 public:
     GlesSprites() = default;
@@ -159,29 +160,31 @@ private:
         GLuint vao = 0, buffers[2]{};
         std::size_t bytes = 0;
         std::size_t next = 0;
-        void release();
+        void release(GLuint &activeVao);
     };
     bool init_model_programs();
     void init_model_program(ModelProgram &p, GLuint id);
-    ModelProgram &use_model_program(const Texture *texture, const Blend *blend);
+    ModelProgram &use_model_program(const Texture *texture, const Alpha &alpha,
+                                    const Blend *blend, const ModelDraw &model);
     static void model_state(ModelProgram &p, const ModelDraw &model, bool fog);
     void retire_model_geometry(std::size_t slot);
     void release_retired_models();
     void init_program(Program &p, GLuint id);
     void bind_program(GLuint id);
+    void bind_vertex_array(GLuint id);
     Program &use_program(const Blend *blend);
     bool begin_effect(GLuint source, int effect);
     static void fragment_state(Program &p, const Texture *texture, const Alpha *alpha, const Blend *blend);
     Program plain_{}, destinationRead_{};
-    ModelProgram modelPlain_{}, modelDestinationRead_{}, modelUploaded_{};
+    ModelProgram modelPlain_{}, modelDestinationRead_{}, modelUploaded_[2]{};
     bool modelProgramAttempted_ = false;
-    bool modelUploadedAttempted_ = false;
+    bool modelUploadedAttempted_[2]{};
     std::vector<ModelBuffers> modelBuffers_;
     std::vector<uint32_t> modelIndices_;
     std::size_t retiredModelBuffers_ = 0, freeModelBuffers_ = 0;
     std::size_t residentModelBytes_ = 0;
     GLuint vao_ = 0, triangleVao_ = 0;
-    GLuint activeProgram_ = 0;
+    GLuint activeProgram_ = 0, activeVao_ = 0;
     GLuint buffer_ = 0, indexBuffer_ = 0;
     GLuint destination_ = 0;
     int destinationW_ = 0, destinationH_ = 0;
