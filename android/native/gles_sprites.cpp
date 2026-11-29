@@ -207,6 +207,12 @@ constexpr const char *kFetch = "#version 300 es\n"
 constexpr const char *kFetchNoDiscard = "#version 300 es\n"
     "#extension GL_EXT_shader_framebuffer_fetch : require\n"
     "#define GT3_DESTINATION_READ\n#define GT3_FRAMEBUFFER_FETCH\n#define GT3_NO_DISCARD\n";
+constexpr const char *kFetchUploaded = "#version 300 es\n"
+    "#extension GL_EXT_shader_framebuffer_fetch : require\n"
+    "#define GT3_DESTINATION_READ\n#define GT3_FRAMEBUFFER_FETCH\n#define GT3_UPLOADED_TEXTURE\n";
+constexpr const char *kFetchUploadedNoDiscard = "#version 300 es\n"
+    "#extension GL_EXT_shader_framebuffer_fetch : require\n"
+    "#define GT3_DESTINATION_READ\n#define GT3_FRAMEBUFFER_FETCH\n#define GT3_UPLOADED_TEXTURE\n#define GT3_NO_DISCARD\n";
 
 constexpr const char *kFragment = R"(
 precision highp float;
@@ -219,13 +225,11 @@ in vec2 fogHide;
 uniform vec4 fogColor;
 uniform highp sampler2D tex;
 uniform ivec4 tfx; // function, use alpha, full vertex colour, mag/min filter bits then anisotropic limit
-#ifdef GT3_UPLOADED_TEXTURE
-const ivec4 targetShape = ivec4(0);
-#else
+#ifndef GT3_UPLOADED_TEXTURE
 uniform ivec4 targetShape; // actual GS width/height, TEX0 width/height
-#endif
 uniform ivec4 replacementRegion;
 uniform ivec4 targetFormat; // PSM, TEXA TA0, TA1, AEM
+#endif
 uniform ivec3 wrapU, wrapV; // mode, minimum/mask, maximum/fix
 uniform ivec4 alphaTest; // gate, comparison, reference, force alpha high bit
 uniform bool frame16;
@@ -251,6 +255,7 @@ int wrap(int coord, int size, ivec3 mode) {
     return ((coord & mode.y) | mode.z) & (size - 1);
 }
 
+#ifndef GT3_UPLOADED_TEXTURE
 // Address a native tap without moving it to the center of a GS texel. GS
 // wrap/clamp and padded TEX0 regions still apply in their logical units.
 int targetAxis(int p, int logicalSize, int gsSize, int nativeSize, float scale, ivec3 mode) {
@@ -266,11 +271,7 @@ int targetAxis(int p, int logicalSize, int gsSize, int nativeSize, float scale, 
     return clamp(int((float(mapped) + fract(gs)) * scale), 0, nativeSize - 1);
 }
 
-vec4 readTexel(ivec2 uv, ivec2 logicalSize, ivec2 nativeSize, vec2 scale) {
-    if (targetShape.x == 0) {
-        ivec2 p = ivec2(wrap(uv.x, logicalSize.x, wrapU), wrap(uv.y, logicalSize.y, wrapV));
-        return texelFetch(tex, p, 0);
-    }
+vec4 readTargetTexel(ivec2 uv, ivec2 logicalSize, ivec2 nativeSize, vec2 scale) {
     ivec2 p = ivec2(targetAxis(uv.x, logicalSize.x, targetShape.x, nativeSize.x, scale.x, wrapU),
                     targetAxis(uv.y, logicalSize.y, targetShape.y, nativeSize.y, scale.y, wrapV));
     if (any(lessThan(p, ivec2(0)))) return vec4(0);
@@ -302,6 +303,16 @@ vec4 readTexel(ivec2 uv, ivec2 logicalSize, ivec2 nativeSize, vec2 scale) {
     }
     return c;
 }
+#endif
+
+vec4 readTexel(ivec2 uv, ivec2 logicalSize, ivec2 nativeSize, vec2 scale) {
+#ifndef GT3_UPLOADED_TEXTURE
+    if (targetShape.x != 0)
+        return readTargetTexel(uv, logicalSize, nativeSize, scale);
+#endif
+    ivec2 p = ivec2(wrap(uv.x, logicalSize.x, wrapU), wrap(uv.y, logicalSize.y, wrapV));
+    return texelFetch(tex, p, 0);
+}
 
 vec4 sampleColor(vec2 pixel, int samplingFilter, ivec2 logicalSize, ivec2 nativeSize, vec2 scale) {
     if (samplingFilter == 0)
@@ -315,19 +326,23 @@ vec4 sampleColor(vec2 pixel, int samplingFilter, ivec2 logicalSize, ivec2 native
                    readTexel(xy + 1, logicalSize, nativeSize, scale), weight.x), weight.y);
 }
 
+#ifndef GT3_UPLOADED_TEXTURE
 int footprintTaps(float lx, float ly, int limit) {
     float minorLength = max(1.0, min(lx, ly));
     return int(min(float(limit), ceil(max(lx, ly) / minorLength)));
 }
+#endif
 
 vec4 sampleGS() {
+    ivec2 nativeSize = textureSize(tex, 0);
+    int mag = tfx.w & 1, minification = (tfx.w >> 1) & 1;
 #ifdef GT3_UPLOADED_TEXTURE
-    const int anisotropy = 1;
+    ivec2 logicalSize = nativeSize;
+    const vec2 scale = vec2(1);
+    vec2 pixel = texel;
+    const bool anisotropicMinification = false;
 #else
     int anisotropy = tfx.w >> 2;
-#endif
-    int mag = tfx.w & 1, minification = (tfx.w >> 1) & 1;
-    ivec2 nativeSize = textureSize(tex, 0);
     if (targetShape.x < 0) {
         vec2 region = vec2(replacementRegion.zw);
         vec2 uv = (texel - vec2(replacementRegion.xy)) / region;
@@ -356,14 +371,17 @@ vec4 sampleGS() {
     ivec2 logicalSize = targetShape.x != 0 ? targetShape.zw : nativeSize;
     vec2 scale = targetShape.x != 0 ? vec2(nativeSize) / vec2(targetShape.xy) : vec2(1);
     vec2 pixel = texel * scale;
+    bool anisotropicMinification = anisotropy > 1 && minification != 0;
+#endif
     vec2 dx = vec2(0), dy = vec2(0);
-    if (mag != minification || (anisotropy > 1 && minification != 0)) {
+    if (mag != minification || anisotropicMinification) {
         dx = dFdx(pixel);
         dy = dFdy(pixel);
     }
     float lx = dot(dx, dx), ly = dot(dy, dy);
     int filtering = max(lx, ly) > 1.0 ? minification : mag;
     vec4 centre = sampleColor(pixel, filtering, logicalSize, nativeSize, scale);
+#ifndef GT3_UPLOADED_TEXTURE
     if (anisotropy <= 1 || filtering == 0 || max(lx, ly) <= 1.0)
         return centre;
     int taps = footprintTaps(sqrt(lx), sqrt(ly), anisotropy);
@@ -380,6 +398,7 @@ vec4 sampleGS() {
         sum += vec4(tap.rgb * weight, weight);
     }
     if (sum.a > 0.0) centre.rgb = sum.rgb / sum.a;
+#endif
     return centre;
 }
 
@@ -658,6 +677,12 @@ bool has_extension(const char *wanted)
     }
     return false;
 }
+
+bool debug_enabled(const char *name)
+{
+    char value[PROP_VALUE_MAX]{};
+    return __system_property_get(name, value) == 0 || std::strcmp(value, "0") != 0;
+}
 } // namespace
 
 GlesSprites::ModelGeometry::~ModelGeometry()
@@ -798,8 +823,9 @@ GlesSprites::~GlesSprites()
     glDeleteProgram(modelPlain_.pipe.id);
     glDeleteProgram(modelDestinationRead_.pipe.id);
     glDeleteProgram(modelFetchNoDiscard_.pipe.id);
-    for (auto &program : modelUploaded_)
-        glDeleteProgram(program.pipe.id);
+    for (auto &variants : modelUploaded_)
+        for (auto &program : variants)
+            glDeleteProgram(program.pipe.id);
     for (auto &page : modelPages_)
         release_model_page(page);
 }
@@ -931,42 +957,52 @@ GlesSprites::ModelProgram &GlesSprites::use_model_program(const Texture *texture
                                                          const Blend *blend, const ModelDraw &model)
 {
     // Keep early depth rejection available when the GS cannot discard.
-    const bool noDiscard = alpha.gate == pgl::gs::AlphaGate::None && alpha.scanmask < 2 &&
-                           model.part.hideOn == 0.0f;
-    if (blend) {
-        if (framebufferFetch_ && noDiscard && blend->date < 0) {
-            static const bool fetchEarlyDepth = [] {
-                char value[PROP_VALUE_MAX]{};
-                return __system_property_get("debug.gt3.fetch_early_depth", value) == 0 ||
-                       std::strcmp(value, "0") != 0;
-            }();
-            if (!fetchEarlyDepth)
-                return modelDestinationRead_;
-            if (!modelFetchNoDiscardAttempted_) {
-                modelFetchNoDiscardAttempted_ = true;
-                const auto id = link(compile(GL_VERTEX_SHADER, kModelVertex),
-                                     compile(GL_FRAGMENT_SHADER, kFragment, kFetchNoDiscard));
-                if (id)
-                    init_model_program(modelFetchNoDiscard_, id);
-            }
-            if (modelFetchNoDiscard_.pipe.id)
-                return modelFetchNoDiscard_;
+    bool noDiscard = alpha.gate == pgl::gs::AlphaGate::None && alpha.scanmask < 2 &&
+                     model.part.hideOn == 0.0f;
+    const bool fetch = blend && framebufferFetch_;
+    bool specializeUploaded = !blend || fetch;
+    if (fetch) {
+        static const bool fetchUploaded = debug_enabled("debug.gt3.fetch_uploaded");
+        specializeUploaded = fetchUploaded;
+        if (noDiscard && blend->date < 0) {
+            static const bool fetchEarlyDepth = debug_enabled("debug.gt3.fetch_early_depth");
+            noDiscard = fetchEarlyDepth;
+        } else {
+            noDiscard = false;
         }
-        return modelDestinationRead_;
     }
-    if (!texture || !texture->id || texture->sourceW != 0 || texture->replacement.w != 0 ||
-        texture->anisotropy > 1)
-        return modelPlain_;
 
-    auto &program = modelUploaded_[noDiscard];
-    if (!modelUploadedAttempted_[noDiscard]) {
-        modelUploadedAttempted_[noDiscard] = true;
-        const auto id = link(compile(GL_VERTEX_SHADER, kModelVertex),
-                             compile(GL_FRAGMENT_SHADER, kFragment, noDiscard ? kUploadedNoDiscard : kUploaded));
-        if (id)
-            init_model_program(program, id);
+    if (specializeUploaded && texture && texture->id && texture->sourceW == 0 &&
+        texture->replacement.w == 0 && texture->anisotropy <= 1) {
+        auto &program = modelUploaded_[fetch][noDiscard];
+        auto &attempted = modelUploadedAttempted_[fetch][noDiscard];
+        if (!attempted) {
+            attempted = true;
+            constexpr const char *preambles[2][2] = {
+                {kUploaded, kUploadedNoDiscard},
+                {kFetchUploaded, kFetchUploadedNoDiscard},
+            };
+            const auto id = link(compile(GL_VERTEX_SHADER, kModelVertex),
+                                 compile(GL_FRAGMENT_SHADER, kFragment, preambles[fetch][noDiscard]));
+            if (id)
+                init_model_program(program, id);
+        }
+        if (program.pipe.id)
+            return program;
     }
-    return program.pipe.id ? program : modelPlain_;
+
+    if (fetch && noDiscard) {
+        if (!modelFetchNoDiscardAttempted_) {
+            modelFetchNoDiscardAttempted_ = true;
+            const auto id = link(compile(GL_VERTEX_SHADER, kModelVertex),
+                                 compile(GL_FRAGMENT_SHADER, kFragment, kFetchNoDiscard));
+            if (id)
+                init_model_program(modelFetchNoDiscard_, id);
+        }
+        if (modelFetchNoDiscard_.pipe.id)
+            return modelFetchNoDiscard_;
+    }
+    return blend ? modelDestinationRead_ : modelPlain_;
 }
 
 void GlesSprites::init_model_program(ModelProgram &p, GLuint id)

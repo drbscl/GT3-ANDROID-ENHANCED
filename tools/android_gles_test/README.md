@@ -36,11 +36,20 @@ mesh's location stays clear.
 On GLES implementations with coherent framebuffer fetch, two overlapping
 resident triangle pairs check the exact destination-alpha blend RGBA where
 the source passes depth and the original RGBA where it is occluded. The
-no-discard and generic (alpha test `Always`) model shaders must produce
-identical images. Only this case is skipped when the GLES context does not
-advertise `GL_EXT_shader_framebuffer_fetch`; an advertised extension that
-fails to initialize is a test failure. The integer blend and DATE cases
-still run through texture snapshots on contexts without coherent fetch.
+no-discard and regular (alpha test `Always`) model shaders must produce
+identical images. The uploaded-texture case checks every RGBA pixel for
+both the uploaded and generic samplers, covering four-tap magnification,
+point minification, GS region repeat, destination-alpha blending, and
+DATE with a source-alpha test and blend factor. These resident fetch cases
+are skipped when the GLES context does not advertise
+`GL_EXT_shader_framebuffer_fetch`; an advertised extension that fails to
+initialize is a test failure. The integer blend and DATE cases still run
+through texture snapshots on contexts without coherent fetch.
+
+For same-APK A/B, set `debug.gt3.fetch_uploaded` to `0` before launching
+the process to keep coherent fetch but use the generic sampler. The
+independent `debug.gt3.fetch_early_depth=0` setting selects the regular
+discard-capable shader whether or not uploaded specialization is enabled.
 
 The CSM1 palette case checks that reloading a rewritten palette changes
 only the affected color, while the texture indices and a second palette

@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <sys/system_properties.h>
 
 namespace {
 constexpr int kWidth = 64, kHeight = 32;
@@ -599,29 +600,15 @@ bool test_resident_geometry(GlesSprites &sprites)
     return true;
 }
 
+bool debug_enabled(const char *name)
+{
+    char value[PROP_VALUE_MAX]{};
+    return __system_property_get(name, value) == 0 || std::strcmp(value, "0") != 0;
+}
+
 bool test_resident_fetch_depth(GlesSprites &sprites)
 {
     constexpr char name[] = "resident coherent fetch blend with depth rejection";
-    constexpr char extension[] = "GL_EXT_shader_framebuffer_fetch";
-    GLint extensionCount = 0;
-    glGetIntegerv(GL_NUM_EXTENSIONS, &extensionCount);
-    bool coherentFetch = false;
-    for (GLint i = 0; i < extensionCount && !coherentFetch; ++i) {
-        const auto *entry = reinterpret_cast<const char *>(glGetStringi(GL_EXTENSIONS, i));
-        coherentFetch = entry && std::strcmp(entry, extension) == 0;
-    }
-    if (const GLenum error = glGetError(); error != GL_NO_ERROR) {
-        std::fprintf(stderr, "%s: GL error before fetch draw (0x%04x)\n", name, error);
-        return false;
-    }
-    if (!coherentFetch) {
-        std::printf("SKIP: %s (%s not advertised)\n", name, extension);
-        return true;
-    }
-    if (!sprites.framebuffer_fetch()) {
-        std::fprintf(stderr, "%s: advertised coherent fetch failed to initialize (see GT3 logcat)\n", name);
-        return false;
-    }
 
     constexpr Pixel dst{24, 201, 120, 96}, src{193, 100, 5, 193};
     // (Cs - Cd) * Ad >> 7, then add Cd; alpha is written from Cs.
@@ -660,7 +647,7 @@ bool test_resident_fetch_depth(GlesSprites &sprites)
     Image images[2];
     GLint programs[2]{};
     for (int pass = 0; pass < 2; ++pass) {
-        const char *label = pass == 0 ? "resident coherent fetch (no discard)" : "resident coherent fetch (generic)";
+        const char *label = pass == 0 ? "resident coherent fetch (no gate)" : "resident coherent fetch (alpha gate)";
         target.bind();
         glViewport(0, 0, kWidth, kHeight);
         glDisable(GL_SCISSOR_TEST);
@@ -691,8 +678,9 @@ bool test_resident_fetch_depth(GlesSprites &sprites)
                     return false;
     }
     // A compile failure can silently fall back to the generic program. Do not count that as coverage.
-    if (programs[0] == 0 || programs[1] == 0 || programs[0] == programs[1]) {
-        std::fprintf(stderr, "%s: expected distinct model programs (see GT3 logcat)\n", name);
+    if (programs[0] == 0 || programs[1] == 0 ||
+        (programs[0] != programs[1]) != debug_enabled("debug.gt3.fetch_early_depth")) {
+        std::fprintf(stderr, "%s: early-depth program selection did not match the property (see GT3 logcat)\n", name);
         return false;
     }
     if (images[0] != images[1]) {
@@ -701,6 +689,166 @@ bool test_resident_fetch_depth(GlesSprites &sprites)
     }
     std::printf("PASS: %s\n", name);
     return true;
+}
+
+bool test_resident_fetch_uploaded(GlesSprites &sprites)
+{
+    constexpr char name[] = "resident coherent fetch uploaded texture";
+    constexpr Pixel low{24, 201, 120, 96}, high{24, 201, 120, 160};
+    constexpr std::array<Pixel, 8> texels{{
+        {0, 0, 0, 0}, {255, 255, 255, 255}, {32, 64, 192, 96}, {224, 192, 32, 224},
+        {0, 0, 0, 0}, {255, 255, 255, 255}, {96, 128, 128, 96}, {160, 64, 96, 224},
+    }};
+    constexpr int xs[]{10, 11, 34, 35};
+    // V=0.75 mixes the first and second rows with weight 1/4. Region repeat
+    // maps S tap indices to 2 or 3; the minified triangle samples point.
+    constexpr Pixel samples[]{{108, 110, 128, 144}, {68, 90, 160, 112}, texels[2], texels[3]};
+    gt3vif::Mesh mesh;
+    mesh.attribs = gt3vif::ATTR_POS | gt3vif::ATTR_COLOR | gt3vif::ATTR_ST;
+    const auto triangle = [&](int x, float u, float du) {
+        append_model_triangle(mesh, x, 8, 0, {});
+        auto *corners = mesh.vertices.data() + mesh.batches.back().firstVertex;
+        for (int i = 0; i < 3; ++i) {
+            corners[i].st[0] = (u + (i == 1 ? 12 * du : 0)) / 4;
+            corners[i].st[1] = 0.75f / 2;
+        }
+    };
+    triangle(8, -0.875f, 0.5f); // S = 0.125, 0.625 at the probes
+    triangle(32, -2.75f, 1.5f); // S = 0.25, 1.75
+
+    GlesRenderTarget target(false);
+    GlesSprites::ModelGeometry geometry;
+    if (!target.resize(kWidth, kHeight) || !sprites.load_model_geometry(geometry, mesh)) {
+        std::fprintf(stderr, "%s: target or mesh upload failed (see GT3 logcat)\n", name);
+        return false;
+    }
+    PglrVu1 vu{};
+    vu.m[0] = vu.m[5] = vu.m[10] = vu.m[15] = 1;
+    vu.viewScale[0] = vu.viewScale[1] = 1;
+    vu.viewCenter[2] = 0x800000;
+    const PglrModelPart part{};
+    const GlesSprites::View view{0, 0, kWidth, kHeight, kWidth, kHeight};
+    const GlesSprites::ModelDraw model{geometry, vu, part, view, GlesSprites::ModelLight::Unlit,
+                                      0, gt3vif::modeFormat(mesh.mode), 4, 2};
+
+    GLuint id = 0;
+    glActiveTexture(GL_TEXTURE0);
+    glGenTextures(1, &id);
+    glBindTexture(GL_TEXTURE_2D, id);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels.data());
+
+    const bool fetchUploaded = debug_enabled("debug.gt3.fetch_uploaded");
+    const bool ok = [&] {
+        for (bool discard : {false, true}) {
+            const char *label = discard ? "uploaded fetch (DATE and As)" : "uploaded fetch (Ad, no gate)";
+            const GlesSprites::Blend blend{{0, 1, uint8_t(discard ? 0 : 1), 1, 0},
+                                           0, 0, false, true, discard ? 1 : -1};
+            const GlesSprites::Alpha alpha = discard ?
+                GlesSprites::Alpha{pgl::gs::AlphaGate::Pass, pgl::gs::Compare::Greater, 120} : GlesSprites::Alpha{};
+
+            Image expected{};
+            for (int y = 10; y <= 11; ++y) {
+                const Pixel dst = y == 10 ? low : high;
+                auto *row = expected.data() + (kHeight - 1 - y) * kWidth;
+                for (int x = 0; x < kWidth; ++x)
+                    row[x] = dst;
+                for (int i = 0; i < 4; ++i) {
+                    const Pixel src = samples[i];
+                    if (discard && (dst[3] < 128 || src[3] <= 120))
+                        continue;
+                    Pixel result = src;
+                    for (int c = 0; c < 3; ++c) {
+                        const int delta = (int(src[c]) - dst[c]) * (discard ? src[3] : dst[3]);
+                        const int blended = dst[c] + (delta >= 0 ? delta : delta - 127) / 128;
+                        result[c] = uint8_t(blended < 0 ? 0 : blended > 255 ? 255 : blended);
+                    }
+                    row[xs[i]] = result;
+                }
+            }
+
+            GLint programs[2]{};
+            for (int path = 0; path < 2; ++path) {
+                GlesSprites::Texture texture{id, {3, 2, 1, 2, 0, 1}, 1, true, false, true, 0};
+                // Force the generic sampler without changing effective taps: magnification
+                // is below one texel/pixel, and minification is point.
+                texture.anisotropy = path + 1;
+                target.bind();
+                glViewport(0, 0, kWidth, kHeight);
+                glDisable(GL_SCISSOR_TEST);
+                glDisable(GL_DEPTH_TEST);
+                glDisable(GL_STENCIL_TEST);
+                glDisable(GL_BLEND);
+                glDisable(GL_CULL_FACE);
+                glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+                glClearColor(0, 0, 0, 0);
+                glClear(GL_COLOR_BUFFER_BIT);
+                glEnable(GL_SCISSOR_TEST);
+                for (int y = 10; y <= 11; ++y) {
+                    glScissor(0, kHeight - 1 - y, kWidth, 1);
+                    const Pixel dst = y == 10 ? low : high;
+                    glClearColor(dst[0] / 255.0f, dst[1] / 255.0f, dst[2] / 255.0f, dst[3] / 255.0f);
+                    glClear(GL_COLOR_BUFFER_BIT);
+                }
+                for (int x : {xs[0], xs[2]}) {
+                    glScissor(x, kHeight - 12, 2, 2);
+                    sprites.draw_triangles(GL_TRIANGLES, 0, GLsizei(mesh.indices.size()), false, &texture,
+                                           alpha, &blend, true, nullptr, nullptr, &model);
+                }
+                glGetIntegerv(GL_CURRENT_PROGRAM, &programs[path]);
+                glDisable(GL_SCISSOR_TEST);
+                constexpr GlesRenderTarget::Rect rect{0, 0, kWidth, kHeight};
+                target.blit(0, rect, rect, GL_NEAREST);
+                Image image;
+                if (!read_display(image, label))
+                    return false;
+                for (int y = 0; y < kHeight; ++y)
+                    for (int x = 0; x < kWidth; ++x)
+                        if (!expect_pixel(image, label, x, y, expected[(kHeight - 1 - y) * kWidth + x]))
+                            return false;
+            }
+            // A silent link fallback would otherwise pass the pixel comparison.
+            if (programs[0] == 0 || programs[1] == 0 || (programs[0] != programs[1]) != fetchUploaded) {
+                std::fprintf(stderr, "%s: uploaded program selection did not match the property (see GT3 logcat)\n",
+                             label);
+                return false;
+            }
+        }
+        return true;
+    }();
+    glDeleteTextures(1, &id);
+    if (ok)
+        std::printf("PASS: %s (min/mag, region repeat, DATE, As and Ad)\n", name);
+    return ok;
+}
+
+bool test_resident_fetch(GlesSprites &sprites)
+{
+    constexpr char name[] = "resident coherent fetch";
+    constexpr char extension[] = "GL_EXT_shader_framebuffer_fetch";
+    GLint extensionCount = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &extensionCount);
+    bool coherentFetch = false;
+    for (GLint i = 0; i < extensionCount && !coherentFetch; ++i) {
+        const auto *entry = reinterpret_cast<const char *>(glGetStringi(GL_EXTENSIONS, i));
+        coherentFetch = entry && std::strcmp(entry, extension) == 0;
+    }
+    if (const GLenum error = glGetError(); error != GL_NO_ERROR) {
+        std::fprintf(stderr, "%s: GL error before fetch draw (0x%04x)\n", name, error);
+        return false;
+    }
+    if (!coherentFetch) {
+        std::printf("SKIP: %s (%s not advertised)\n", name, extension);
+        return true;
+    }
+    if (!sprites.framebuffer_fetch()) {
+        std::fprintf(stderr, "%s: advertised coherent fetch failed to initialize (see GT3 logcat)\n", name);
+        return false;
+    }
+    const bool depth = test_resident_fetch_depth(sprites);
+    const bool uploaded = test_resident_fetch_uploaded(sprites);
+    return depth && uploaded;
 }
 } // namespace
 
@@ -719,14 +867,14 @@ int main()
     const bool palette = test_indexed_palette_reload(*executor);
     const bool blend = test_integer_blend(*executor);
     const bool destination = test_destination_alpha_mask(*executor);
-    // Share one renderer so its lazy GL programs live across both resident cases.
+    // Share one renderer so its lazy GL programs live across the resident cases.
     GlesSprites sprites;
     if (!sprites.init()) {
         std::fprintf(stderr, "resident model tests: GLES setup failed (see GT3 logcat)\n");
         return 1;
     }
     const bool geometry = test_resident_geometry(sprites);
-    const bool fetchDepth = test_resident_fetch_depth(sprites);
+    const bool fetch = test_resident_fetch(sprites);
     return retail && perspective && workingSet && aliases && palette && blend && destination &&
-           geometry && fetchDepth ? 0 : 1;
+           geometry && fetch ? 0 : 1;
 }
