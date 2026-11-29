@@ -14,6 +14,8 @@ The in-game overlay follows [ARMSX2’s landscape touch layout](https://github.c
 
 **Settings → Race** sets the total grid size for eligible races (6–32 cars). Enable **Override Smaller Grids** to affect events that normally have two to five cars. Solo events are unchanged. For other settings and manager workflows, see the [launcher parity inventory](launcher-parity.md).
 
+Settings survive an app restart. Press **Apply** in slider editors to save the selected value; options and toggles save when selected. The launcher and game share one settings file, and the launcher reloads it when returning from the game.
+
 ## Build and install
 
 Use a JDK 17 or 21, Gradle 8.13, and an Android SDK with `platforms;android-35`, `build-tools;35.0.0`, `platform-tools`, `ndk;28.2.13676358`, and `cmake;3.31.6` installed. Set `ANDROID_HOME` to that SDK.
@@ -102,7 +104,7 @@ The native model readers expand retail car descriptions, VIF packets and GTM1 mo
 GLES draws prebuilt VIF model parts with the shared decoder, including morphed geometry, vertex colors, the original diffuse/specular and environment-map lighting blocks, and GS texture, alpha, fog and depth state. The model renderer uses the base texture level rather than GS mipmaps and only detects exactly coincident, non-morphed overlays. It does not emulate malformed VIF packets or arbitrary GS memory aliasing.
 The native visibility reader expands the retail course grids without copying their visible-part lists. In a standalone ARM64 emulator check, 15 grids from the PAL Laguna Seca, Midfield and Test Course files matched the packed data across 11,520 nearest-point queries.
 
-The ARM64 emulator booted the PAL v2.00 retail ISO (5,428 volume entries) from the launcher with and without the opening movie, then entered a live Mid-Field Time Attack. The debug APK rendered the race well below full speed in the emulator; this is a compatibility check, not a performance target.
+The ARM64 emulator booted the PAL v2.00 retail ISO from the launcher with and without the opening movie, then entered a live Mid-Field Time Attack.
 
 ## Graphics drivers and performance checks
 
@@ -113,14 +115,6 @@ Turnip is a Vulkan driver, not a replacement for this app's GLES driver. The app
 For performance comparisons, use signed non-debug builds and match the device, driver, internal and output dimensions, course, grid and camera. Super Speedway in Arcade → Single Race supports the expanded grid: choose **Settings → Race → Race Cars → 32 cars**, set **Display → Resolution Scale → 100%**, and check for `GLES: presented race internal 1920x1080` (on a 1080p device) and `PC: grid: place 32` in the game log.
 
 Discard mixed loading/gameplay intervals. Cross-check the game log against SurfaceFlinger presentation timestamps: a rejected frame can count toward the game's frame rate without appearing on screen. Software emulator results do not predict phone or handheld performance.
-
-In one matched ARM64 SwiftShader run at 1920×1080, five complete Mid-Field racing intervals averaged 0.49 fps before the changes and 0.53 fps after. This does not establish a meaningful gameplay speedup. The updated APK also raced at 1080p with the emulator's Apple M1 Pro host renderer, but still reported about 1–1.5 fps. The baseline session crashed in the menu on that driver, so there is no matched host-renderer comparison.
-
-The standalone decoder check matched scalar output in 1,716 cases and was 5.5–17.6× faster for the three measured GS formats (T8, T4, and CT32). This measures decoding only, not frame rate. Neither emulator exposed coherent framebuffer fetch; the RP6's stock Adreno 740 driver does.
-
-On the RP6, the signed build with resident model geometry, a larger bounded texture cache and the race texture fixes presented about 42 fps in a six-car Super Speedway run at 50% render scale (960×540 internal, 1920×1080 output, 120 Hz display, VSync off). That is not a native-1080p or 32-car performance result, and it does not reach 120 fps. The resident mesh shader matched the CPU path byte for byte in 48 standalone Adreno render cases covering morph colors, flat and Gouraud shading, lighting, fog and alpha testing.
-
-The Android emulator started and presented a 32-car Super Speedway race at 1920×1080 internal. Its trace showed 2,013–2,546 texture refreshes avoided per 16 frames by checking for byte-identical GS data after an overwrite. This is an upload-count check, not a hardware FPS or utilization measurement.
 
 For a renderer breakdown, run `adb shell atrace -b 49152 -t 6 -a org.gt3enhanced.android,org.gt3enhanced.android:game gfx sched freq > gt3-trace.txt` during the race. The `PGL Submit` slice and `GLES trace:` entries in logcat report renderer submission, draw counts and (on drivers that expose disjoint timer queries) sampled GPU timings.
 
