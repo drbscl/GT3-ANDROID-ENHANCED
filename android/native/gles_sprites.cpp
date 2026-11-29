@@ -9,8 +9,6 @@
 
 namespace {
 
-constexpr std::size_t kMaxResidentModelBytes = 64 * 1024 * 1024;
-
 bool replace_uniform_data(float *current, const float *next, std::size_t bytes)
 {
     if (std::memcmp(current, next, bytes) == 0)
@@ -680,35 +678,94 @@ void GlesSprites::ModelGeometry::reset() noexcept
     }
 }
 
-void GlesSprites::ModelBuffers::release(GLuint &activeVao)
+void GlesSprites::ModelPage::recycle(ModelRange range)
 {
-    if (vao) {
-        glDeleteVertexArrays(1, &vao);
-        if (activeVao == vao)
-            activeVao = 0;
+    const auto next = std::lower_bound(free.begin(), free.end(), range.begin,
+        [](const ModelRange &r, std::size_t begin) { return r.begin < begin; });
+    const bool joinsNext = next != free.end() && range.end == next->begin;
+    if (next != free.begin() && (next - 1)->end == range.begin) {
+        (next - 1)->end = joinsNext ? next->end : range.end;
+        if (joinsNext)
+            free.erase(next);
+    } else if (joinsNext) {
+        next->begin = range.begin;
+    } else {
+        free.insert(next, range);
     }
-    if (buffers[0] || buffers[1])
-        glDeleteBuffers(2, buffers);
-    vao = buffers[0] = buffers[1] = 0;
+}
+
+bool GlesSprites::init_model_page(ModelPage &page, std::size_t bytes)
+{
+    glGenVertexArrays(1, &page.vao);
+    glGenBuffers(1, &page.buffer);
+    if (page.vao && page.buffer) {
+        bind_vertex_array(page.vao);
+        // GLES allows one store to serve as both VBO and IBO. Each mesh
+        // then needs one contiguous free range rather than two matching holes.
+        glBindBuffer(GL_ARRAY_BUFFER, page.buffer);
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(bytes), nullptr, GL_STATIC_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, page.buffer);
+        using V = gt3vif::Vertex;
+        const auto attr = [](GLuint slot, GLint size, GLenum type, std::size_t offset) {
+            glVertexAttribPointer(slot, size, type, GL_FALSE, sizeof(V), reinterpret_cast<const void *>(offset));
+            glEnableVertexAttribArray(slot);
+        };
+        attr(0, 3, GL_FLOAT, offsetof(V, pos));
+        attr(1, 3, GL_FLOAT, offsetof(V, pos2));
+        attr(2, 3, GL_FLOAT, offsetof(V, nrm));
+        attr(3, 3, GL_FLOAT, offsetof(V, nrm2));
+        attr(4, 2, GL_FLOAT, offsetof(V, st));
+        attr(5, 2, GL_FLOAT, offsetof(V, st2));
+        attr(6, 4, GL_UNSIGNED_BYTE, offsetof(V, rgba));
+        attr(7, 4, GL_UNSIGNED_BYTE, offsetof(V, rgba2));
+        // The model shader only consumes the secondary fields in their morph formats.
+    }
+    const auto error = glGetError();
+    if (error != GL_NO_ERROR || !page.vao || !page.buffer) {
+        pclog::write("GLES: resident model page setup failed (0x%04X)", static_cast<unsigned>(error));
+        release_model_page(page);
+        return false;
+    }
+    page.capacity = bytes;
+    page.free.push_back({0, bytes});
+    modelPageBytes_ += bytes;
+    return true;
+}
+
+void GlesSprites::release_model_page(ModelPage &page)
+{
+    // GL retains the deleted objects as needed for already submitted draws.
+    if (page.vao) {
+        glDeleteVertexArrays(1, &page.vao);
+        if (activeVao_ == page.vao)
+            activeVao_ = 0;
+    }
+    if (page.buffer)
+        glDeleteBuffers(1, &page.buffer);
+    modelPageBytes_ -= page.capacity;
+    page = {};
 }
 
 void GlesSprites::retire_model_geometry(std::size_t slot)
 {
     // Model load/write notifications may run without the EGL context.
-    modelBuffers_[slot - 1].next = retiredModelBuffers_;
-    retiredModelBuffers_ = slot;
+    modelAllocations_[slot - 1].next = retiredModelAllocations_;
+    retiredModelAllocations_ = slot;
 }
 
 void GlesSprites::release_retired_models()
 {
-    while (retiredModelBuffers_) {
-        const auto slot = retiredModelBuffers_;
-        auto &buffers = modelBuffers_[slot - 1];
-        retiredModelBuffers_ = buffers.next;
-        residentModelBytes_ -= buffers.bytes;
-        buffers.release(activeVao_);
-        buffers.next = freeModelBuffers_;
-        freeModelBuffers_ = slot;
+    while (retiredModelAllocations_) {
+        const auto slot = retiredModelAllocations_;
+        auto &allocation = modelAllocations_[slot - 1];
+        retiredModelAllocations_ = allocation.next;
+        auto &page = modelPages_[allocation.page];
+        if (--page.live == 0)
+            release_model_page(page);
+        else
+            page.recycle(allocation.range);
+        allocation.next = freeModelAllocations_;
+        freeModelAllocations_ = slot;
     }
 }
 
@@ -731,8 +788,8 @@ GlesSprites::~GlesSprites()
     glDeleteProgram(modelDestinationRead_.pipe.id);
     for (auto &program : modelUploaded_)
         glDeleteProgram(program.pipe.id);
-    for (auto &buffers : modelBuffers_)
-        buffers.release(activeVao_);
+    for (auto &page : modelPages_)
+        release_model_page(page);
 }
 
 bool GlesSprites::init()
@@ -1010,71 +1067,98 @@ bool GlesSprites::load_model_geometry(ModelGeometry &geometry, const gt3vif::Mes
 {
     if (geometry)
         return geometry.owner_ == this;
-    if (mesh.indices.empty() || !plain_.id || !init_model_programs())
+    if (mesh.vertices.empty() || mesh.indices.empty() || !plain_.id || !init_model_programs())
         return false;
 
     release_retired_models();
-    const auto bytes = mesh.vertices.size() * sizeof(gt3vif::Vertex) + mesh.indices.size() * sizeof(uint32_t);
-    if (bytes > kMaxResidentModelBytes - residentModelBytes_)
+    constexpr std::size_t stride = sizeof(gt3vif::Vertex);
+    if (mesh.vertices.size() > kMaxResidentModelBytes / stride)
         return false;
+    const auto vertexBytes = mesh.vertices.size() * stride;
+    if (mesh.indices.size() > (kMaxResidentModelBytes - vertexBytes) / sizeof(uint32_t))
+        return false;
+    const auto indexBytes = mesh.indices.size() * sizeof(uint32_t);
+    const auto bytes = vertexBytes + indexBytes;
+
+    // Align the vertex base to the static VAO's stride. Charge the leading
+    // padding to this allocation so retiring it restores the entire range.
+    const auto align_vertex = [](std::size_t offset) { return (offset + stride - 1) / stride * stride; };
+    ModelPage *page = nullptr, *unused = nullptr;
+    std::vector<ModelRange>::iterator range;
+    for (auto &candidate : modelPages_) {
+        if (!candidate.capacity) {
+            if (!unused)
+                unused = &candidate;
+            continue;
+        }
+        const auto fit = std::find_if(candidate.free.begin(), candidate.free.end(), [&](const ModelRange &r) {
+            return align_vertex(r.begin) + bytes <= r.end;
+        });
+        if (fit != candidate.free.end()) {
+            page = &candidate;
+            range = fit;
+            break;
+        }
+    }
+    if (!page) {
+        const auto available = kMaxResidentModelBytes - modelPageBytes_;
+        if (!unused || bytes > available ||
+            !init_model_page(*unused, std::max(bytes, std::min(kModelPageBytes, available))))
+            return false;
+        page = unused;
+        range = page->free.begin();
+    }
+
+    const auto vertexOffset = align_vertex(range->begin);
+    const auto indexOffset = vertexOffset + vertexBytes;
+    const auto baseVertex = static_cast<uint32_t>(vertexOffset / stride);
     const auto *indices = mesh.indices.data();
-    if (std::any_of(mesh.batches.begin(), mesh.batches.end(), [](const gt3vif::Batch &batch) {
+    if (baseVertex || std::any_of(mesh.batches.begin(), mesh.batches.end(), [](const gt3vif::Batch &batch) {
         return batch.indexCount && batch.firstVertex;
     })) {
-        // VIF batches append their indices in packet order. Rebase once,
-        // preserving both the batch's firstIndex and the provoking vertex.
+        // VIF batches append contiguous index spans in packet order. Add the
+        // batch and page vertex bases without touching the provoking vertex.
         modelIndices_.clear();
         modelIndices_.reserve(mesh.indices.size());
         for (const auto &batch : mesh.batches)
             for (uint32_t i = 0; i < batch.indexCount; ++i)
-                modelIndices_.push_back(indices[batch.firstIndex + i] + batch.firstVertex);
+                modelIndices_.push_back(indices[batch.firstIndex + i] + batch.firstVertex + baseVertex);
         indices = modelIndices_.data();
     }
 
-    ModelBuffers buffers;
-    buffers.bytes = bytes;
-    glGenVertexArrays(1, &buffers.vao);
-    glGenBuffers(2, buffers.buffers);
-    bind_vertex_array(buffers.vao);
-    glBindBuffer(GL_ARRAY_BUFFER, buffers.buffers[0]);
-    glBufferData(GL_ARRAY_BUFFER, mesh.vertices.size() * sizeof(gt3vif::Vertex), mesh.vertices.data(), GL_STATIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers.buffers[1]);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, mesh.indices.size() * sizeof(*indices), indices, GL_STATIC_DRAW);
-    using V = gt3vif::Vertex;
-    const auto attr = [](GLuint slot, GLint size, GLenum type, std::size_t offset) {
-        glVertexAttribPointer(slot, size, type, GL_FALSE, sizeof(V), reinterpret_cast<const void *>(offset));
-        glEnableVertexAttribArray(slot);
-    };
-    attr(0, 3, GL_FLOAT, offsetof(V, pos));
-    attr(2, 3, GL_FLOAT, offsetof(V, nrm));
-    attr(4, 2, GL_FLOAT, offsetof(V, st));
-    attr(6, 4, GL_UNSIGNED_BYTE, offsetof(V, rgba));
-    const auto format = gt3vif::modeFormat(mesh.mode);
-    if (format == gt3vif::FMT_MORPH_COLOR || format == gt3vif::FMT_MORPH_FLOAT) {
-        attr(1, 3, GL_FLOAT, offsetof(V, pos2));
-        attr(3, 3, GL_FLOAT, offsetof(V, nrm2));
-        attr(5, 2, GL_FLOAT, offsetof(V, st2));
-        if (format == gt3vif::FMT_MORPH_COLOR)
-            attr(7, 4, GL_UNSIGNED_BYTE, offsetof(V, rgba2));
-    }
+    // SubData is a synchronized GL update, unlike an UNSYNCHRONIZED map:
+    // an earlier draw may still be reading a retired and now reused range.
+    glBindBuffer(GL_ARRAY_BUFFER, page->buffer);
+    glBufferSubData(GL_ARRAY_BUFFER, static_cast<GLintptr>(vertexOffset),
+                    static_cast<GLsizeiptr>(vertexBytes), mesh.vertices.data());
+    glBufferSubData(GL_ARRAY_BUFFER, static_cast<GLintptr>(indexOffset),
+                    static_cast<GLsizeiptr>(indexBytes), indices);
     const auto error = glGetError();
-    if (error != GL_NO_ERROR || !buffers.vao || !buffers.buffers[0] || !buffers.buffers[1]) {
-        pclog::write("GLES: resident model upload failed (0x%04X)", error);
-        buffers.release(activeVao_);
+    if (error != GL_NO_ERROR) {
+        pclog::write("GLES: resident model upload failed (0x%04X)", static_cast<unsigned>(error));
+        if (!page->live)
+            release_model_page(*page);
         return false;
     }
 
-    if (freeModelBuffers_) {
-        geometry.slot_ = freeModelBuffers_;
-        auto &slot = modelBuffers_[freeModelBuffers_ - 1];
-        freeModelBuffers_ = slot.next;
-        slot = buffers;
+    const auto end = indexOffset + indexBytes;
+    const ModelAllocation allocation{{range->begin, end}, static_cast<std::size_t>(page - modelPages_.data()),
+                                     indexOffset};
+    if (freeModelAllocations_) {
+        geometry.slot_ = freeModelAllocations_;
+        auto &slot = modelAllocations_[freeModelAllocations_ - 1];
+        freeModelAllocations_ = slot.next;
+        slot = allocation;
     } else {
-        modelBuffers_.push_back(buffers);
-        geometry.slot_ = modelBuffers_.size();
+        modelAllocations_.push_back(allocation);
+        geometry.slot_ = modelAllocations_.size();
     }
+    if (end == range->end)
+        page->free.erase(range);
+    else
+        range->begin = end;
+    ++page->live;
     geometry.owner_ = this;
-    residentModelBytes_ += bytes;
     return true;
 }
 
@@ -1106,10 +1190,17 @@ void GlesSprites::draw_triangles(GLenum mode, GLint first, GLsizei count, bool g
     else
         p.fogColor.set<glUniform4f>(0, 0, 0, 0);
     fragment_state(p, texture, &alpha, blend);
-    bind_vertex_array(model ? modelBuffers_[model->geometry.slot_ - 1].vao : triangleVao_);
+    std::size_t indexOffset = 0;
+    if (model) {
+        const auto &allocation = modelAllocations_[model->geometry.slot_ - 1];
+        bind_vertex_array(modelPages_[allocation.page].vao);
+        indexOffset = allocation.indexOffset;
+    } else {
+        bind_vertex_array(triangleVao_);
+    }
     if (model || indexed)
         glDrawElements(mode, count, GL_UNSIGNED_INT,
-                       reinterpret_cast<const void *>(static_cast<uintptr_t>(first) * sizeof(uint32_t)));
+                       reinterpret_cast<const void *>(indexOffset + static_cast<std::size_t>(first) * sizeof(uint32_t)));
     else
         glDrawArrays(mode, first, count);
 }

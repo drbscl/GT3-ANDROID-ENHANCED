@@ -22,6 +22,12 @@ The integer blend case checks unblended source and destination baselines,
 source-only blending with truncation and saturation, a destination-alpha
 equation, stored source alpha, and PABE's low-alpha bypass.
 
+The resident model case draws two independently colored meshes in one scene,
+including a batch that starts after earlier vertices and indices and morphs
+both position and color. It then retires one mesh and draws the surviving and
+replacement meshes together, checking the display colors and that the retired
+mesh's location stays clear.
+
 Build with the Android NDK and Ninja, then select an Android serial you own
 with GLES 3 support (use `adb devices` to identify it):
 

@@ -122,6 +122,17 @@ void setup_target(pglr::CmdList &list, uint32_t framePage)
     write_reg(list, 0x1a, 1); // PRMODECONT: attributes from PRIM
 }
 
+bool read_display(Image &pixels, const char *name)
+{
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glReadPixels(0, 0, kWidth, kHeight, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    if (const GLenum error = glGetError(); error != GL_NO_ERROR) {
+        std::fprintf(stderr, "%s: display readback failed (GL 0x%04x)\n", name, error);
+        return false;
+    }
+    return true;
+}
+
 bool submit_read(GlesSpriteExecutor &executor, const pglr::CmdList &list, uint32_t framePage,
                  Image &pixels, const char *name)
 {
@@ -136,13 +147,7 @@ bool submit_read(GlesSpriteExecutor &executor, const pglr::CmdList &list, uint32
         std::fprintf(stderr, "%s: display blit failed (see GT3 logcat)\n", name);
         return false;
     }
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-    glReadPixels(0, 0, kWidth, kHeight, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    if (const GLenum error = glGetError(); error != GL_NO_ERROR) {
-        std::fprintf(stderr, "%s: display readback failed (GL 0x%04x)\n", name, error);
-        return false;
-    }
-    return true;
+    return read_display(pixels, name);
 }
 
 bool expect_pixel(const Image &image, const char *name, int x, int y, Pixel expected)
@@ -363,6 +368,116 @@ bool test_snapshot_aliases(GlesSpriteExecutor &executor)
     std::printf("PASS: raw snapshot aliases, restored and shared texels after budget pressure\n");
     return true;
 }
+
+void append_model_triangle(gt3vif::Mesh &mesh, float x, float y, uint32_t firstCorner,
+                           const Pixel &color, float morphShift = 0, const Pixel &morphColor = {})
+{
+    gt3vif::Batch batch{};
+    batch.firstVertex = uint32_t(mesh.vertices.size());
+    batch.vertexCount = 9;
+    batch.firstIndex = uint32_t(mesh.indices.size());
+    batch.indexCount = 3;
+    batch.prim = gt3vif::PRIM_TRIANGLE;
+    gt3vif::Vertex vertex{};
+    vertex.pos[0] = x;
+    vertex.pos[1] = y;
+    vertex.pos2[0] = x + morphShift;
+    vertex.pos2[1] = y;
+    std::memcpy(vertex.rgba, color.data(), color.size());
+    std::memcpy(vertex.rgba2, morphColor.data(), morphColor.size());
+    // Each mesh uses different indices. The other vertices coincide at the
+    // first corner, so drawing with another mesh's indices cannot pass.
+    mesh.vertices.resize(batch.firstVertex + batch.vertexCount, vertex);
+    auto *corners = mesh.vertices.data() + batch.firstVertex + firstCorner;
+    corners[1].pos[0] += 12;
+    corners[1].pos2[0] += 12;
+    corners[2].pos[1] += 12;
+    corners[2].pos2[1] += 12;
+    // Match the executor's upload input: batch-relative, kicking vertex last.
+    mesh.indices.insert(mesh.indices.end(), {firstCorner, firstCorner + 1, firstCorner + 2});
+    mesh.batches.push_back(batch);
+}
+
+bool test_resident_geometry()
+{
+    GlesSprites sprites;
+    GlesRenderTarget target(false);
+    constexpr char name[] = "resident model geometry";
+    if (!sprites.init() || !target.resize(kWidth, kHeight)) {
+        std::fprintf(stderr, "%s: GLES setup failed (see GT3 logcat)\n", name);
+        return false;
+    }
+    gt3vif::Mesh retired, survivor, replacement;
+    retired.attribs = replacement.attribs = gt3vif::ATTR_POS | gt3vif::ATTR_COLOR;
+    survivor.attribs = retired.attribs | gt3vif::ATTR_MORPH;
+    survivor.mode = gt3vif::FMT_MORPH_COLOR << 5;
+    constexpr Pixel red{220, 30, 40, 160}, green{30, 210, 60, 128}, blue{40, 80, 220, 192};
+    append_model_triangle(retired, 4, 4, 0, red);
+    append_model_triangle(survivor, 20, 4, 0, red, 0, red); // Not submitted.
+    append_model_triangle(survivor, 38, 4, 3, {20, 180, 40, 128}, 12, {40, 240, 80, 128});
+    append_model_triangle(replacement, 24, 18, 6, blue);
+
+    PglrVu1 vu{};
+    vu.m[0] = vu.m[5] = vu.m[10] = vu.m[15] = 1;
+    vu.viewScale[0] = vu.viewScale[1] = 1;
+    vu.viewCenter[2] = 0x800000; // Midrange GS Z24.
+    const GlesSprites::View view{0, 0, kWidth, kHeight, kWidth, kHeight};
+    const auto draw = [&](const GlesSprites::ModelGeometry &geometry, const gt3vif::Mesh &mesh, float morphWeight) {
+        PglrModelPart part{};
+        part.morphWeight = morphWeight;
+        const GlesSprites::ModelDraw model{geometry, vu, part, view, GlesSprites::ModelLight::Unlit,
+                                          0, gt3vif::modeFormat(mesh.mode)};
+        const auto &batch = mesh.batches.back();
+        sprites.draw_triangles(GL_TRIANGLES, batch.firstIndex, batch.indexCount, false, nullptr, {}, nullptr,
+                               true, nullptr, nullptr, &model);
+    };
+    const auto clear = [&] {
+        target.bind();
+        glViewport(0, 0, kWidth, kHeight);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        glDisable(GL_CULL_FACE);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glClearColor(0, 0, 0, 0);
+        glClear(GL_COLOR_BUFFER_BIT);
+    };
+    Image image;
+    const auto verify = [&](const char *pass, Pixel oldPixel, Pixel newPixel) {
+        constexpr GlesRenderTarget::Rect rect{0, 0, kWidth, kHeight};
+        target.blit(0, rect, rect, GL_NEAREST);
+        return read_display(image, pass) &&
+               expect_pixel(image, pass, 7, 7, oldPixel) &&
+               expect_pixel(image, pass, 50, 7, green) && // Inside the morphed triangle.
+               expect_pixel(image, pass, 27, 21, newPixel) &&
+               expect_pixel(image, pass, 23, 7, {}) && // The leading batch is skipped.
+               expect_pixel(image, pass, 40, 7, {});   // Inside only the unmorphed triangle.
+    };
+    GlesSprites::ModelGeometry oldGeometry, survivorGeometry, newGeometry;
+    if (!sprites.load_model_geometry(oldGeometry, retired) ||
+        !sprites.load_model_geometry(survivorGeometry, survivor)) {
+        std::fprintf(stderr, "%s: initial mesh upload failed (see GT3 logcat)\n", name);
+        return false;
+    }
+    clear();
+    draw(survivorGeometry, survivor, 0.5f);
+    draw(oldGeometry, retired, 0);
+    if (!verify("resident model geometry, initial pass", red, {}))
+        return false;
+
+    oldGeometry.reset();
+    if (!sprites.load_model_geometry(newGeometry, replacement)) {
+        std::fprintf(stderr, "%s: replacement mesh upload failed (see GT3 logcat)\n", name);
+        return false;
+    }
+    clear();
+    draw(survivorGeometry, survivor, 0.5f);
+    draw(newGeometry, replacement, 0);
+    if (!verify("resident model geometry, after retirement", {}, blue))
+        return false;
+    std::printf("PASS: %s (offset batch, color/position morph, and retirement)\n", name);
+    return true;
+}
 } // namespace
 
 int main()
@@ -378,5 +493,6 @@ int main()
     const bool workingSet = test_working_set(*executor);
     const bool aliases = test_snapshot_aliases(*executor);
     const bool blend = test_integer_blend(*executor);
-    return retail && perspective && workingSet && aliases && blend ? 0 : 1;
+    const bool geometry = test_resident_geometry();
+    return retail && perspective && workingSet && aliases && blend && geometry ? 0 : 1;
 }

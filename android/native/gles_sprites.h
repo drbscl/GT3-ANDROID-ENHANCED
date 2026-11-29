@@ -76,7 +76,7 @@ public:
                         GLsizei indexCount = 0);
 
     // Keep the handle in the decoded mesh cache, with a lifetime shorter than
-    // this renderer's. Reset only retires the object; it needn't have GL current.
+    // this renderer's. Reset only retires the allocation; it needn't have GL current.
     class ModelGeometry {
     public:
         ModelGeometry() = default;
@@ -94,7 +94,7 @@ public:
         std::size_t slot_ = 0;
     };
     // The executor's decoder already rotates to GLES's last provoking vertex.
-    // Upload its batch-relative indices without changing that winding or order.
+    // Rebase its batch-relative indices without changing that winding or order.
     bool load_model_geometry(ModelGeometry &geometry, const gt3vif::Mesh &mesh);
     enum class ModelLight { Unlit, Diffuse, Spec2, Spec4, Constant, Local, EnvSphere, EnvPanorama };
     struct ModelDraw {
@@ -108,7 +108,7 @@ public:
         float texW = 1, texH = 1, overlay = 0;
     };
     struct FlareSample { GLuint texture = 0; GLint x = 0, y = 0; };
-    // With a model, first is an index into its full resident IBO, not the batch.
+    // With a model, first is relative to the mesh's index span, not the batch.
     void draw_triangles(GLenum mode, GLint first, GLsizei count, bool gouraud, const Texture *texture,
                         const Alpha &alpha, const Blend *blend, bool indexed = false,
                         const pgl::gs::FogCol *fog = nullptr, const FlareSample *flare = nullptr,
@@ -156,17 +156,28 @@ private:
         Uniform<GLint, 4> mode;
         float matrixValue[16]{}, paramsValue[24]{}, lightingValue[64]{};
     };
-    struct ModelBuffers {
-        GLuint vao = 0, buffers[2]{};
-        std::size_t bytes = 0;
-        std::size_t next = 0;
-        void release(GLuint &activeVao);
+    static constexpr std::size_t kModelPageBytes = 4 * 1024 * 1024;
+    static constexpr std::size_t kMaxResidentModelBytes = 64 * 1024 * 1024;
+    struct ModelRange {
+        std::size_t begin, end;
+    };
+    struct ModelPage {
+        GLuint vao = 0, buffer = 0;
+        std::size_t capacity = 0, live = 0;
+        std::vector<ModelRange> free; // sorted, disjoint and coalesced
+        void recycle(ModelRange range);
+    };
+    struct ModelAllocation {
+        ModelRange range;
+        std::size_t page, indexOffset, next = 0;
     };
     bool init_model_programs();
     void init_model_program(ModelProgram &p, GLuint id);
     ModelProgram &use_model_program(const Texture *texture, const Alpha &alpha,
                                     const Blend *blend, const ModelDraw &model);
     static void model_state(ModelProgram &p, const ModelDraw &model, bool fog);
+    bool init_model_page(ModelPage &page, std::size_t bytes);
+    void release_model_page(ModelPage &page);
     void retire_model_geometry(std::size_t slot);
     void release_retired_models();
     void init_program(Program &p, GLuint id);
@@ -179,10 +190,11 @@ private:
     ModelProgram modelPlain_{}, modelDestinationRead_{}, modelUploaded_[2]{};
     bool modelProgramAttempted_ = false;
     bool modelUploadedAttempted_[2]{};
-    std::vector<ModelBuffers> modelBuffers_;
+    std::array<ModelPage, kMaxResidentModelBytes / kModelPageBytes> modelPages_{};
+    std::vector<ModelAllocation> modelAllocations_;
     std::vector<uint32_t> modelIndices_;
-    std::size_t retiredModelBuffers_ = 0, freeModelBuffers_ = 0;
-    std::size_t residentModelBytes_ = 0;
+    std::size_t retiredModelAllocations_ = 0, freeModelAllocations_ = 0;
+    std::size_t modelPageBytes_ = 0; // includes unused space and alignment padding
     GLuint vao_ = 0, triangleVao_ = 0;
     GLuint activeProgram_ = 0, activeVao_ = 0;
     GLuint buffer_ = 0, indexBuffer_ = 0;
