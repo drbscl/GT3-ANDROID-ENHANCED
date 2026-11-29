@@ -1356,17 +1356,30 @@ bool GlesSpriteExecutor::draw(const pglr::CmdPrim &cmd)
 }
 
 void GlesSpriteExecutor::project_immediate(const prim::GsVertex *vertices, int count, gs::PrimType type,
-                                          const GlesSprites::View &view)
+                                          const GlesSprites::View &view, const std::array<float, 3> *stq,
+                                          float texW, float texH)
 {
     projected_.clear();
     immediateIndices_.clear();
     const auto convert = [&](const prim::GsVertex &v) {
-        return GlesSprites::Vertex{
+        GlesSprites::Vertex projected{
             {(int(v.x) - int(view.offsetX)) / (8.0f * view.gsWidth) - 1.0f + 1.0f / view.pixelWidth,
              1.0f - (int(v.y) - int(view.offsetY)) / (8.0f * view.gsHeight) - 0.875f / view.pixelHeight,
              2.0f * prim::depthOf(v.z, view.zPsm) - 1.0f, 1.0f},
             {v.u / 16.0f, v.v / 16.0f}, v.rgba, float(v.f), 0,
         };
+        if (stq) {
+            // XYZ from GIF is already screen-space. Rescale homogeneous
+            // position by 1/Q without changing NDC. GLES then interpolates
+            // S/Q and T/Q as the GS does: interpolate ST and Q, then divide.
+            const auto &[s, t, q] = stq[&v - vertices];
+            const float w = 1.0f / q;
+            for (auto &element : projected.xyzw)
+                element *= w;
+            projected.st[0] = s * texW * w;
+            projected.st[1] = t * texH * w;
+        }
+        return projected;
     };
     const bool line = type == gs::PrimType::Line || type == gs::PrimType::LineStrip;
     if (line && lineWidth_ > 1.0f) {
@@ -1600,7 +1613,8 @@ bool GlesSpriteExecutor::draw_model(const pglr::CmdModel &cmd)
 }
 
 bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int count,
-                             const pglr::CmdStrip *strip, const pglr::CmdTri16 *tri16, const ModelBatch *model)
+                             const pglr::CmdStrip *strip, const pglr::CmdTri16 *tri16, const ModelBatch *model,
+                             const std::array<float, 3> *stq)
 {
     uint64_t phase = countDraws_ ? trace_clock() : 0;
     const auto timed = [&](uint64_t &total) {
@@ -1735,7 +1749,7 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
     if (state.prim.tme) {
         const auto format = gstex::Tex0::decode(r.reg[gs::REG_TEX0]);
         const auto filter = gstex::Tex1::decode(r.reg[gs::REG_TEX1]);
-        if (state.prim.fst == vu1)
+        if (state.prim.fst == vu1 && !stq)
             return reject(Rejection::TextureCoordinates, "unsupported UV/STQ mode (FST/VU1)", state.prim.fst, vu1);
         if (!model && filter.mxl)
             return reject(Rejection::TextureCoordinates, "unsupported mipmapping (MXL)", filter.mxl);
@@ -1969,7 +1983,7 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
             glFrontFace(GL_CCW);
         }
     } else if (immediate && state.passCount) {
-        project_immediate(vertices, count, type, view);
+        project_immediate(vertices, count, type, view, stq, texW, texH);
     }
     if (!program)
         glDisable(GL_CULL_FACE);

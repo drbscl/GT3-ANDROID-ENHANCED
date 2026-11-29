@@ -129,7 +129,7 @@ private:
                     const pgl::prim::GsVertex *vertices, int count);
     bool draw(const pglr::CmdPrim &prim);
     void project_immediate(const pgl::prim::GsVertex *vertices, int count, pgl::gs::PrimType type,
-                           const GlesSprites::View &view);
+                           const GlesSprites::View &view, const std::array<float, 3> *stq, float texW, float texH);
     struct ModelBatch {
         const pglr::CmdModel &command;
         const gt3vif::Mesh &mesh;
@@ -141,7 +141,7 @@ private:
     };
     bool draw(uint32_t bits, const pgl::prim::GsVertex *vertices, int count,
               const pglr::CmdStrip *strip = nullptr, const pglr::CmdTri16 *tri16 = nullptr,
-              const ModelBatch *model = nullptr);
+              const ModelBatch *model = nullptr, const std::array<float, 3> *stq = nullptr);
     bool draw_strip(const pglr::CmdStrip &strip);
     bool draw_tri16(const pglr::CmdTri16 &tri16);
     bool draw_model(const pglr::CmdModel &cmd);
@@ -175,7 +175,9 @@ private:
     } writeMasks_;
     pgl::prim::GsVertex gifVertex_{};
     pgl::prim::GsVertex gifFirst_{};
-    std::vector<pgl::prim::GsVertex> gifSprites_;
+    std::vector<pgl::prim::GsVertex> gifVertices_;
+    std::array<float, 3> gifStq_{0, 0, 1};
+    std::vector<std::array<float, 3>> gifTexcoords_;
     uint32_t gifPrim_ = 0;
     bool gifHalfPair_ = false;
     uint64_t bitbltbuf_ = 0, trxpos_ = 0, trxreg_ = 0;

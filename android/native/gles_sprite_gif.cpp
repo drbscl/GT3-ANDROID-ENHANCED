@@ -1,25 +1,61 @@
 #include "gles_sprite_executor.h"
 
 #include "engine/pgl/native/pgl_gif.h"
+#include "engine/pgl/native/pgl_math.h"
+#include "platform/log.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
-constexpr unsigned kPrim = 0x00, kRgbaq = 0x01, kUv = 0x03, kXyzf2 = 0x04, kXyz2 = 0x05,
+constexpr unsigned kPrim = 0x00, kRgbaq = 0x01, kSt = 0x02, kUv = 0x03, kXyzf2 = 0x04, kXyz2 = 0x05,
                    kFog = 0x0A, kXyzf3 = 0x0C, kXyz3 = 0x0D, kAd = 0x0E, kNop = 0x0F,
                    kBitbltbuf = 0x50, kTrxpos = 0x51, kTrxreg = 0x52, kTrxdir = 0x53;
 }
 
 bool GlesSpriteExecutor::gif(const pglr::CmdGif &cmd)
 {
-    if (cmd.flags & ~uint32_t(PGLR_HALF_HEIGHT))
-        return false;
-    const bool ok = pglr::walk_gif(cmd.data, cmd.qwc,
-        [this](unsigned reg, uint64_t value) { return gif_write(reg, value); },
-        [this](unsigned reg, const uint8_t *word) { return gif_packed(reg, word); },
-        [this](const uint8_t *data, size_t length) { return transfer_image(data, length); });
+    const char *failure = "GIFtag";
+    unsigned failedReg = 0;
+    uint64_t failedValue = 0;
+    const bool ok = !(cmd.flags & ~uint32_t(PGLR_HALF_HEIGHT)) && pglr::walk_gif(cmd.data, cmd.qwc,
+        [&](unsigned reg, uint64_t value) {
+            if (gif_write(reg, value))
+                return true;
+            failure = "register";
+            failedReg = reg;
+            failedValue = value;
+            return false;
+        },
+        [&](unsigned reg, const uint8_t *word) {
+            if (gif_packed(reg, word))
+                return true;
+            failure = "packed register";
+            failedReg = reg;
+            std::memcpy(&failedValue, word, sizeof(failedValue));
+            return false;
+        },
+        [&](const uint8_t *data, size_t length) {
+            if (transfer_image(data, length))
+                return true;
+            failure = "image transfer";
+            failedValue = length;
+            return false;
+        });
     if (!ok) {
-        gifSprites_.clear();
+        static thread_local unsigned rejected;
+        const unsigned n = ++rejected;
+        if (n <= 2 || (n & (n - 1)) == 0) {
+            uint64_t tag[2]{};
+            if (cmd.data && cmd.qwc)
+                std::memcpy(tag, cmd.data, sizeof(tag));
+            pclog::write("GLES: GIF packet rejected: %s 0x%x value 0x%llx; PRIM 0x%x, qwc %u, flags 0x%x, "
+                         "tag 0x%llx registers 0x%llx", failure, failedReg,
+                         static_cast<unsigned long long>(failedValue), gifPrim_, cmd.qwc, cmd.flags,
+                         static_cast<unsigned long long>(tag[0]), static_cast<unsigned long long>(tag[1]));
+        }
+        gifVertices_.clear();
+        gifTexcoords_.clear();
         gifHalfPair_ = false;
         transferBytes_ = 0;
         transferData_.clear();
@@ -30,27 +66,42 @@ bool GlesSpriteExecutor::gif(const pglr::CmdGif &cmd)
 
 bool GlesSpriteExecutor::flush_gif()
 {
-    if (gifSprites_.empty())
+    if (gifVertices_.empty())
         return true;
-    const bool ok = draw(gifPrim_, gifSprites_.data(), static_cast<int>(gifSprites_.size()));
-    gifSprites_.clear();
+    const auto *stq = gifTexcoords_.empty() ? nullptr : gifTexcoords_.data();
+    const bool ok = draw(gifPrim_, gifVertices_.data(), static_cast<int>(gifVertices_.size()), nullptr, nullptr,
+                         nullptr, stq);
+    gifVertices_.clear();
+    gifTexcoords_.clear();
     return ok;
 }
 
 bool GlesSpriteExecutor::gif_vertex(uint16_t x, uint16_t y, uint32_t z, bool kick)
 {
-    if ((gifPrim_ & 7) != pgl::prim::PRIM_SPRITE)
+    using namespace pgl::prim;
+    const auto type = gifPrim_ & 7;
+    if (type < PRIM_LINE || type > PRIM_SPRITE)
+        return false;
+    const bool stq = (gifPrim_ & (PRIM_TME | PRIM_FST)) == PRIM_TME;
+    if (stq && (type == PRIM_SPRITE || !std::isfinite(gifStq_[0]) || !std::isfinite(gifStq_[1]) ||
+                !std::isfinite(gifStq_[2]) || !(gifStq_[2] > 0) || !std::isfinite(1.0f / gifStq_[2])))
         return false;
     gifVertex_.x = x;
     gifVertex_.y = y;
     gifVertex_.z = z;
     gifVertex_.kick = kick;
+    if (type != PRIM_SPRITE) {
+        gifVertices_.push_back(gifVertex_);
+        if (stq)
+            gifTexcoords_.push_back(gifStq_);
+        return true;
+    }
     gifHalfPair_ = !gifHalfPair_;
     if (gifHalfPair_) {
         gifFirst_ = gifVertex_;
     } else if (kick) {
-        gifSprites_.push_back(gifFirst_);
-        gifSprites_.push_back(gifVertex_);
+        gifVertices_.push_back(gifFirst_);
+        gifVertices_.push_back(gifVertex_);
     }
     return true;
 }
@@ -58,7 +109,14 @@ bool GlesSpriteExecutor::gif_vertex(uint16_t x, uint16_t y, uint32_t z, bool kic
 bool GlesSpriteExecutor::gif_write(unsigned reg, uint64_t value)
 {
     switch (reg) {
-    case kRgbaq: gifVertex_.rgba = static_cast<uint32_t>(value); return true;
+    case kRgbaq:
+        gifVertex_.rgba = static_cast<uint32_t>(value);
+        gifStq_[2] = pgl::u2f(static_cast<uint32_t>(value >> 32));
+        return true;
+    case kSt:
+        gifStq_[0] = pgl::u2f(static_cast<uint32_t>(value));
+        gifStq_[1] = pgl::u2f(static_cast<uint32_t>(value >> 32));
+        return true;
     case kUv:
         gifVertex_.u = value & 0x3FFF;
         gifVertex_.v = (value >> 16) & 0x3FFF;
@@ -107,6 +165,9 @@ bool GlesSpriteExecutor::gif_packed(unsigned reg, const uint8_t *word)
     switch (reg) {
     case kRgbaq:
         gifVertex_.rgba = (w[0] & 255) | ((w[1] & 255) << 8) | ((w[2] & 255) << 16) | ((w[3] & 255) << 24);
+        return true;
+    case kSt:
+        gifStq_ = {pgl::u2f(w[0]), pgl::u2f(w[1]), pgl::u2f(w[2])};
         return true;
     case kUv:
         gifVertex_.u = w[0] & 0x3FFF;
