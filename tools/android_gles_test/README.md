@@ -18,6 +18,10 @@ to exceed the raw snapshot budget, and then verifies that a restored texel
 and a changed texel shared by two views read correctly. Both cases check
 display pixels, not cache counters, memory usage, or timings.
 
+The integer blend case checks unblended source and destination baselines,
+source-only blending with truncation and saturation, a destination-alpha
+equation, stored source alpha, and PABE's low-alpha bypass.
+
 Build with the Android NDK and Ninja, then select an Android serial you own
 with GLES 3 support (use `adb devices` to identify it):
 

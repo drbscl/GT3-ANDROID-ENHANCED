@@ -194,7 +194,7 @@ void write_texel(pglr::CmdList &list, const gstex::Tex0 &texture, const Pixel &c
     append(list, pglr::CMD_UPLOAD, pglr::CmdUpload{texture.tbp0, texture.tbw, kPsm, 0, 0, 1, 1, color.data()});
 }
 
-void draw_texel(pglr::CmdList &list, const gstex::Tex0 &texture, int x, int y, int texelX = 0)
+void draw_texel(pglr::CmdList &list, const gstex::Tex0 &texture, int x, int y, int texelX = 0, bool abe = false)
 {
     using namespace pgl::prim;
     struct Sprite {
@@ -208,8 +208,63 @@ void draw_texel(pglr::CmdList &list, const gstex::Tex0 &texture, int x, int y, i
         return GsVertex{uint16_t(px * 16 - 8), uint16_t(py * 16 - 8), 0, 255, 0x80808080u,
                         uint16_t(texelX * 16 + 8), 8, kick};
     };
-    append(list, pglr::CMD_PRIM, Sprite{{PRIM_SPRITE | PRIM_TME | PRIM_FST, 0, 2},
-                                      {vertex(x, y, false), vertex(x + 1, y + 1, true)}});
+    const uint32_t prim = PRIM_SPRITE | PRIM_TME | PRIM_FST | (abe ? PRIM_ABE : 0);
+    append(list, pglr::CMD_PRIM, Sprite{{prim, 0, 2}, {vertex(x, y, false), vertex(x + 1, y + 1, true)}});
+}
+
+bool test_integer_blend(GlesSpriteExecutor &executor)
+{
+    constexpr uint32_t framePage = 7;
+    constexpr gstex::Tex0 dstTex{2048, 1, kPsm, 0, 0, 1};
+    constexpr gstex::Tex0 lowTex{2049, 1, kPsm, 0, 0, 1};
+    constexpr gstex::Tex0 highTex{2050, 1, kPsm, 0, 0, 1};
+    constexpr Pixel dst{24, 201, 120, 96}, low{254, 100, 3, 65}, high{193, 100, 5, 193};
+    constexpr uint64_t sourceOnly = (2 << 2) | (2 << 6); // (Cs - 0) * As / 128 + 0
+    constexpr uint64_t withDestination = (1 << 2) | (1 << 4) | (1 << 6); // (Cs - Cd) * Ad / 128 + Cd
+    constexpr int y = 8;
+    pglr::CmdList list;
+    setup_target(list, framePage);
+    write_texel(list, dstTex, dst);
+    write_texel(list, lowTex, low);
+    write_texel(list, highTex, high);
+    draw_texel(list, lowTex, 1, y);
+    draw_texel(list, highTex, 2, y);
+    for (int x = 3; x <= 7; ++x)
+        draw_texel(list, dstTex, x, y);
+
+    write_reg(list, 0x49, 0); // PABE off: blend even when As < 128
+    write_reg(list, 0x42, sourceOnly); // ALPHA_1
+    draw_texel(list, lowTex, 4, y, 0, true);
+    draw_texel(list, highTex, 5, y, 0, true);
+    write_reg(list, 0x42, withDestination);
+    draw_texel(list, highTex, 6, y, 0, true);
+    write_reg(list, 0x42, sourceOnly);
+    write_reg(list, 0x49, 1); // PABE on: same low-alpha source must bypass blending
+    draw_texel(list, lowTex, 7, y, 0, true);
+    write_reg(list, 0x49, 0);
+
+    Image image;
+    constexpr char name[] = "GS integer alpha blending";
+    if (!submit_read(executor, list, framePage, image, name))
+        return false;
+    struct Probe { const char *name; Pixel expected; };
+    constexpr Probe probes[]{
+        {"unblended low-alpha source", low},
+        {"unblended high-alpha source", high},
+        {"unblended destination", dst},
+        // RGB products are shifted by 7, not rounded; the alpha byte stays As.
+        {"source-only blend with PABE off", {128, 50, 1, 65}},
+        {"source-only saturation", {255, 150, 7, 193}},
+        // (169, -101, -115) * 96, arithmetic shift by 7, then add (24, 201, 120).
+        {"destination RGB and alpha blend", {150, 125, 33, 193}},
+        {"source-only bypass with PABE on", low},
+    };
+    bool ok = true;
+    for (size_t i = 0; i < std::size(probes); ++i)
+        ok = expect_pixel(image, probes[i].name, int(i) + 1, y, probes[i].expected) && ok;
+    if (ok)
+        std::printf("PASS: %s (source-only, destination-dependent, PABE)\n", name);
+    return ok;
 }
 
 // Leave a border so none of the one-pixel sprites depend on viewport clipping.
@@ -322,5 +377,6 @@ int main()
     const bool perspective = test_smoke(*executor, 2, "RaceSmoke GIF strips (point-sampled varying Q)", true);
     const bool workingSet = test_working_set(*executor);
     const bool aliases = test_snapshot_aliases(*executor);
-    return retail && perspective && workingSet && aliases ? 0 : 1;
+    const bool blend = test_integer_blend(*executor);
+    return retail && perspective && workingSet && aliases && blend ? 0 : 1;
 }
