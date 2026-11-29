@@ -187,8 +187,9 @@ private:
     bool begin_effect(GLuint source, int effect);
     static void fragment_state(Program &p, const Texture *texture, const Alpha *alpha, const Blend *blend);
     Program plain_{}, destinationRead_{};
-    ModelProgram modelPlain_{}, modelDestinationRead_{}, modelUploaded_[2]{};
+    ModelProgram modelPlain_{}, modelDestinationRead_{}, modelFetchNoDiscard_{}, modelUploaded_[2]{};
     bool modelProgramAttempted_ = false;
+    bool modelFetchNoDiscardAttempted_ = false;
     bool modelUploadedAttempted_[2]{};
     std::array<ModelPage, kMaxResidentModelBytes / kModelPageBytes> modelPages_{};
     std::vector<ModelAllocation> modelAllocations_;

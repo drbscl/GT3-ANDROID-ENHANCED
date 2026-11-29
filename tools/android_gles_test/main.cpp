@@ -513,12 +513,11 @@ void append_model_triangle(gt3vif::Mesh &mesh, float x, float y, uint32_t firstC
     mesh.batches.push_back(batch);
 }
 
-bool test_resident_geometry()
+bool test_resident_geometry(GlesSprites &sprites)
 {
-    GlesSprites sprites;
     GlesRenderTarget target(false);
     constexpr char name[] = "resident model geometry";
-    if (!sprites.init() || !target.resize(kWidth, kHeight)) {
+    if (!target.resize(kWidth, kHeight)) {
         std::fprintf(stderr, "%s: GLES setup failed (see GT3 logcat)\n", name);
         return false;
     }
@@ -599,6 +598,110 @@ bool test_resident_geometry()
     std::printf("PASS: %s (same-layout rebasing, offset batch, color/position morph, and retirement)\n", name);
     return true;
 }
+
+bool test_resident_fetch_depth(GlesSprites &sprites)
+{
+    constexpr char name[] = "resident coherent fetch blend with depth rejection";
+    constexpr char extension[] = "GL_EXT_shader_framebuffer_fetch";
+    GLint extensionCount = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &extensionCount);
+    bool coherentFetch = false;
+    for (GLint i = 0; i < extensionCount && !coherentFetch; ++i) {
+        const auto *entry = reinterpret_cast<const char *>(glGetStringi(GL_EXTENSIONS, i));
+        coherentFetch = entry && std::strcmp(entry, extension) == 0;
+    }
+    if (const GLenum error = glGetError(); error != GL_NO_ERROR) {
+        std::fprintf(stderr, "%s: GL error before fetch draw (0x%04x)\n", name, error);
+        return false;
+    }
+    if (!coherentFetch) {
+        std::printf("SKIP: %s (%s not advertised)\n", name, extension);
+        return true;
+    }
+    if (!sprites.framebuffer_fetch()) {
+        std::fprintf(stderr, "%s: advertised coherent fetch failed to initialize (see GT3 logcat)\n", name);
+        return false;
+    }
+
+    constexpr Pixel dst{24, 201, 120, 96}, src{193, 100, 5, 193};
+    // (Cs - Cd) * Ad >> 7, then add Cd; alpha is written from Cs.
+    constexpr GlesSprites::Blend blend{{0, 1, 1, 1, 0}, 0, 0, false};
+    constexpr Pixel blended{150, 125, 33, 193};
+    GlesRenderTarget target;
+    gt3vif::Mesh destination, source;
+    destination.attribs = source.attribs = gt3vif::ATTR_POS | gt3vif::ATTR_COLOR;
+    append_model_triangle(destination, 8, 8, 0, dst);
+    append_model_triangle(source, 8, 8, 0, src);
+    append_model_triangle(source, 32, 8, 0, src);
+    GlesSprites::ModelGeometry dstGeometry, srcGeometry;
+    if (!target.resize(kWidth, kHeight) || !sprites.load_model_geometry(dstGeometry, destination) ||
+        !sprites.load_model_geometry(srcGeometry, source)) {
+        std::fprintf(stderr, "%s: depth target or mesh upload failed (see GT3 logcat)\n", name);
+        return false;
+    }
+
+    using pgl::gs::AlphaGate;
+    using pgl::gs::Compare;
+    PglrVu1 vu{};
+    vu.m[0] = vu.m[5] = vu.m[10] = vu.m[15] = 1;
+    vu.viewScale[0] = vu.viewScale[1] = 1;
+    const PglrModelPart part{};
+    const GlesSprites::View view{0, 0, kWidth, kHeight, kWidth, kHeight};
+    const auto draw = [&](const GlesSprites::ModelGeometry &geometry, const gt3vif::Mesh &mesh,
+                          float x, float z, const GlesSprites::Alpha &alpha, const GlesSprites::Blend *equation) {
+        vu.viewCenter[0] = x;
+        vu.viewCenter[2] = z;
+        const GlesSprites::ModelDraw model{geometry, vu, part, view, GlesSprites::ModelLight::Unlit,
+                                          0, gt3vif::modeFormat(mesh.mode)};
+        sprites.draw_triangles(GL_TRIANGLES, 0, GLsizei(mesh.indices.size()), false, nullptr, alpha,
+                               equation, true, nullptr, nullptr, &model);
+    };
+
+    Image images[2];
+    GLint programs[2]{};
+    for (int pass = 0; pass < 2; ++pass) {
+        const char *label = pass == 0 ? "resident coherent fetch (no discard)" : "resident coherent fetch (generic)";
+        target.bind();
+        glViewport(0, 0, kWidth, kHeight);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_STENCIL_TEST);
+        glDisable(GL_BLEND);
+        glDisable(GL_CULL_FACE);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_GREATER);
+        glClearColor(0, 0, 0, 0);
+        glClearDepthf(0);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        draw(dstGeometry, destination, 0, 0x400000, {}, nullptr);
+        draw(dstGeometry, destination, 24, 0xc00000, {}, nullptr);
+        // At the same depth, the left source triangle passes and the right one is entirely behind Cd.
+        draw(srcGeometry, source, 0, 0x800000, {pass == 0 ? AlphaGate::None : AlphaGate::Pass, Compare::Always},
+             &blend);
+        glGetIntegerv(GL_CURRENT_PROGRAM, &programs[pass]);
+        constexpr GlesRenderTarget::Rect rect{0, 0, kWidth, kHeight};
+        target.blit(0, rect, rect, GL_NEAREST);
+        if (!read_display(images[pass], label))
+            return false;
+        for (int y = 10; y <= 12; ++y)
+            for (int x = 10; x <= 12; ++x)
+                if (!expect_pixel(images[pass], label, x, y, blended) ||
+                    !expect_pixel(images[pass], label, x + 24, y, dst))
+                    return false;
+    }
+    // A compile failure can silently fall back to the generic program. Do not count that as coverage.
+    if (programs[0] == 0 || programs[1] == 0 || programs[0] == programs[1]) {
+        std::fprintf(stderr, "%s: expected distinct model programs (see GT3 logcat)\n", name);
+        return false;
+    }
+    if (images[0] != images[1]) {
+        std::fprintf(stderr, "%s: RGBA images differ between variants\n", name);
+        return false;
+    }
+    std::printf("PASS: %s\n", name);
+    return true;
+}
 } // namespace
 
 int main()
@@ -616,6 +719,14 @@ int main()
     const bool palette = test_indexed_palette_reload(*executor);
     const bool blend = test_integer_blend(*executor);
     const bool destination = test_destination_alpha_mask(*executor);
-    const bool geometry = test_resident_geometry();
-    return retail && perspective && workingSet && aliases && palette && blend && destination && geometry ? 0 : 1;
+    // Share one renderer so its lazy GL programs live across both resident cases.
+    GlesSprites sprites;
+    if (!sprites.init()) {
+        std::fprintf(stderr, "resident model tests: GLES setup failed (see GT3 logcat)\n");
+        return 1;
+    }
+    const bool geometry = test_resident_geometry(sprites);
+    const bool fetchDepth = test_resident_fetch_depth(sprites);
+    return retail && perspective && workingSet && aliases && palette && blend && destination &&
+           geometry && fetchDepth ? 0 : 1;
 }

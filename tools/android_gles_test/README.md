@@ -33,6 +33,15 @@ both position and color. It then retires one mesh and draws the surviving and
 replacement meshes together, checking the display colors and that the retired
 mesh's location stays clear.
 
+On GLES implementations with coherent framebuffer fetch, two overlapping
+resident triangle pairs check the exact destination-alpha blend RGBA where
+the source passes depth and the original RGBA where it is occluded. The
+no-discard and generic (alpha test `Always`) model shaders must produce
+identical images. Only this case is skipped when the GLES context does not
+advertise `GL_EXT_shader_framebuffer_fetch`; an advertised extension that
+fails to initialize is a test failure. The integer blend and DATE cases
+still run through texture snapshots on contexts without coherent fetch.
+
 The CSM1 palette case checks that reloading a rewritten palette changes
 only the affected color, while the texture indices and a second palette
 stay unchanged.

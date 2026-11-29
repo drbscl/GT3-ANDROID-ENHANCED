@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <sys/system_properties.h>
 #include <utility>
 
 namespace {
@@ -203,6 +204,9 @@ constexpr const char *kCopy = "#version 300 es\n#define GT3_DESTINATION_READ\n";
 constexpr const char *kFetch = "#version 300 es\n"
     "#extension GL_EXT_shader_framebuffer_fetch : require\n"
     "#define GT3_DESTINATION_READ\n#define GT3_FRAMEBUFFER_FETCH\n";
+constexpr const char *kFetchNoDiscard = "#version 300 es\n"
+    "#extension GL_EXT_shader_framebuffer_fetch : require\n"
+    "#define GT3_DESTINATION_READ\n#define GT3_FRAMEBUFFER_FETCH\n#define GT3_NO_DISCARD\n";
 
 constexpr const char *kFragment = R"(
 precision highp float;
@@ -428,15 +432,22 @@ void main() {
 #endif
 #ifdef GT3_DESTINATION_READ
     ivec4 d = ivec4(0);
-    if (blendFactor.x >= 0 || destinationTest.x >= 0 || destinationMask != 0u) {
+#ifdef GT3_NO_DISCARD
+    const bool dateEnabled = false;
+#else
+    bool dateEnabled = destinationTest.x >= 0;
+#endif
+    if (blendFactor.x >= 0 || dateEnabled || destinationMask != 0u) {
 #ifdef GT3_FRAMEBUFFER_FETCH
         d = ivec4(rgba * 255.0 + 0.5);
 #else
         d = ivec4(texelFetch(destination, ivec2(gl_FragCoord.xy) - destinationOrigin, 0) * 255.0 + 0.5);
 #endif
     }
-    if (destinationTest.x >= 0 && (d.a >> 7) != destinationTest.x)
+#ifndef GT3_NO_DISCARD
+    if (dateEnabled && (d.a >> 7) != destinationTest.x)
         discard;
+#endif
     if (blendFactor.x >= 0 && (destinationTest.y == 0 || c.a >= 128.0)) {
         int factor = blendFactor.x == 0 ? int(c.a) :
                      blendFactor.x == 1 ? (blendFactor.z != 0 ? 128 : d.a) : blendFactor.y;
@@ -786,6 +797,7 @@ GlesSprites::~GlesSprites()
     glDeleteProgram(destinationRead_.id);
     glDeleteProgram(modelPlain_.pipe.id);
     glDeleteProgram(modelDestinationRead_.pipe.id);
+    glDeleteProgram(modelFetchNoDiscard_.pipe.id);
     for (auto &program : modelUploaded_)
         glDeleteProgram(program.pipe.id);
     for (auto &page : modelPages_)
@@ -918,15 +930,34 @@ bool GlesSprites::init_model_programs()
 GlesSprites::ModelProgram &GlesSprites::use_model_program(const Texture *texture, const Alpha &alpha,
                                                          const Blend *blend, const ModelDraw &model)
 {
-    if (blend)
+    // Keep early depth rejection available when the GS cannot discard.
+    const bool noDiscard = alpha.gate == pgl::gs::AlphaGate::None && alpha.scanmask < 2 &&
+                           model.part.hideOn == 0.0f;
+    if (blend) {
+        if (framebufferFetch_ && noDiscard && blend->date < 0) {
+            static const bool fetchEarlyDepth = [] {
+                char value[PROP_VALUE_MAX]{};
+                return __system_property_get("debug.gt3.fetch_early_depth", value) == 0 ||
+                       std::strcmp(value, "0") != 0;
+            }();
+            if (!fetchEarlyDepth)
+                return modelDestinationRead_;
+            if (!modelFetchNoDiscardAttempted_) {
+                modelFetchNoDiscardAttempted_ = true;
+                const auto id = link(compile(GL_VERTEX_SHADER, kModelVertex),
+                                     compile(GL_FRAGMENT_SHADER, kFragment, kFetchNoDiscard));
+                if (id)
+                    init_model_program(modelFetchNoDiscard_, id);
+            }
+            if (modelFetchNoDiscard_.pipe.id)
+                return modelFetchNoDiscard_;
+        }
         return modelDestinationRead_;
+    }
     if (!texture || !texture->id || texture->sourceW != 0 || texture->replacement.w != 0 ||
         texture->anisotropy > 1)
         return modelPlain_;
 
-    // Keep early depth rejection available for opaque resident draws.
-    const bool noDiscard = alpha.gate == pgl::gs::AlphaGate::None && alpha.scanmask < 2 &&
-                           model.part.hideOn == 0.0f;
     auto &program = modelUploaded_[noDiscard];
     if (!modelUploadedAttempted_[noDiscard]) {
         modelUploadedAttempted_[noDiscard] = true;
