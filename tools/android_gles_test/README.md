@@ -27,6 +27,14 @@ with alpha `0x7f` and `0x80`. A second draw applies a partial FBMSK to one row
 and checks the exact RGBA bit merge against the prior DATE results, leaving
 the other row as a DATE-only control.
 
+The alpha-to-depth case draws a color pattern, then point-samples that same
+PSMCT32 frame one texel right and down. The pass writes depth only for source
+alpha not equal to zero (including `0x01`, `0x7f`, and `0x80`) and must leave
+every RGBA byte unchanged. A competing draw then reveals exactly which
+pixels acquired the new depth. The same oracle applies with the default
+path or with `debug.gt3.depth_only_self_read=0` set before launching to force
+the legacy snapshot path.
+
 The resident model case draws two independently colored meshes in one scene,
 including a batch that starts after earlier vertices and indices and morphs
 both position and color. It then retires one mesh and draws the surviving and

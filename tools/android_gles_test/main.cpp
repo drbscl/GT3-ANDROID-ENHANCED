@@ -337,6 +337,95 @@ bool test_destination_alpha_mask(GlesSpriteExecutor &executor)
     return true;
 }
 
+bool test_alpha_to_depth(GlesSpriteExecutor &executor)
+{
+    using namespace pgl::prim;
+    namespace gs = pgl::gs;
+    constexpr uint32_t framePage = 101, depthPage = 102;
+    constexpr uint64_t frame = framePage | (1ull << 16); // FRAME: FBW=1, PSMCT32
+    constexpr uint64_t zbuf = depthPage | (1ull << 24); // ZBUF: PSMZ24
+    constexpr uint64_t zAlways = (1ull << 16) | (uint64_t(gs::Ztst::Always) << 17);
+    constexpr uint64_t zGreater = (1ull << 16) | (uint64_t(gs::Ztst::Greater) << 17);
+    constexpr uint64_t alphaNotZero = 1ull | (uint64_t(gs::Atst::NotEqual) << 1); // AREF=0, AFAIL=KEEP
+    constexpr gstex::Tex0 self{framePage * gstex::GS_PAGE_BLOCKS, 1, kPsm, 6, 5, 1};
+    constexpr int left = 13, top = 9, width = 4, height = 2;
+    constexpr Pixel seed[height + 1][width + 1]{
+        {{35, 94, 207, 0}, {17, 84, 106, 0x80}, {73, 42, 168, 0}, {89, 129, 21, 1}, {102, 11, 144, 0}},
+        {{41, 12, 156, 0x7f}, {52, 255, 140, 0}, {77, 63, 130, 1}, {80, 104, 50, 0}, {121, 76, 99, 0x7f}},
+        {{5, 20, 80, 0}, {102, 56, 70, 0x80}, {190, 116, 39, 0}, {201, 32, 27, 0x7f}, {151, 61, 62, 0}},
+    };
+    constexpr Pixel probe{225, 135, 47, 211};
+    constexpr uint32_t seedZ = 0x200000, probeZ = 0x600000, alphaZ = 0xa00000;
+
+    pglr::CmdList list;
+    const auto draw = [&](int x, int y, int w, int h, uint32_t z, Pixel color, bool textured = false) {
+        struct Sprite {
+            pglr::CmdPrim command;
+            GsVertex vertices[2];
+        };
+        static_assert(offsetof(Sprite, vertices) == sizeof(pglr::CmdPrim));
+        const uint32_t rgba = uint32_t(color[0]) | (uint32_t(color[1]) << 8) |
+                              (uint32_t(color[2]) << 16) | (uint32_t(color[3]) << 24);
+        const auto vertex = [&](int px, int py, bool kick) {
+            // Draw on integer pixel bounds after the GS pixel-center bias.
+            // The textured pass samples one texel right and down from each pixel.
+            return GsVertex{uint16_t(px * 16 - 8), uint16_t(py * 16 - 8), z, 255, rgba,
+                            uint16_t((px + 1) * 16), uint16_t((py + 1) * 16), kick};
+        };
+        const uint32_t prim = PRIM_SPRITE | (textured ? PRIM_TME | PRIM_FST : 0);
+        append(list, pglr::CMD_PRIM,
+               Sprite{{prim, 0, 2}, {vertex(x, y, false), vertex(x + w, y + h, true)}});
+    };
+    const auto verify = [&](const char *stage, bool probed) {
+        Image image;
+        if (!submit_read(executor, list, framePage, image, stage))
+            return false;
+        for (int y = 0; y < kHeight; ++y) {
+            for (int x = 0; x < kWidth; ++x) {
+                const int px = x - left, py = y - top;
+                Pixel expected{};
+                if (px >= 0 && px <= width && py >= 0 && py <= height) {
+                    const bool raised = px < width && py < height && seed[py + 1][px + 1][3] != 0;
+                    expected = probed && !raised ? probe : seed[py][px];
+                }
+                if (!expect_pixel(image, stage, x, y, expected))
+                    return false;
+            }
+        }
+        return true;
+    };
+
+    setup_target(list, framePage);
+    write_reg(list, 0x4e, zbuf);
+    write_reg(list, 0x47, zAlways);
+    for (int y = 0; y <= height; ++y)
+        for (int x = 0; x <= width; ++x)
+            draw(left + x, top + y, 1, 1, seedZ, seed[y][x]);
+    if (!verify("GS alpha-to-depth: initial color", false))
+        return false;
+
+    // T131 write_alpha_depth: point-sample the frame itself, write Z on
+    // nonzero source alpha, and keep all 32 bits of the destination color.
+    list.clear();
+    write_reg(list, 0x06, self.encode()); // RGBA MODULATE; vertex 0x80 preserves every texture byte
+    write_reg(list, 0x4c, frame | (0xffffffffull << 32));
+    write_reg(list, 0x47, zAlways | alphaNotZero);
+    draw(left, top, width, height, alphaZ, {0x80, 0x80, 0x80, 0x80}, true);
+    if (!verify("GS alpha-to-depth: color unchanged", false))
+        return false;
+
+    list.clear();
+    write_reg(list, 0x4c, frame);
+    write_reg(list, 0x4e, zbuf | (1ull << 32)); // The probe tests depth without modifying it.
+    write_reg(list, 0x47, zGreater);
+    draw(left, top, width + 1, height + 1, probeZ, probe);
+    if (!verify("GS alpha-to-depth: competing depth draw", true))
+        return false;
+
+    std::printf("PASS: GS alpha-to-depth self-read (exact alpha test, unchanged RGBA)\n");
+    return true;
+}
+
 // Leave a border so none of the one-pixel sprites depend on viewport clipping.
 constexpr int cell_x(int i) { return 1 + i % (kWidth - 2); }
 constexpr int cell_y(int i) { return 1 + i / (kWidth - 2); }
@@ -867,6 +956,7 @@ int main()
     const bool palette = test_indexed_palette_reload(*executor);
     const bool blend = test_integer_blend(*executor);
     const bool destination = test_destination_alpha_mask(*executor);
+    const bool alphaDepth = test_alpha_to_depth(*executor);
     // Share one renderer so its lazy GL programs live across the resident cases.
     GlesSprites sprites;
     if (!sprites.init()) {
@@ -876,5 +966,5 @@ int main()
     const bool geometry = test_resident_geometry(sprites);
     const bool fetch = test_resident_fetch(sprites);
     return retail && perspective && workingSet && aliases && palette && blend && destination &&
-           geometry && fetch ? 0 : 1;
+           alphaDepth && geometry && fetch ? 0 : 1;
 }

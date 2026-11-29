@@ -102,6 +102,20 @@ bool blend(const gs::Blend &b)
     return true;
 }
 
+bool depth_only_passes(const gs::DrawState &state)
+{
+    if (!state.depthTest || state.date)
+        return false;
+    bool writesDepth = false;
+    for (unsigned p = 0; p < state.passCount; ++p) {
+        // Partially masked channels also set writeMask bits in GS translation.
+        if (state.pass[p].writeMask)
+            return false;
+        writesDepth |= state.pass[p].depthWrite;
+    }
+    return writesDepth;
+}
+
 bool decode_part(const VifModel &model, int i, const gt3vif::DecodeOptions &options, gt3vif::Mesh &mesh)
 {
     const auto &part = model.part[i];
@@ -1844,6 +1858,7 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
     GlesSprites::Texture input{};
     const GlesSprites::Texture *sampling = nullptr;
     float texW = 1, texH = 1;
+    bool depthOnlySelfRead = false;
     if (state.prim.tme) {
         const auto format = gstex::Tex0::decode(r.reg[gs::REG_TEX0]);
         const auto filter = gstex::Tex1::decode(r.reg[gs::REG_TEX1]);
@@ -1883,11 +1898,26 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
             input.sourceW = source->width;
             input.sourceH = source->height;
             if (source == &frame) {
-                if (countDraws_)
-                    ++drawCounts_.textureSnapshots;
-                if (!snapshot(*source))
-                    return reject(Rejection::ColorFeedback, "color feedback allocation failed (TBP)", format.tbp0);
-                input.id = feedback_.colorTexture();
+                if (!projected && input.id && zbuffer && depth_only_passes(state)) {
+                    const auto &target = zbuffer->target;
+                    if (target.format() == GlesRenderTarget::Format::Depth &&
+                        target.framebuffer() && target.depthTexture() &&
+                        target.width() == view.pixelWidth && target.height() == view.pixelHeight) {
+                        static const bool enabled = [] {
+                            char value[PROP_VALUE_MAX]{};
+                            return __system_property_get("debug.gt3.depth_only_self_read", value) == 0 ||
+                                   std::strcmp(value, "0") != 0;
+                        }();
+                        depthOnlySelfRead = enabled;
+                    }
+                }
+                if (!depthOnlySelfRead) {
+                    if (countDraws_)
+                        ++drawCounts_.textureSnapshots;
+                    if (!snapshot(*source))
+                        return reject(Rejection::ColorFeedback, "color feedback allocation failed (TBP)", format.tbp0);
+                    input.id = feedback_.colorTexture();
+                }
             }
         }
         if (!input.id)
@@ -1914,7 +1944,10 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
         texH = format.height();
     }
     timed(drawCounts_.bindingNs);
-    if (zbuffer) {
+    if (depthOnlySelfRead) {
+        // Write the same depth texture without attaching the sampled frame color.
+        zbuffer->target.bind();
+    } else if (zbuffer) {
         frame.target.bind_depth(zbuffer->target.depthTexture());
     } else {
         // With depth testing off the attachment is unused. Keep it
@@ -1925,10 +1958,13 @@ bool GlesSpriteExecutor::draw(uint32_t bits, const prim::GsVertex *vertices, int
         frame.target.bind();
     }
     const bool frame16 = frame.psm == gs::PSMCT16 || frame.psm == gs::PSMCT16S;
+    // With no color writes or DATE, blend, PABE and FBMSK only affect unused
+    // color output after the shader's source-alpha discard.
+    const bool blendColor = !depthOnlySelfRead && state.prim.abe;
     const bool pabe = (state.inexact & gs::INEXACT_PABE) != 0;
-    const uint32_t mask = (state.inexact & gs::INEXACT_FBMSK) ? state.fbmsk : 0;
-    const bool shaderBlend = state.prim.abe && (pabe || frame16 || mask || !blend(state.blend));
-    if (!state.prim.abe)
+    const uint32_t mask = !depthOnlySelfRead && (state.inexact & gs::INEXACT_FBMSK) ? state.fbmsk : 0;
+    const bool shaderBlend = blendColor && (pabe || frame16 || mask || !blend(state.blend));
+    if (!blendColor)
         glDisable(GL_BLEND);
     const bool readsDestination = shaderBlend || state.date || mask;
     const bool capture = readsDestination && !sprites_.framebuffer_fetch();
