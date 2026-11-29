@@ -14,7 +14,7 @@ A native Android port of Gran Turismo 3: A-Spec based on [GT3 PC Enhanced](https
 
 Use the on-screen controls or pair a controller in Android settings. Controller input hides the touch controls in-game; tapping the screen shows them again. You can also navigate the launcher with the D-pad and the controller's south button.
 
-**Preview status:** The European PAL v2.00 ISO booted and entered a race on the ARM64 emulator. The upstream port also supports the North American (NTSC-U) and Japanese (NTSC-J) releases; on Android those regions have only been checked with synthetic discs for region detection and asset lookup, not gameplay. The ARMv7 build has not been play-tested.
+**Compatibility:** The European PAL v2.00 ISO has been tested in races on the ARM64 emulator and Retroid Pocket 6. The upstream port also supports the North American (NTSC-U) and Japanese (NTSC-J) releases; on Android those regions have only been checked with synthetic discs for region detection and asset lookup, not gameplay. The ARMv7 build has not been play-tested.
 
 ## Launcher and settings
 
@@ -28,7 +28,7 @@ The launcher also manages virtual memory cards, mods, texture packs, and per-dis
 
 ## Updates and building from source
 
-For updates through [Obtainium](https://obtainium.imranr.dev/), add `https://github.com/drbscl/GT3-ANDROID-ENHANCED` as a GitHub source. Turn on **Include pre-releases** to receive previews, and enable CPU architecture filtering to keep the right APK for your device.
+For updates through [Obtainium](https://obtainium.imranr.dev/), add `https://github.com/drbscl/GT3-ANDROID-ENHANCED` as a GitHub source and enable CPU architecture filtering to keep the right APK for your device. Leave **Include pre-releases** off for regular releases; enable it only if you also want previews.
 
 Release numbers use the upstream version plus an Android iteration: `1.0.3.1` is Android iteration 1 on GT3 PC Enhanced `1.0.3`.
 
