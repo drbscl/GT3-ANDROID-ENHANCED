@@ -1,0 +1,30 @@
+# Android GLES pixel regression
+
+This standalone Android executable feeds a synthetic packet in the retail
+`T173_race_smoke.cpp` format to the real `GlesSpriteExecutor`. It runs the
+production display blit into an EGL pbuffer and compares the resulting
+RGBA pixels. No APK, game data, or retail ISO is required.
+
+The packet contains two disjoint textured strips, each seeded by two
+XYZF3/no-kick vertices. Both strips must render and the full gap must remain
+clear. A second case varies Q across the second strip and checks point-sampled
+texels that distinguish perspective-correct sampling from affine sampling.
+
+Build with the Android NDK and Ninja, then select an Android serial you own
+with GLES 3 support (use `adb devices` to identify it):
+
+```sh
+cmake -S android/native -B build/android-gles-test -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/28.2.13676358/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=24 -DANDROID_STL=c++_static \
+  -DGT3_ANDROID_TEST_GLES=ON
+cmake --build build/android-gles-test --target gles_pixel_test
+adb -s "$SERIAL" push build/android-gles-test/gles_pixel_test /data/local/tmp/gt3-gles-pixel-test
+adb -s "$SERIAL" shell chmod 755 /data/local/tmp/gt3-gles-pixel-test
+adb -s "$SERIAL" shell /data/local/tmp/gt3-gles-pixel-test
+```
+
+For an emulator with a different ABI, set `ANDROID_ABI` to match. On a submit
+failure, look for the GLES rejection in `adb -s "$SERIAL" logcat -d -s GT3`.
+This is a pixel correctness check, not a window/compositor or race performance
+check. Signed 1080p/32-car timings require separate real-device measurements.
